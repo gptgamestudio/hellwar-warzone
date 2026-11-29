@@ -186,8 +186,10 @@ class EmpireCampaignTest {
     @Test
     fun testActiveDefendersSpawnedPerEmpire() {
         val human = GameEngine(selectedEmpire = EmpireType.HUMAN)
-        assertTrue(human.enemies.any { it.category == EnemyCategory.INFANTRY_SOLDIER })
+        assertTrue(human.enemies.any { it.category == EnemyCategory.ATTACK_HELICOPTER })
+        assertTrue(human.enemies.none { it.isGroundUnit })
         val orc = GameEngine(selectedEmpire = EmpireType.ORC)
-        assertTrue(orc.enemies.any { it.category == EnemyCategory.GROUND_TANK })
+        assertTrue(orc.enemies.any { it.category == EnemyCategory.FIGHTER_AIRCRAFT || it.category == EnemyCategory.ATTACK_HELICOPTER })
+        assertTrue(orc.enemies.none { it.isGroundUnit })
     }
 }

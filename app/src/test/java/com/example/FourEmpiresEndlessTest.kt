@@ -200,7 +200,11 @@ class FourEmpiresEndlessTest {
             val seenCategories = mutableSetOf<EnemyCategory>()
             val engine = GameEngine(selectedEmpire = emp, gameMode = GameMode.ENDLESS_SURVIVAL)
             advanceKills(engine, 100, seenCategories = seenCategories)
-            assertEquals("All 8 mixed categories should spawn in $emp", EnemyCategory.entries.toSet(), seenCategories)
+            assertEquals(
+                "Air-only mixed categories should spawn in $emp",
+                setOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT),
+                seenCategories
+            )
 
             stepToBossActive(engine)
             val boss = engine.activeBoss!!

@@ -209,8 +209,8 @@ class EndlessBossChallengeTest {
         advanceRegularKillsTo(engine, 100, seenCategories = seenCategories)
 
         assertEquals(
-            "A 100-enemy cycle must mix all 8 regular enemy categories",
-            EnemyCategory.entries.toSet(),
+            "A 100-enemy cycle must mix air-only enemy categories with no ground units",
+            setOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT),
             seenCategories
         )
     }

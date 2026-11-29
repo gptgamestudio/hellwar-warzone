@@ -326,6 +326,13 @@ class GameEngine(
         private const val BOSS_INTRO_DURATION_SEC = 1.5f
         private const val BOSS_DEFEATED_BANNER_SEC = 1.8f
         private const val NEXT_WAVE_BANNER_SEC = 0.8f
+        const val MIN_AIRCRAFT_SEPARATION = 11.5f
+        const val MIN_BOSS_AIRCRAFT_SEPARATION = 16.0f
+
+        val AIR_ONLY_ENEMY_CATEGORIES: List<EnemyCategory> = listOf(
+            EnemyCategory.ATTACK_HELICOPTER,
+            EnemyCategory.FIGHTER_AIRCRAFT
+        )
 
         val ENDLESS_BOSS_ROTATION: List<EndlessBossType> = listOf(
             EndlessBossType.HEAVY_TANK_BOSS,
@@ -863,9 +870,9 @@ class GameEngine(
                 spawnEndlessWaveEnemy()
             }
         } else {
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -9f, 28f)
-            spawnEnemy(EnemyCategory.GROUND_TANK, 8f, 34f)
-            spawnEnemy(EnemyCategory.AA_TURRET, 0f, 40f)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -11.5f, 28f)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, 11.5f, 32f)
+            spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, 0f, 44f)
         }
     }
 
@@ -995,10 +1002,10 @@ class GameEngine(
 
     private fun spawnHqPerimeterDefense(hq: EnemyHeadquarters) {
         if (enemies.size >= MAX_ACTIVE_ENEMIES) return
-        spawnEnemy(EnemyCategory.GROUND_TANK, hq.pos.x - 14f, hq.pos.y - 16f, alerted = true)
-        spawnEnemy(EnemyCategory.GROUND_TANK, hq.pos.x + 14f, hq.pos.y - 16f, alerted = true)
-        spawnEnemy(EnemyCategory.MISSILE_LAUNCHER, hq.pos.x - 8f, hq.pos.y - 24f, alerted = true)
-        spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, hq.pos.x + 8f, hq.pos.y - 10f, alerted = true)
+        spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, hq.pos.x - 14f, hq.pos.y - 16f, alerted = true)
+        spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, hq.pos.x + 14f, hq.pos.y - 16f, alerted = true)
+        spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, hq.pos.x - 8f, hq.pos.y - 26f, alerted = true)
+        spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, hq.pos.x + 8f, hq.pos.y - 10f, alerted = true)
     }
 
     /**
@@ -1384,12 +1391,25 @@ class GameEngine(
                 EnemyCategory.ATTACK_HELICOPTER -> {
                     enemy.rotorAngle = (enemy.rotorAngle + 35.0f * delta) % (kotlin.math.PI.toFloat() * 2f)
                     enemy.turretAngle = atan2(dx, dy)
-                    val desiredY = player.pos.y + 18.0f
+                    val slotIdx = aircraftSlotIndex(enemy)
+                    val tier = slotIdx / 2
+                    val side = if (slotIdx % 2 == 0) -1f else 1f
+                    val laneOffsetX = side * (12.0f + (tier % 2) * 12.0f)
+                    val rowOffsetY = tier * 7.0f
+                    computeAircraftSeparation(enemy)
+
+                    val desiredY = player.pos.y + 18.0f + rowOffsetY
                     val yDiff = desiredY - enemy.pos.y
-                    val moveY = yDiff.coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
-                    enemy.pos.y += moveY * delta
-                    val flankPush = if (enemy.isAlerted) (player.pos.x - enemy.pos.x).coerceIn(-6f, 6f) * 0.35f else 0f
-                    enemy.pos.x = (enemy.pos.x + (sin(enemy.strafePhase * 2.2f) * 7.5f * alertBoost + flankPush) * delta).coerceIn(minX + 4f, maxX - 4f)
+                    val targetVy = ((yDiff * 1.45f) + sepOutY).coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
+                    val turnWave = sin(enemy.strafePhase * 1.4f) * 3.2f
+                    val desiredX = (player.pos.x + laneOffsetX + turnWave).coerceIn(minX + 5f, maxX - 5f)
+                    val targetVx = (((desiredX - enemy.pos.x) * 1.85f) + sepOutX).coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
+                    val steer = 1f - kotlin.math.exp(-6.0f * delta)
+                    enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
+                    enemy.velocity.y += (targetVy - enemy.velocity.y) * steer
+
+                    enemy.pos.y += enemy.velocity.y * delta
+                    enemy.pos.x = (enemy.pos.x + enemy.velocity.x * delta).coerceIn(minX + 4f, maxX - 4f)
 
                     enemy.attackTimer += delta
                     if (enemy.attackTimer >= 1.4f * fireRateScale && distToPlayer < 48f && enemy.pos.y > player.pos.y - 6f) {
@@ -1403,8 +1423,24 @@ class GameEngine(
                 }
 
                 EnemyCategory.FIGHTER_AIRCRAFT -> {
-                    enemy.pos.y += enemy.velocity.y * speedScale * delta
-                    enemy.pos.x = (enemy.pos.x + (enemy.velocity.x + cos(enemy.strafePhase * 3.0f) * 4.2f) * delta).coerceIn(minX, maxX)
+                    val fighterIdx = aircraftSlotIndex(enemy)
+                    val fSide = if (fighterIdx % 2 == 0) -1f else 1f
+                    val fTier = (fighterIdx / 2) % 3
+                    val laneOffsetX = fSide * (11.0f + fTier * 11.0f)
+                    computeAircraftSeparation(enemy)
+
+                    val laneTargetX = (player.pos.x + laneOffsetX + cos(enemy.strafePhase * 2.0f + fighterIdx * 0.8f) * 3.0f)
+                        .coerceIn(minX + 5f, maxX - 5f)
+                    val targetVx = if (enemy.pos.y > player.pos.y + 10f) {
+                        (((laneTargetX - enemy.pos.x) * 1.4f) + sepOutX).coerceIn(-12f, 12f)
+                    } else {
+                        (cos(enemy.strafePhase * 2.4f + fighterIdx * 0.8f) * 3.2f + sepOutX).coerceIn(-12f, 12f)
+                    }
+                    val steer = 1f - kotlin.math.exp(-5.0f * delta)
+                    enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
+
+                    enemy.pos.y += (enemy.velocity.y * speedScale + sepOutY.coerceIn(-4.5f, 4.5f)) * delta
+                    enemy.pos.x = (enemy.pos.x + enemy.velocity.x * delta).coerceIn(minX + 3f, maxX - 3f)
                     enemy.turretAngle = atan2(dx, dy)
 
                     enemy.attackTimer += delta
@@ -1519,9 +1555,112 @@ class GameEngine(
         }
     }
 
+    private var sepOutX = 0f
+    private var sepOutY = 0f
+
+    private fun aircraftSlotIndex(enemy: EnemyTarget): Int {
+        var idx = 0
+        for (other in enemies) {
+            if (other === enemy) return idx
+            if (other.category == enemy.category) idx++
+        }
+        return idx
+    }
+
+    private fun computeAircraftSeparation(enemy: EnemyTarget) {
+        var sx = 0f
+        var sy = 0f
+        val desiredDist = MIN_AIRCRAFT_SEPARATION
+        val desiredDistSq = desiredDist * desiredDist
+        for (other in enemies) {
+            if (other === enemy || other.isGroundUnit) continue
+            val dx = enemy.pos.x - other.pos.x
+            val dy = enemy.pos.y - other.pos.y
+            val distSq = dx * dx + dy * dy
+            if (distSq < desiredDistSq) {
+                if (distSq < 0.0004f) {
+                    val pushDir = if (enemy.id < other.id) -1f else 1f
+                    sx += pushDir * 7.5f
+                    sy += 3.0f
+                } else {
+                    val dist = kotlin.math.sqrt(distSq)
+                    val overlapRatio = ((desiredDist - dist) / desiredDist).coerceIn(0f, 1f)
+                    val strength = 10.5f * overlapRatio
+                    sx += (dx / dist) * strength
+                    sy += (dy / dist) * strength
+                }
+            }
+        }
+        activeBoss?.let { boss ->
+            val bossPos = boss.pos + boss.chargeOffset
+            val dx = enemy.pos.x - bossPos.x
+            val dy = enemy.pos.y - bossPos.y
+            val distSq = dx * dx + dy * dy
+            val bossClearSq = MIN_BOSS_AIRCRAFT_SEPARATION * MIN_BOSS_AIRCRAFT_SEPARATION
+            if (distSq < bossClearSq) {
+                if (distSq < 0.0004f) {
+                    val pushDir = if (enemy.pos.x >= bossPos.x) 1f else -1f
+                    sx += pushDir * 10.0f
+                    sy += 4.5f
+                } else {
+                    val dist = kotlin.math.sqrt(distSq)
+                    val overlapRatio = ((MIN_BOSS_AIRCRAFT_SEPARATION - dist) / MIN_BOSS_AIRCRAFT_SEPARATION).coerceIn(0f, 1f)
+                    val strength = 12.5f * overlapRatio
+                    sx += (dx / dist) * strength
+                    sy += (dy / dist) * strength
+                }
+            }
+        }
+        sepOutX = sx.coerceIn(-11.0f, 11.0f)
+        sepOutY = sy.coerceIn(-8.5f, 8.5f)
+    }
+
+    private fun spawnSeparatedAirEnemy(category: EnemyCategory, rawX: Float, rawY: Float, alerted: Boolean): Boolean {
+        val candidateOffsets = floatArrayOf(0f, -12f, 12f, -24f, 24f, -36f, 36f)
+        val candidateYOffsets = floatArrayOf(0f, 6f, 6f, 10f, 10f, 14f, 14f)
+        var bestX = rawX.coerceIn(minX + 5f, maxX - 5f)
+        var bestY = rawY
+        var bestClearRatio = -1f
+        val minClearSq = MIN_AIRCRAFT_SEPARATION * MIN_AIRCRAFT_SEPARATION
+        val bossClearSq = MIN_BOSS_AIRCRAFT_SEPARATION * MIN_BOSS_AIRCRAFT_SEPARATION
+        val bossPos = activeBoss?.let { it.pos + it.chargeOffset }
+
+        for (i in candidateOffsets.indices) {
+            val cx = (rawX + candidateOffsets[i]).coerceIn(minX + 5f, maxX - 5f)
+            val cy = rawY + candidateYOffsets[i]
+            var minDistSq = Float.MAX_VALUE
+            for (other in enemies) {
+                if (other.isGroundUnit) continue
+                val dx = cx - other.pos.x
+                val dy = cy - other.pos.y
+                val dSq = dx * dx + dy * dy
+                if (dSq < minDistSq) minDistSq = dSq
+            }
+            val bossDistSq = if (bossPos != null) {
+                val bdx = cx - bossPos.x
+                val bdy = cy - bossPos.y
+                bdx * bdx + bdy * bdy
+            } else {
+                Float.MAX_VALUE
+            }
+            if (minDistSq >= minClearSq && bossDistSq >= bossClearSq) {
+                bestX = cx
+                bestY = cy
+                break
+            }
+            val effectiveRatio = minOf(minDistSq / minClearSq, bossDistSq / bossClearSq)
+            if (effectiveRatio > bestClearRatio) {
+                bestClearRatio = effectiveRatio
+                bestX = cx
+                bestY = cy
+            }
+        }
+        return spawnEnemy(category, bestX, bestY, alerted = alerted)
+    }
+
     private fun nextMixedEndlessCategory(): EnemyCategory {
         if (endlessCategoryDeck.isEmpty()) {
-            val shuffled = EnemyCategory.entries.toMutableList().apply { shuffle() }
+            val shuffled = AIR_ONLY_ENEMY_CATEGORIES.toMutableList().apply { shuffle() }
             for (cat in shuffled) {
                 endlessCategoryDeck.addLast(cat)
             }
@@ -1536,7 +1675,7 @@ class GameEngine(
         val spawnX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 38f)).coerceIn(minX + 4f, maxX - 4f)
         val spawnY = player.pos.y + 30f + (Math.random().toFloat() * 12f)
         val category = nextMixedEndlessCategory()
-        if (spawnEnemy(category, spawnX, spawnY, alerted = true)) {
+        if (spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true)) {
             waveEnemiesSpawned++
         }
     }
@@ -1545,15 +1684,17 @@ class GameEngine(
         val spawnX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 44f)).coerceIn(minX + 4f, maxX - 4f)
         val spawnY = (player.pos.y + 34.0f + (Math.random().toFloat() * 10f)).coerceAtMost(maxY - 20f)
 
-        val categories = EnemyCategory.values()
-        val category = categories.random()
-        spawnEnemy(category, spawnX, spawnY, alerted = true)
+        val category = AIR_ONLY_ENEMY_CATEGORIES.random()
+        spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true)
     }
 
     private fun spawnEnemy(category: EnemyCategory, x: Float, y: Float, alerted: Boolean = false): Boolean {
+        if (category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT) {
+            return false
+        }
         if (enemies.size >= MAX_ACTIVE_ENEMIES) return false
         val hpMultiplier = currentWaveHpMultiplier
-        val isGround = category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT
+        val isGround = false
         val z = if (isGround) 0.1f else 9.5f
         val velY = when (category) {
             EnemyCategory.FIGHTER_AIRCRAFT -> -26.0f
@@ -1880,6 +2021,10 @@ class GameEngine(
             val weaveTargetX = player.pos.x + sin(boss.animationPhase * 0.85f * boss.enrageFactor) * weaveSpan
             boss.pos.x += (weaveTargetX - boss.pos.x) * 2.2f * delta
         }
+        // Keep all Big Boss variants strictly airborne across approach, attack, turning, and retreat
+        val targetBossZ = 10.5f + sin(boss.animationPhase * 0.7f) * 0.7f
+        boss.pos.z += (targetBossZ - boss.pos.z) * 3.0f * delta
+        if (boss.pos.z < 9.0f) boss.pos.z = 9.0f
         when (boss.currentAttackMode) {
             BossAttackMode.AERIAL_CHARGE -> {
                 boss.modeTimer += delta
@@ -2019,8 +2164,8 @@ class GameEngine(
                             boss.phase == 2 -> {
                                 if (roll < 0.5 && gameMode != GameMode.ENDLESS_SURVIVAL) {
                                     boss.currentAttackMode = BossAttackMode.SUMMON_UFOS
-                                    spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x - 3f, boss.pos.y + 4f)
-                                    spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x + 3f, boss.pos.y + 4f)
+                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x - 16f, boss.pos.y + 8f, alerted = true)
+                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x + 16f, boss.pos.y + 8f, alerted = true)
                                     threatAlert = ThreatAlert("WARNING: ESCORT UFO FIGHTERS DEPLOYED", Color(0xFFD500F9), 2.0f)
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
@@ -2061,8 +2206,8 @@ class GameEngine(
                                     }
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.SUMMON_REINFORCEMENTS
-                                    spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x - 4f, boss.pos.y + 4f)
-                                    spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x + 4f, boss.pos.y + 4f)
+                                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x - 16f, boss.pos.y + 8f, alerted = true)
+                                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x + 16f, boss.pos.y + 8f, alerted = true)
                                     threatAlert = ThreatAlert("WARNING: ORC REINFORCEMENTS AIRBORNE", Color(0xFFC2410C), 2.0f)
                                 }
                             }
@@ -2110,8 +2255,8 @@ class GameEngine(
                                     }
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.JET_AIRSTRIKE_SUPPORT
-                                    spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, -8f, player.pos.y + 40f)
-                                    spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, 8f, player.pos.y + 42f)
+                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x - 18f, player.pos.y + 42f, alerted = true)
+                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x + 18f, player.pos.y + 44f, alerted = true)
                                     threatAlert = ThreatAlert("WARNING: STEALTH FIGHTER AIRSTRIKE INCOMING", Color(0xFF0284C7), 2.0f)
                                 }
                             }
@@ -2148,6 +2293,7 @@ class GameEngine(
         roll: Double
     ) {
         val tierMult = 1f + (boss.bossTier - 1) * 0.15f
+        val fireZ = (boss.pos.z - 0.5f).coerceAtLeast(8.0f)
         when (bossType) {
             EndlessBossType.HEAVY_TANK_BOSS -> {
                 if (boss.phase >= 2 && roll < 0.35) {
@@ -2159,13 +2305,13 @@ class GameEngine(
                     val count = if (boss.phase >= 3) 2 else 1
                     for (i in -count..count) {
                         val dir = Vector3D(aim.x + i * 0.12f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.4f, z = 1.6f), dir * (28f * tierMult), damage = 26f * tierMult, isPlayer = false, isTankShell = true))
+                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.4f, z = fireZ), dir * (28f * tierMult), damage = 26f * tierMult, isPlayer = false, isTankShell = true))
                     }
                 } else {
                     boss.currentAttackMode = BossAttackMode.FLAK_MINEFIELD
                     for (i in -2..2) {
                         val dir = Vector3D(aim.x + i * 0.14f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(z = 1.6f), dir * 24f, damage = 18f * tierMult, isPlayer = false, isFlakBurst = true))
+                        addBullet(obtainBullet(boss.pos.copy(z = fireZ), dir * 24f, damage = 18f * tierMult, isPlayer = false, isFlakBurst = true))
                     }
                 }
             }
@@ -2188,15 +2334,15 @@ class GameEngine(
             EndlessBossType.ELITE_MECH_SOLDIER_BOSS -> {
                 if (boss.phase >= 2 && roll < 0.45) {
                     boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.2f, z = 2.4f), Vector3D(-1.8f, -16f, 2f), "PLAYER", 32f * tierMult, isEnemy = true))
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.2f, z = 2.4f), Vector3D(1.8f, -16f, 2f), "PLAYER", 32f * tierMult, isEnemy = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.2f, z = fireZ), Vector3D(-1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.2f, z = fireZ), Vector3D(1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true))
                 } else {
                     boss.currentAttackMode = BossAttackMode.PLASMA_CANNONS
                     audioSystem?.playPlasmaCharge()
                     val half = if (boss.phase >= 3) 2 else 1
                     for (i in -half..half) {
                         val dir = Vector3D(aim.x + i * 0.10f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.6f, z = 2.2f), dir * 32f, damage = 20f * tierMult, isPlayer = false, isFlakBurst = (i == 0)))
+                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.6f, z = fireZ), dir * 32f, damage = 20f * tierMult, isPlayer = false, isFlakBurst = (i == 0)))
                     }
                 }
             }
@@ -3118,10 +3264,10 @@ class GameEngine(
         // Procedurally distribute 50 distinct barracks across the expansive open-world theater
         val random = java.util.Random(selectedEmpire.ordinal * 1000L + 42L)
         val empireDefenders = when (selectedEmpire) {
-            EmpireType.HUMAN -> listOf(EnemyCategory.INFANTRY_SOLDIER, EnemyCategory.ROCKET_SOLDIER, EnemyCategory.GROUND_TANK)
-            EmpireType.ORC -> listOf(EnemyCategory.INFANTRY_SOLDIER, EnemyCategory.ROCKET_SOLDIER, EnemyCategory.GROUND_TANK)
-            EmpireType.DRAGON -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.AA_TURRET, EnemyCategory.ROCKET_SOLDIER)
-            EmpireType.ALIEN -> listOf(EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.AA_TURRET, EnemyCategory.INFANTRY_SOLDIER)
+            EmpireType.HUMAN -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER)
+            EmpireType.ORC -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT)
+            EmpireType.DRAGON -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER)
+            EmpireType.ALIEN -> listOf(EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT)
         }
 
         for (i in 1..50) {
@@ -3205,11 +3351,11 @@ class GameEngine(
         barracks.defendersSpawned = true
         val defenders = barracks.defenderTypes
         if (defenders.size >= 2) {
-            spawnEnemy(defenders[0], barracks.pos.x - 3.5f, barracks.pos.y + 1.5f, alerted = barracks.isAlertTriggered)
-            spawnEnemy(defenders[1], barracks.pos.x + 3.5f, barracks.pos.y + 1.5f, alerted = barracks.isAlertTriggered)
+            spawnSeparatedAirEnemy(defenders[0], barracks.pos.x - 10.0f, barracks.pos.y + 4.0f, alerted = barracks.isAlertTriggered)
+            spawnSeparatedAirEnemy(defenders[1], barracks.pos.x + 10.0f, barracks.pos.y + 4.0f, alerted = barracks.isAlertTriggered)
         }
         if (defenders.size >= 3 && barracks.index % 2 == 0) {
-            spawnEnemy(defenders[2], barracks.pos.x, barracks.pos.y + 4.0f, alerted = barracks.isAlertTriggered)
+            spawnSeparatedAirEnemy(defenders[2], barracks.pos.x, barracks.pos.y + 14.0f, alerted = barracks.isAlertTriggered)
         }
     }
 
@@ -3251,7 +3397,7 @@ class GameEngine(
                     )
                 }
                 if (enemies.size < MAX_ACTIVE_ENEMIES) {
-                    spawnEnemy(EnemyCategory.GROUND_TANK, b.pos.x, b.pos.y - 4f, alerted = true)
+                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, b.pos.x, b.pos.y - 4f, alerted = true)
                 }
             }
             if (!b.isDestroyed && !b.defendersSpawned &&

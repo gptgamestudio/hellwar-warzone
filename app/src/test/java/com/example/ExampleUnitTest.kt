@@ -611,9 +611,14 @@ class ExampleUnitTest {
     @Test
     fun `verify open world active enemy troop deployment`() {
         val engine = GameEngine(selectedEmpire = EmpireType.HUMAN)
-        assertTrue("Must deploy infantry soldiers", engine.enemies.any { it.category == EnemyCategory.INFANTRY_SOLDIER })
-        assertTrue("Must deploy rocket soldiers", engine.enemies.any { it.category == EnemyCategory.ROCKET_SOLDIER })
-        assertTrue("Must deploy ground tanks", engine.enemies.any { it.category == EnemyCategory.GROUND_TANK })
+        assertTrue("Must deploy attack helicopters", engine.enemies.any { it.category == EnemyCategory.ATTACK_HELICOPTER })
+        assertTrue("Must deploy fighter aircraft", engine.enemies.any { it.category == EnemyCategory.FIGHTER_AIRCRAFT })
+        assertTrue(
+            "Ground enemies must be disabled from spawning",
+            engine.enemies.none {
+                it.category != EnemyCategory.ATTACK_HELICOPTER && it.category != EnemyCategory.FIGHTER_AIRCRAFT
+            }
+        )
     }
 
     @Test
