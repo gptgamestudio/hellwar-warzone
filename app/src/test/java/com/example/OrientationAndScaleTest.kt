@@ -216,29 +216,46 @@ class OrientationAndScaleTest {
     fun renderer3D_usesEnlargedCharacterScalesAndRendersAcrossAspectRatios() {
         val renderer = Renderer3D()
 
-        assertEquals(1.78f, renderer.playerModelScale(HelicopterClass.SCOUT), 0.001f)
-        assertEquals(1.64f, renderer.playerModelScale(HelicopterClass.HEAVY_GUNSHIP), 0.001f)
-        assertEquals(1.72f, renderer.playerModelScale(HelicopterClass.STEALTH), 0.001f)
-        assertEquals(1.68f, renderer.playerModelScale(HelicopterClass.ULTIMATE_WAR), 0.001f)
+        // Player helicopter: 3x original base scales (1.78, 1.64, 1.72, 1.68)
+        assertEquals(1.78f * 3.0f, renderer.playerModelScale(HelicopterClass.SCOUT), 0.001f)
+        assertEquals(1.64f * 3.0f, renderer.playerModelScale(HelicopterClass.HEAVY_GUNSHIP), 0.001f)
+        assertEquals(1.72f * 3.0f, renderer.playerModelScale(HelicopterClass.STEALTH), 0.001f)
+        assertEquals(1.68f * 3.0f, renderer.playerModelScale(HelicopterClass.ULTIMATE_WAR), 0.001f)
 
-        assertEquals(2.45f, renderer.enemyVisualScale(EnemyCategory.INFANTRY_SOLDIER), 0.001f)
-        assertEquals(2.35f, renderer.enemyVisualScale(EnemyCategory.ROCKET_SOLDIER), 0.001f)
-        assertEquals(2.05f, renderer.enemyVisualScale(EnemyCategory.WATCHTOWER_SNIPER), 0.001f)
-        assertEquals(1.95f, renderer.enemyVisualScale(EnemyCategory.AA_TURRET), 0.001f)
-        assertEquals(1.85f, renderer.enemyVisualScale(EnemyCategory.GROUND_TANK), 0.001f)
-        assertEquals(1.85f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        // All enemy categories: 5x original base scales (2.45, 2.35, 2.05, 1.95, 1.85)
+        assertEquals(2.45f * 5.0f, renderer.enemyVisualScale(EnemyCategory.INFANTRY_SOLDIER), 0.001f)
+        assertEquals(2.35f * 5.0f, renderer.enemyVisualScale(EnemyCategory.ROCKET_SOLDIER), 0.001f)
+        assertEquals(2.05f * 5.0f, renderer.enemyVisualScale(EnemyCategory.WATCHTOWER_SNIPER), 0.001f)
+        assertEquals(1.95f * 5.0f, renderer.enemyVisualScale(EnemyCategory.AA_TURRET), 0.001f)
+        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.MISSILE_LAUNCHER), 0.001f)
+        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.GROUND_TANK), 0.001f)
+        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
-        assertTrue(renderer.enemyHealthBarOffset(EnemyCategory.INFANTRY_SOLDIER) >= 58f)
-        assertTrue(renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER) >= 78f)
+        assertTrue(renderer.enemyHealthBarOffset(EnemyCategory.INFANTRY_SOLDIER) >= 290f)
+        assertTrue(renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER) >= 390f)
 
         val viewports = listOf(1280 to 720, 2340 to 1080, 2400 to 1080)
         val drawScope = CanvasDrawScope()
         val density = Density(1f)
 
-        for ((w, h) in viewports) {
+        // Verify rendering across all 4 Empires, Campaign & Endless modes, flagship bosses, and all 8 enemy types
+        val combinations = listOf(
+            EmpireType.DRAGON to GameMode.CAMPAIGN,
+            EmpireType.ALIEN to GameMode.ENDLESS_SURVIVAL,
+            EmpireType.ORC to GameMode.CAMPAIGN,
+            EmpireType.HUMAN to GameMode.ENDLESS_SURVIVAL
+        )
+
+        for ((idxEmpire, pair) in combinations.withIndex()) {
+            val (w, h) = viewports[idxEmpire % viewports.size]
+            val (empire, mode) = pair
             val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())
-            val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+            val engine = GameEngine(selectedEmpire = empire, gameMode = mode)
+            engine.spawnEmpireBoss()
+            assertEquals(5.0f, renderer.bossVisualScale(engine.activeBoss!!), 0.001f)
+
             engine.enemies.clear()
             EnemyCategory.entries.forEachIndexed { idx, category ->
                 val isGround = category != EnemyCategory.ATTACK_HELICOPTER &&
@@ -246,7 +263,7 @@ class OrientationAndScaleTest {
                 engine.enemies.add(
                     EnemyTarget(
                         id = "scaled_$idx",
-                        empire = EmpireType.DRAGON,
+                        empire = empire,
                         category = category,
                         pos = Vector3D((idx - 3) * 5f, 18f + idx * 3f, if (isGround) 0.1f else 9.5f),
                         velocity = Vector3D(0f, 0f, 0f),
@@ -267,5 +284,19 @@ class OrientationAndScaleTest {
             }
             bitmap.recycle()
         }
+    }
+
+    @Test
+    fun collisionHitboxes_matchExpanded5xEnemyAndBossScales() {
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        assertTrue(engine.enemyHitRadius(EnemyCategory.INFANTRY_SOLDIER) >= 4.0f)
+        assertTrue(engine.enemyHitRadius(EnemyCategory.GROUND_TANK) >= 6.0f)
+
+        engine.spawnEmpireBoss()
+        val boss = engine.activeBoss!!
+        val initialShield = boss.shield
+        // Impact along expanded 5x wing hull must register cleanly
+        assertTrue(engine.applyDamageToBoss(50f, Vector3D(boss.pos.x + 11.5f, boss.pos.y, boss.pos.z)))
+        assertTrue(boss.shield < initialShield || boss.health < boss.maxHealth)
     }
 }

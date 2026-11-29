@@ -31,14 +31,23 @@ class Renderer3D {
     private val aaBarrelOffsets = floatArrayOf(-6f, -2f, 2f, 6f)
     private val samWheelFactors = floatArrayOf(-0.35f, 0f, 0.35f)
 
-    internal fun playerModelScale(heloClass: HelicopterClass): Float = when (heloClass) {
+    companion object {
+        const val PLAYER_SCALE_MULTIPLIER = 3.0f
+        const val ENEMY_SCALE_MULTIPLIER = 5.0f
+        const val BOSS_SCALE_MULTIPLIER = 5.0f
+    }
+
+    internal fun playerBaseScale(heloClass: HelicopterClass): Float = when (heloClass) {
         HelicopterClass.SCOUT -> 1.78f
         HelicopterClass.HEAVY_GUNSHIP -> 1.64f
         HelicopterClass.STEALTH -> 1.72f
         HelicopterClass.ULTIMATE_WAR -> 1.68f
     }
 
-    internal fun enemyVisualScale(category: EnemyCategory): Float = when (category) {
+    internal fun playerModelScale(heloClass: HelicopterClass): Float =
+        playerBaseScale(heloClass) * PLAYER_SCALE_MULTIPLIER
+
+    internal fun enemyBaseScale(category: EnemyCategory): Float = when (category) {
         EnemyCategory.INFANTRY_SOLDIER -> 2.45f
         EnemyCategory.ROCKET_SOLDIER -> 2.35f
         EnemyCategory.WATCHTOWER_SNIPER -> 2.05f
@@ -49,6 +58,12 @@ class Renderer3D {
         EnemyCategory.FIGHTER_AIRCRAFT -> 1.85f
     }
 
+    internal fun enemyVisualScale(category: EnemyCategory): Float =
+        enemyBaseScale(category) * ENEMY_SCALE_MULTIPLIER
+
+    internal fun bossVisualScale(@Suppress("UNUSED_PARAMETER") boss: BossCombatEntity): Float =
+        BOSS_SCALE_MULTIPLIER
+
     internal fun enemyHealthBarOffset(category: EnemyCategory): Float = when (category) {
         EnemyCategory.INFANTRY_SOLDIER -> 58f
         EnemyCategory.ROCKET_SOLDIER -> 64f
@@ -58,7 +73,7 @@ class Renderer3D {
         EnemyCategory.GROUND_TANK -> 76f
         EnemyCategory.ATTACK_HELICOPTER -> 78f
         EnemyCategory.FIGHTER_AIRCRAFT -> 74f
-    }
+    } * ENEMY_SCALE_MULTIPLIER
 
     fun render(
         scope: DrawScope,
@@ -67,7 +82,7 @@ class Renderer3D {
         height: Float
     ) {
         val camera = engine.camera
-        val minVisY = camera.y - 18f
+        val minVisY = camera.y - 22f
         val maxVisY = camera.y + 165f
         val minVisX = camera.x - 220f
         val maxVisX = camera.x + 220f
@@ -1086,8 +1101,9 @@ class Renderer3D {
                 height
             )
             if (bProj != null) {
-                val rx = bProj.scale * 4.5f * bSpread
-                val ry = bProj.scale * 2.8f * bSpread
+                val bScale = bossVisualScale(boss)
+                val rx = bProj.scale * 4.5f * bScale * bSpread
+                val ry = bProj.scale * 2.8f * bScale * bSpread
                 scope.drawOval(
                     Color.Black.copy(alpha = bAlpha * 0.45f),
                     Offset(bProj.screenPos.x - rx * 1.15f, bProj.screenPos.y - ry * 1.15f),
@@ -1107,6 +1123,7 @@ class Renderer3D {
         val s = proj.scale
         val mScale = playerModelScale(player.heloClass)
         val ps = (s / 20f) * mScale
+        val strokeUnit = mScale * (s / 13f).coerceIn(0.45f, 1.25f)
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
@@ -1118,16 +1135,18 @@ class Renderer3D {
         val sinP = sin(pitch)
 
         fun trans(lx: Float, ly: Float, lz: Float): Offset {
-            // Apply forward/back pitch rotation first around X, then bank roll rotation around Y
-            val sx = lx * mScale
-            val sy = ly * mScale
-            val sz = lz * mScale
-            val py = sy * cosP - sz * sinP
-            val pz = sy * sinP + sz * cosP
-            val rx = sx * cosR - pz * sinR
-            val rz = sx * sinR + pz * cosR
-            val worldPt = Vector3D(player.pos.x + rx, player.pos.y + py, player.pos.z + rz)
-            return camera.project(worldPt, width, height)?.screenPos ?: Offset(cx, cy)
+            // Project unit-sized rotated local vertex cleanly in front of camera, then scale around player center
+            // by mScale so 3x player models stay centered and never clip behind the camera near plane.
+            val py = ly * cosP - lz * sinP
+            val pz = ly * sinP + lz * cosP
+            val rx = lx * cosR - pz * sinR
+            val rz = lx * sinR + pz * cosR
+            val unitWorldPt = Vector3D(player.pos.x + rx, player.pos.y + py, player.pos.z + rz)
+            val unitProj = camera.project(unitWorldPt, width, height) ?: return Offset(cx, cy)
+            return Offset(
+                x = cx + (unitProj.screenPos.x - cx) * mScale,
+                y = cy + (unitProj.screenPos.y - cy) * mScale
+            )
         }
 
         // Paint fuselage from active HelicopterSkin + class shading
@@ -1172,7 +1191,7 @@ class Renderer3D {
             close()
         }
         scope.drawPath(tailBoomPath, armorShadow, style = Fill)
-        scope.drawPath(tailBoomPath, panelSeam, style = Stroke(width = 1.5f * mScale))
+        scope.drawPath(tailBoomPath, panelSeam, style = Stroke(width = 1.5f * strokeUnit))
 
         // Vertical Fin / Twin Stealth V-Tail
         if (heloClass == HelicopterClass.STEALTH) {
@@ -1180,8 +1199,8 @@ class Renderer3D {
             val vR = trans(1.0f, -5.8f, 2.3f)
             scope.drawLine(armorBody, tailEnd, vL, 4.5f * ps, StrokeCap.Round)
             scope.drawLine(armorBody, tailEnd, vR, 4.5f * ps, StrokeCap.Round)
-            scope.drawLine(accentTrim, tailFinBase, vL, 1.8f * mScale, StrokeCap.Round)
-            scope.drawLine(accentTrim, tailFinBase, vR, 1.8f * mScale, StrokeCap.Round)
+            scope.drawLine(accentTrim, tailFinBase, vL, 1.8f * strokeUnit, StrokeCap.Round)
+            scope.drawLine(accentTrim, tailFinBase, vR, 1.8f * strokeUnit, StrokeCap.Round)
         } else {
             val finPath = tmpPath.apply {
                 reset()
@@ -1191,7 +1210,7 @@ class Renderer3D {
                 close()
             }
             scope.drawPath(finPath, armorBody, style = Fill)
-            scope.drawPath(finPath, panelSeam, style = Stroke(width = 1.5f * mScale))
+            scope.drawPath(finPath, panelSeam, style = Stroke(width = 1.5f * strokeUnit))
         }
 
         // Horizontal Stabilizer Wings
@@ -1206,13 +1225,13 @@ class Renderer3D {
         val trAngle = player.tailRotorAngle
         val trRadius = 21f * ps
         if (heloClass == HelicopterClass.STEALTH) {
-            scope.drawCircle(armorShadow, trRadius * 0.9f, tailRotorHub, style = Stroke(4.5f * mScale))
+            scope.drawCircle(armorShadow, trRadius * 0.9f, tailRotorHub, style = Stroke(4.5f * strokeUnit))
             scope.drawCircle(accentTrim.copy(alpha = 0.45f), trRadius * 0.65f, tailRotorHub)
         } else {
             scope.drawCircle(Color(0x33B0BEC5), trRadius, tailRotorHub)
             val tr1 = Offset(tailRotorHub.x + cos(trAngle) * trRadius, tailRotorHub.y + sin(trAngle) * trRadius)
             val tr2 = Offset(tailRotorHub.x - cos(trAngle) * trRadius, tailRotorHub.y - sin(trAngle) * trRadius)
-            scope.drawLine(Color(0xFFE2E8F0), tr1, tr2, 2.5f * mScale, StrokeCap.Round)
+            scope.drawLine(Color(0xFFE2E8F0), tr1, tr2, 2.5f * strokeUnit, StrokeCap.Round)
             scope.drawCircle(panelSeam, 3f * ps, tailRotorHub)
         }
 
@@ -1239,10 +1258,10 @@ class Renderer3D {
             val podPosL = trans(-wingSpan * 0.65f, 0.3f, -0.2f)
             val podPosR = trans(wingSpan * 0.65f, 0.3f, -0.2f)
             val podBodyColor = lerp(armorShadow, Color(0xFF1F262B), 0.5f)
-            scope.drawRoundRect(podBodyColor, Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * mScale))
-            scope.drawRoundRect(podBodyColor, Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * mScale))
-            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * mScale), style = Stroke(1.2f * mScale))
-            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * mScale), style = Stroke(1.2f * mScale))
+            scope.drawRoundRect(podBodyColor, Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit))
+            scope.drawRoundRect(podBodyColor, Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit))
+            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit), style = Stroke(1.2f * strokeUnit))
+            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit), style = Stroke(1.2f * strokeUnit))
             scope.drawCircle(Color(0xFF111711), 3.5f * ps, Offset(podPosL.x, podPosL.y + podH / 2))
             scope.drawCircle(Color(0xFF111711), 3.5f * ps, Offset(podPosR.x, podPosR.y + podH / 2))
         }
@@ -1251,8 +1270,8 @@ class Renderer3D {
         val misPosL = trans(-wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.4f, -0.3f)
         val misPosR = trans(wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.4f, -0.3f)
         val wingTipColor = if (heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else Color(0xFF424D42)
-        scope.drawLine(wingTipColor, Offset(misPosL.x, misPosL.y - 12f * ps), Offset(misPosL.x, misPosL.y + 12f * ps), 3.8f * mScale, StrokeCap.Round)
-        scope.drawLine(wingTipColor, Offset(misPosR.x, misPosR.y - 12f * ps), Offset(misPosR.x, misPosR.y + 12f * ps), 3.8f * mScale, StrokeCap.Round)
+        scope.drawLine(wingTipColor, Offset(misPosL.x, misPosL.y - 12f * ps), Offset(misPosL.x, misPosL.y + 12f * ps), 3.8f * strokeUnit, StrokeCap.Round)
+        scope.drawLine(wingTipColor, Offset(misPosR.x, misPosR.y - 12f * ps), Offset(misPosR.x, misPosR.y + 12f * ps), 3.8f * strokeUnit, StrokeCap.Round)
 
         // 3. Main Fuselage (Distinct Silhouette per Class)
         val nosePt = trans(0f, 4.8f * bodyScaleY, -0.2f)
@@ -1277,7 +1296,7 @@ class Renderer3D {
             close()
         }
         scope.drawPath(fusePath, armorBody, style = Fill)
-        scope.drawPath(fusePath, if (heloClass == HelicopterClass.STEALTH || heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else panelSeam, style = Stroke(width = 2.2f * mScale))
+        scope.drawPath(fusePath, if (heloClass == HelicopterClass.STEALTH || heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else panelSeam, style = Stroke(width = 2.2f * strokeUnit))
 
         // Dorsal highlight, upper-left directional rim specular & trim racing stripe
         scope.drawLine(armorTopLit, nosePt, bodyTail, 4.2f * ps, StrokeCap.Round)
@@ -1315,10 +1334,10 @@ class Renderer3D {
         }
         val canopyGlass = if (heloClass == HelicopterClass.ULTIMATE_WAR) Color(0xFF0A2E3D) else Color(0xFF141D26)
         scope.drawPath(canopyPath, canopyGlass, style = Fill)
-        scope.drawPath(canopyPath, accentTrim.copy(alpha = 0.65f), style = Stroke(width = 2.0f * mScale))
-        scope.drawLine(Color.White.copy(alpha = 0.45f), canopyNose, canopyPilotR, 1.5f * mScale)
+        scope.drawPath(canopyPath, accentTrim.copy(alpha = 0.65f), style = Stroke(width = 2.0f * strokeUnit))
+        scope.drawLine(Color.White.copy(alpha = 0.45f), canopyNose, canopyPilotR, 1.5f * strokeUnit)
         if (heloClass == HelicopterClass.HEAVY_GUNSHIP || heloClass == HelicopterClass.ULTIMATE_WAR) {
-            scope.drawLine(panelSeam, canopyGunnerL, canopyGunnerR, 2f * mScale)
+            scope.drawLine(panelSeam, canopyGunnerL, canopyGunnerR, 2f * strokeUnit)
         }
 
         // 5. Chin-Mounted Chain / Plasma Turret
@@ -1367,12 +1386,12 @@ class Renderer3D {
                 mastHub.x + cos(bladeAngle) * rotorR * cosR,
                 mastHub.y + sin(bladeAngle) * rotorR * 0.72f
             )
-            scope.drawLine(Color(0xFF212529), mastHub, bladeEnd, 4.0f * mScale, StrokeCap.Round)
+            scope.drawLine(Color(0xFF212529), mastHub, bladeEnd, 4.0f * strokeUnit, StrokeCap.Round)
             val tipPos = Offset(
                 mastHub.x + cos(bladeAngle) * (rotorR * 0.88f) * cosR,
                 mastHub.y + sin(bladeAngle) * (rotorR * 0.88f) * 0.72f
             )
-            scope.drawLine(accentTrim, tipPos, bladeEnd, 4.2f * mScale, StrokeCap.Round)
+            scope.drawLine(accentTrim, tipPos, bladeEnd, 4.2f * strokeUnit, StrokeCap.Round)
         }
         if (heloClass == HelicopterClass.ULTIMATE_WAR) {
             val upperHub = trans(0f, 0.4f, 2.0f)
@@ -1382,7 +1401,7 @@ class Renderer3D {
                     upperHub.x + cos(contraAngle) * rotorR * 0.78f * cosR,
                     upperHub.y + sin(contraAngle) * rotorR * 0.56f
                 )
-                scope.drawLine(Color(0xFF37474F), upperHub, contraEnd, 3.0f * mScale, StrokeCap.Round)
+                scope.drawLine(Color(0xFF37474F), upperHub, contraEnd, 3.0f * strokeUnit, StrokeCap.Round)
             }
         }
 
@@ -1393,7 +1412,7 @@ class Renderer3D {
                 Color(0x5500E5FF),
                 flareR,
                 Offset(cx, cy),
-                style = Stroke(4f * mScale)
+                style = Stroke(4f * strokeUnit)
             )
             scope.drawCircle(
                 Color(0x22FFD600),
@@ -1406,7 +1425,7 @@ class Renderer3D {
                 Color(0x6600E5FF),
                 48f * ps,
                 Offset(cx, cy),
-                style = Stroke(2.5f * mScale)
+                style = Stroke(2.5f * strokeUnit)
             )
         }
         if (player.hitFlashTimer > 0f) {
@@ -1414,7 +1433,7 @@ class Renderer3D {
                 Color(0x66FF1744),
                 56f * ps,
                 Offset(cx, cy),
-                style = Stroke(3.5f * mScale)
+                style = Stroke(3.5f * strokeUnit)
             )
         }
     }
@@ -1652,10 +1671,10 @@ class Renderer3D {
             scope.drawCircle(Color(0x88FFFFFF), 24f * es, Offset(cx, cy), style = Stroke(3f * eScale))
         }
 
-        // High-Contrast Threat Health Bar & Identity Indicator (offset scaled per enlarged sprite)
-        val barW = 54f * unitScale * (1f + (eScale - 1f) * 0.35f)
+        // High-Contrast Threat Health Bar & Identity Indicator (offset scaled per 5x sprite & clamped in viewport)
+        val barW = (54f * unitScale * (1f + (eScale - 1f) * 0.16f)).coerceIn(42f, 168f)
         val barH = 6f
-        val barY = cy - enemyHealthBarOffset(enemy.category) * unitScale
+        val barY = (cy - enemyHealthBarOffset(enemy.category) * unitScale).coerceAtLeast(8f)
         val hpPct = (enemy.health / enemy.maxHealth).coerceIn(0f, 1f)
 
         if (hpPct < 0.5f) {
@@ -1675,33 +1694,43 @@ class Renderer3D {
     }
 
     /**
-     * Renders massive 3D Boss Entities with Subsystems, Weak Points, and Signature Attack Visuals
+     * Renders massive 3D Boss Entities at 5x scale with Subsystems, Weak Points, and Signature Attack Visuals
      */
     private fun drawBoss3D(scope: DrawScope, camera: Camera3D, boss: BossCombatEntity, width: Float, height: Float) {
         val currentPos = boss.pos + boss.chargeOffset
         val proj = camera.project(currentPos, width, height) ?: return
         val s = proj.scale
+        val bScale = bossVisualScale(boss)
+        val unit = (s / 20f) * bScale
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
+        fun projectBossPart(localOffset: Vector3D): Offset? {
+            val unitProj = camera.project(currentPos + localOffset, width, height) ?: return null
+            return Offset(
+                x = cx + (unitProj.screenPos.x - cx) * bScale * 0.52f,
+                y = cy + (unitProj.screenPos.y - cy) * bScale * 0.52f
+            )
+        }
+
         val endlessType = boss.endlessBossType
         if (endlessType != null) {
-            drawEndlessBigBoss3D(scope, camera, boss, endlessType, currentPos, s, cx, cy, width, height)
+            drawEndlessBigBoss3D(scope, camera, boss, endlessType, currentPos, s, bScale, cx, cy, width, height)
             // Boss Evasive Boost & Hit Flash Visual Feedback
             if (boss.isEvading) {
                 scope.drawOval(
                     Color(0x6600E5FF),
-                    Offset(cx - 72f * (s / 20f), cy - 32f * (s / 20f)),
-                    Size(144f * (s / 20f), 64f * (s / 20f)),
-                    style = Stroke(3.5f)
+                    Offset(cx - 72f * unit, cy - 32f * unit),
+                    Size(144f * unit, 64f * unit),
+                    style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f))
                 )
             }
             if (boss.hitFlashTimer > 0f) {
                 scope.drawCircle(
                     Color(0x77FFFFFF),
-                    58f * (s / 20f),
+                    58f * unit,
                     Offset(cx, cy),
-                    style = Stroke(4f)
+                    style = Stroke((4f * bScale * 0.45f).coerceAtLeast(3.5f))
                 )
             }
             return
@@ -1709,11 +1738,11 @@ class Renderer3D {
 
         when (boss.empire) {
             EmpireType.DRAGON -> {
-                // Ignis Rex: Giant Wyrm with flapping wings, magma breath & glowing heart core
-                val wingSpan = 85f * (s / 20f)
-                val flap = sin(boss.animationPhase * 4.5f) * 22f
-                val head = Offset(cx, cy + 38f * (s / 20f))
-                val tail = Offset(cx, cy - 44f * (s / 20f))
+                // Ignis Rex: Giant Wyrm with flapping wings, magma breath & glowing heart core (5x scaled)
+                val wingSpan = 85f * unit
+                val flap = sin(boss.animationPhase * 4.5f) * 22f * unit
+                val head = Offset(cx, cy + 38f * unit)
+                val tail = Offset(cx, cy - 44f * unit)
                 val wingL = Offset(cx - wingSpan, cy + flap)
                 val wingR = Offset(cx + wingSpan, cy + flap)
 
@@ -1727,24 +1756,24 @@ class Renderer3D {
                     close()
                 }
                 scope.drawPath(body, Color(0xFF870000), style = Fill)
-                scope.drawPath(body, Color(0xFFFF3D00), style = Stroke(3.5f))
-                scope.drawLine(Color(0x99FFAB91), head, wingL, 3f, StrokeCap.Round)
+                scope.drawPath(body, Color(0xFFFF3D00), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f)))
+                scope.drawLine(Color(0x99FFAB91), head, wingL, (3f * bScale * 0.45f).coerceAtLeast(2.5f), StrokeCap.Round)
 
                 // Spines along back
-                scope.drawLine(Color(0xFFFFD600), head, tail, 4f)
+                scope.drawLine(Color(0xFFFFD600), head, tail, (4f * unit).coerceAtLeast(3f))
 
                 // Glowing Dragon Heart Weak Point on Chest
                 boss.weakPoint?.let { wp ->
-                    val wpProj = camera.project(currentPos + wp.offset, width, height)
-                    if (wpProj != null) {
-                        val wpx = wpProj.screenPos.x
-                        val wpy = wpProj.screenPos.y
-                        val wpRadius = wp.radius * (s / 20f) * 2.5f
+                    val wpPos = projectBossPart(wp.offset)
+                    if (wpPos != null) {
+                        val wpx = wpPos.x
+                        val wpy = wpPos.y
+                        val wpRadius = wp.radius * unit * 2.5f
                         val pulse = (sin(boss.animationPhase * 6f) * 0.5f + 0.5f)
 
                         scope.drawCircle(Color(0xFFFFD600), wpRadius * (0.8f + pulse * 0.4f), Offset(wpx, wpy))
                         scope.drawCircle(Color.White, wpRadius * 0.4f, Offset(wpx, wpy))
-                        scope.drawCircle(Color(0xFFFF1744), wpRadius * 1.3f, Offset(wpx, wpy), style = Stroke(2f))
+                        scope.drawCircle(Color(0xFFFF1744), wpRadius * 1.3f, Offset(wpx, wpy), style = Stroke(2.5f))
                     }
                 }
 
@@ -1753,29 +1782,29 @@ class Renderer3D {
                     val breathPath = tmpPath.apply {
                         reset()
                         moveTo(head.x, head.y)
-                        lineTo(cx - 50f, cy + 180f)
-                        lineTo(cx + 50f, cy + 180f)
+                        lineTo(cx - 50f * unit, cy + 180f * unit)
+                        lineTo(cx + 50f * unit, cy + 180f * unit)
                         close()
                     }
                     scope.drawPath(breathPath, Color(0xFFFF3D00).copy(alpha = 0.55f), style = Fill)
-                    scope.drawPath(breathPath, Color(0xFFFFEA00).copy(alpha = 0.85f), style = Stroke(2.5f))
+                    scope.drawPath(breathPath, Color(0xFFFFEA00).copy(alpha = 0.85f), style = Stroke(3f))
                     // Fiery tongues
-                    scope.drawCircle(Color(0xFFFFD600), 16f, head)
+                    scope.drawCircle(Color(0xFFFFD600), 16f * unit, head)
                 }
             }
 
             EmpireType.ALIEN -> {
-                // Overseer Prime: Massive Armored Flying Saucer with Energy Shield & Plasma Pods
-                val r = 58f * (s / 20f)
+                // Overseer Prime: Massive Armored Flying Saucer with Energy Shield & Plasma Pods (5x scaled)
+                val r = 58f * unit
                 scope.drawOval(Color(0xFF4A148C), Offset(cx - r, cy - r * 0.65f), Size(r * 2, r * 1.3f))
-                scope.drawOval(Color(0xFF00E5FF), Offset(cx - r, cy - r * 0.65f), Size(r * 2, r * 1.3f), style = Stroke(3f))
+                scope.drawOval(Color(0xFF00E5FF), Offset(cx - r, cy - r * 0.65f), Size(r * 2, r * 1.3f), style = Stroke((3f * bScale * 0.45f).coerceAtLeast(3f)))
                 scope.drawOval(Color(0x55B388FF), Offset(cx - r * 0.72f, cy - r * 0.50f), Size(r * 0.95f, r * 0.48f))
                 // Rotating perimeter lights
                 for (i in 0 until 8) {
                     val angle = (boss.animationPhase * 2f) + (i * kotlin.math.PI.toFloat() * 2f / 8f)
                     val lx = cx + cos(angle) * (r * 0.85f)
                     val ly = cy + sin(angle) * (r * 0.55f)
-                    scope.drawCircle(Color(0xFF00E5FF), 4f, Offset(lx, ly))
+                    scope.drawCircle(Color(0xFF00E5FF), 4f * unit, Offset(lx, ly))
                 }
 
                 // Central Warp Core
@@ -1784,17 +1813,17 @@ class Renderer3D {
 
                 // Plasma Pod Subsystems (Port & Starboard)
                 for (sub in boss.subsystems) {
-                    val subProj = camera.project(currentPos + sub.offset, width, height)
-                    if (subProj != null) {
-                        val sx = subProj.screenPos.x
-                        val sy = subProj.screenPos.y
-                        val subR = 10f * (s / 20f)
+                    val subPos = projectBossPart(sub.offset)
+                    if (subPos != null) {
+                        val sx = subPos.x
+                        val sy = subPos.y
+                        val subR = 10f * unit
                         if (sub.isDestroyed) {
                             scope.drawCircle(Color(0xFF212121), subR, Offset(sx, sy))
-                            scope.drawCircle(Color(0xFF616161), subR, Offset(sx, sy), style = Stroke(1.5f))
+                            scope.drawCircle(Color(0xFF616161), subR, Offset(sx, sy), style = Stroke(2f))
                         } else {
                             scope.drawCircle(Color(0xFF00E5FF), subR, Offset(sx, sy))
-                            scope.drawCircle(Color(0xFFE040FB), subR * 1.4f, Offset(sx, sy), style = Stroke(2f))
+                            scope.drawCircle(Color(0xFFE040FB), subR * 1.4f, Offset(sx, sy), style = Stroke(2.5f))
                         }
                     }
                 }
@@ -1806,18 +1835,18 @@ class Renderer3D {
                         Color(0xFF00E5FF).copy(alpha = shieldAlpha),
                         Offset(cx - r * 1.25f, cy - r * 0.85f),
                         Size(r * 2.5f, r * 1.7f),
-                        style = Stroke(3f)
+                        style = Stroke(3.5f)
                     )
                 }
             }
 
             EmpireType.ORC -> {
-                // Warlord Gashrak: Massive Ironclad Scrap War Zeppelin
-                val w = 62f * (s / 20f)
-                val h = 82f * (s / 20f)
-                scope.drawRoundRect(Color(0xFF3E2723), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(12f))
-                scope.drawRoundRect(Color(0xFFC2410C), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(12f), style = Stroke(3.5f))
-                scope.drawLine(Color(0x88FFAB40), Offset(cx - w * 0.38f, cy - h * 0.42f), Offset(cx + w * 0.34f, cy - h * 0.42f), 3f, StrokeCap.Round)
+                // Warlord Gashrak: Massive Ironclad Scrap War Zeppelin (5x scaled)
+                val w = 62f * unit
+                val h = 82f * unit
+                scope.drawRoundRect(Color(0xFF3E2723), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(12f * bScale * 0.45f))
+                scope.drawRoundRect(Color(0xFFC2410C), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(12f * bScale * 0.45f), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f)))
+                scope.drawLine(Color(0x88FFAB40), Offset(cx - w * 0.38f, cy - h * 0.42f), Offset(cx + w * 0.34f, cy - h * 0.42f), (3f * unit).coerceAtLeast(2.5f), StrokeCap.Round)
 
                 // Front Spiked Ram
                 val ram = tmpPath.apply {
@@ -1828,36 +1857,36 @@ class Renderer3D {
                     close()
                 }
                 scope.drawPath(ram, Color(0xFF212121), style = Fill)
-                scope.drawPath(ram, Color(0xFF84CC16), style = Stroke(2f))
+                scope.drawPath(ram, Color(0xFF84CC16), style = Stroke(2.5f))
 
                 // Twin Heavy Siege Cannon Barrels
-                scope.drawLine(Color(0xFF1E1A18), Offset(cx - 16f, cy + 10f), Offset(cx - 16f, cy + 42f), 6f, StrokeCap.Round)
-                scope.drawLine(Color(0xFF1E1A18), Offset(cx + 16f, cy + 10f), Offset(cx + 16f, cy + 42f), 6f, StrokeCap.Round)
+                scope.drawLine(Color(0xFF1E1A18), Offset(cx - 16f * unit, cy + 10f * unit), Offset(cx - 16f * unit, cy + 42f * unit), (6f * unit).coerceAtLeast(4f), StrokeCap.Round)
+                scope.drawLine(Color(0xFF1E1A18), Offset(cx + 16f * unit, cy + 10f * unit), Offset(cx + 16f * unit, cy + 42f * unit), (6f * unit).coerceAtLeast(4f), StrokeCap.Round)
 
                 // Exposed Boiler Exhaust Weak Point (Rear Center)
                 boss.weakPoint?.let { wp ->
-                    val wpProj = camera.project(currentPos + wp.offset, width, height)
-                    if (wpProj != null) {
-                        val wpx = wpProj.screenPos.x
-                        val wpy = wpProj.screenPos.y
-                        val wpR = wp.radius * (s / 20f) * 2.2f
+                    val wpPos = projectBossPart(wp.offset)
+                    if (wpPos != null) {
+                        val wpx = wpPos.x
+                        val wpy = wpPos.y
+                        val wpR = wp.radius * unit * 2.2f
                         scope.drawCircle(Color(0xFFFF3D00), wpR, Offset(wpx, wpy))
                         scope.drawCircle(Color(0xFFFFD600), wpR * 0.5f, Offset(wpx, wpy))
-                        scope.drawCircle(Color.White, wpR * 1.3f, Offset(wpx, wpy), style = Stroke(2f))
+                        scope.drawCircle(Color.White, wpR * 1.3f, Offset(wpx, wpy), style = Stroke(2.5f))
                     }
                 }
             }
 
             EmpireType.HUMAN -> {
-                // Project Titan: Heavy Tandem-Rotor Fortress Gunship
-                val w = 68f * (s / 20f)
-                val h = 88f * (s / 20f)
-                scope.drawRoundRect(Color(0xFF0F172A), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(10f))
-                scope.drawRoundRect(Color(0xFF0284C7), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(10f), style = Stroke(3.5f))
-                scope.drawLine(Color(0x997DD3FC), Offset(cx - w * 0.38f, cy - h * 0.42f), Offset(cx + w * 0.34f, cy - h * 0.42f), 3f, StrokeCap.Round)
+                // Project Titan: Heavy Tandem-Rotor Fortress Gunship (5x scaled)
+                val w = 68f * unit
+                val h = 88f * unit
+                scope.drawRoundRect(Color(0xFF0F172A), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(10f * bScale * 0.45f))
+                scope.drawRoundRect(Color(0xFF0284C7), Offset(cx - w / 2, cy - h / 2), Size(w, h), androidx.compose.ui.geometry.CornerRadius(10f * bScale * 0.45f), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f)))
+                scope.drawLine(Color(0x997DD3FC), Offset(cx - w * 0.38f, cy - h * 0.42f), Offset(cx + w * 0.34f, cy - h * 0.42f), (3f * unit).coerceAtLeast(2.5f), StrokeCap.Round)
 
                 // Front & Rear Tandem Rotors spinning in opposite directions
-                val rotorR = 42f * (s / 20f)
+                val rotorR = 42f * unit
                 val frontAngle = boss.animationPhase * 10f
                 val rearAngle = -boss.animationPhase * 10f
                 val frontY = cy + h * 0.3f
@@ -1866,27 +1895,27 @@ class Renderer3D {
                 // Front Rotor (3 blades)
                 for (b in 0..2) {
                     val a = frontAngle + b * (kotlin.math.PI * 2.0 / 3.0)
-                    scope.drawLine(Color(0xFFECEFF1), Offset(cx, frontY), Offset(cx + cos(a).toFloat() * rotorR, frontY + sin(a).toFloat() * rotorR * 0.5f), 3f)
+                    scope.drawLine(Color(0xFFECEFF1), Offset(cx, frontY), Offset(cx + cos(a).toFloat() * rotorR, frontY + sin(a).toFloat() * rotorR * 0.5f), (3f * unit).coerceAtLeast(2.5f))
                 }
                 // Rear Rotor (3 blades)
                 for (b in 0..2) {
                     val a = rearAngle + b * (kotlin.math.PI * 2.0 / 3.0)
-                    scope.drawLine(Color(0xFF90A4AE), Offset(cx, rearY), Offset(cx + cos(a).toFloat() * rotorR, rearY + sin(a).toFloat() * rotorR * 0.5f), 3f)
+                    scope.drawLine(Color(0xFF90A4AE), Offset(cx, rearY), Offset(cx + cos(a).toFloat() * rotorR, rearY + sin(a).toFloat() * rotorR * 0.5f), (3f * unit).coerceAtLeast(2.5f))
                 }
 
                 // Subsystems: 30mm Vulcan Gatling + Left/Right Missile Pods
                 for (sub in boss.subsystems) {
-                    val subProj = camera.project(currentPos + sub.offset, width, height)
-                    if (subProj != null) {
-                        val sx = subProj.screenPos.x
-                        val sy = subProj.screenPos.y
-                        val subR = 8f * (s / 20f)
+                    val subPos = projectBossPart(sub.offset)
+                    if (subPos != null) {
+                        val sx = subPos.x
+                        val sy = subPos.y
+                        val subR = 8f * unit
                         if (sub.isDestroyed) {
                             scope.drawCircle(Color(0xFF263238), subR, Offset(sx, sy))
-                            scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, Offset(sx, sy), style = Stroke(1.5f))
+                            scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, Offset(sx, sy), style = Stroke(2f))
                         } else {
                             scope.drawCircle(Color(0xFFF59E0B), subR, Offset(sx, sy))
-                            scope.drawCircle(Color(0xFF0284C7), subR * 1.3f, Offset(sx, sy), style = Stroke(2f))
+                            scope.drawCircle(Color(0xFF0284C7), subR * 1.3f, Offset(sx, sy), style = Stroke(2.5f))
                         }
                     }
                 }
@@ -1897,8 +1926,8 @@ class Renderer3D {
                         Color(0xFF38BDF8).copy(alpha = 0.45f),
                         Offset(cx - w * 0.65f, cy - h * 0.6f),
                         Size(w * 1.3f, h * 1.2f),
-                        androidx.compose.ui.geometry.CornerRadius(14f),
-                        style = Stroke(2.5f)
+                        androidx.compose.ui.geometry.CornerRadius(14f * bScale * 0.45f),
+                        style = Stroke(3f)
                     )
                 }
             }
@@ -1908,17 +1937,17 @@ class Renderer3D {
         if (boss.isEvading) {
             scope.drawOval(
                 Color(0x6600E5FF),
-                Offset(cx - 72f * (s / 20f), cy - 32f * (s / 20f)),
-                Size(144f * (s / 20f), 64f * (s / 20f)),
-                style = Stroke(3.5f)
+                Offset(cx - 72f * unit, cy - 32f * unit),
+                Size(144f * unit, 64f * unit),
+                style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f))
             )
         }
         if (boss.hitFlashTimer > 0f) {
             scope.drawCircle(
                 Color(0x77FFFFFF),
-                56f * (s / 20f),
+                56f * unit,
                 Offset(cx, cy),
-                style = Stroke(4f)
+                style = Stroke((4f * bScale * 0.45f).coerceAtLeast(3.5f))
             )
         }
     }
@@ -1930,13 +1959,21 @@ class Renderer3D {
         bossType: EndlessBossType,
         currentPos: Vector3D,
         s: Float,
+        bScale: Float,
         cx: Float,
         cy: Float,
         width: Float,
         height: Float
     ) {
-        val unit = s / 20f
+        val unit = (s / 20f) * bScale
         val tierAccent = if (boss.bossTier > 1) Color(0xFFFFD600) else bossType.accentColor
+        fun projectEndlessPart(localOffset: Vector3D): Offset? {
+            val unitProj = camera.project(currentPos + localOffset, width, height) ?: return null
+            return Offset(
+                x = cx + (unitProj.screenPos.x - cx) * bScale * 0.52f,
+                y = cy + (unitProj.screenPos.y - cy) * bScale * 0.52f
+            )
+        }
 
         when (bossType) {
             EndlessBossType.HEAVY_TANK_BOSS -> {
@@ -2052,17 +2089,17 @@ class Renderer3D {
 
         // Subsystems
         for (sub in boss.subsystems) {
-            val subProj = camera.project(currentPos + sub.offset, width, height)
-            if (subProj != null) {
-                val sx = subProj.screenPos.x
-                val sy = subProj.screenPos.y
+            val subPos = projectEndlessPart(sub.offset)
+            if (subPos != null) {
+                val sx = subPos.x
+                val sy = subPos.y
                 val subR = 9f * unit
                 if (sub.isDestroyed) {
                     scope.drawCircle(Color(0xFF212121), subR, Offset(sx, sy))
-                    scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, Offset(sx, sy), style = Stroke(1.5f))
+                    scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, Offset(sx, sy), style = Stroke(2f))
                 } else {
                     scope.drawCircle(tierAccent, subR, Offset(sx, sy))
-                    scope.drawCircle(Color.White, subR * 1.3f, Offset(sx, sy), style = Stroke(2f))
+                    scope.drawCircle(Color.White, subR * 1.3f, Offset(sx, sy), style = Stroke(2.5f))
                 }
             }
         }
@@ -2070,10 +2107,10 @@ class Renderer3D {
         // Weak Point Pulse
         boss.weakPoint?.let { wp ->
             if (wp.isExposed) {
-                val wpProj = camera.project(currentPos + wp.offset, width, height)
-                if (wpProj != null) {
-                    val wpx = wpProj.screenPos.x
-                    val wpy = wpProj.screenPos.y
+                val wpPos = projectEndlessPart(wp.offset)
+                if (wpPos != null) {
+                    val wpx = wpPos.x
+                    val wpy = wpPos.y
                     val wpR = wp.radius * unit * 2.2f
                     val pulse = sin(boss.animationPhase * 6f) * 0.5f + 0.5f
                     scope.drawCircle(Color(0xFFFFD600), wpR * (0.85f + pulse * 0.35f), Offset(wpx, wpy))
@@ -2174,27 +2211,34 @@ class Renderer3D {
 
     private fun drawTargetLockReticle(scope: DrawScope, camera: Camera3D, engine: GameEngine, width: Float, height: Float) {
         val targetId = engine.player.lockedTargetId ?: return
-        val targetPos = engine.activeBoss?.pos ?: engine.enemies.find { it.id == targetId }?.pos ?: return
+        val boss = engine.activeBoss
+        val targetEnemy = if (boss == null) engine.enemies.find { it.id == targetId } else null
+        val targetPos = boss?.pos ?: targetEnemy?.pos ?: return
         val proj = camera.project(targetPos, width, height) ?: return
 
         val s = proj.scale
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
-        val rSize = 38f * (s / 20f)
+        val reticleFactor = when {
+            boss != null -> bossVisualScale(boss) * 0.72f
+            targetEnemy != null -> enemyVisualScale(targetEnemy.category) * 0.36f
+            else -> 1.0f
+        }
+        val rSize = 38f * (s / 20f) * reticleFactor
+        val bLen = 8f * (s / 20f) * reticleFactor
 
         val lockColor = if (engine.player.lockProgress >= 0.9f) Color(0xFFFF1744) else Color(0xFFFF9100)
         // 4 corner brackets
-        val bLen = 8f * (s / 20f)
-        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize + bLen, cy - rSize), 2.5f)
-        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize, cy - rSize + bLen), 2.5f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize + bLen, cy - rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize, cy - rSize + bLen), 3f)
 
-        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize - bLen, cy - rSize), 2.5f)
-        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize, cy - rSize + bLen), 2.5f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize - bLen, cy - rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize, cy - rSize + bLen), 3f)
 
-        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize + bLen, cy + rSize), 2.5f)
-        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize, cy + rSize - bLen), 2.5f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize + bLen, cy + rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize, cy + rSize - bLen), 3f)
 
-        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize - bLen, cy + rSize), 2.5f)
-        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize, cy + rSize - bLen), 2.5f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize - bLen, cy + rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize, cy + rSize - bLen), 3f)
     }
 }

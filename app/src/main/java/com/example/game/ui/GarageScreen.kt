@@ -122,7 +122,10 @@ fun GarageScreen(
             initialHeloClass = currentHeloClass,
             initialSkin = currentSkin,
             initialUpgrades = currentUpgrades
-        )
+        ).apply {
+            camera.y = -22f
+            camera.z = 40f
+        }
     }
     LaunchedEffect(previewEngine, enablePreviewAnimation) {
         if (!enablePreviewAnimation) return@LaunchedEffect

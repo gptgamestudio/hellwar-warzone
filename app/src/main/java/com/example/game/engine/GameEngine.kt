@@ -863,9 +863,9 @@ class GameEngine(
                 spawnEndlessWaveEnemy()
             }
         } else {
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -5f, 22f)
-            spawnEnemy(EnemyCategory.GROUND_TANK, 4f, 26f)
-            spawnEnemy(EnemyCategory.AA_TURRET, 0f, 32f)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -9f, 28f)
+            spawnEnemy(EnemyCategory.GROUND_TANK, 8f, 34f)
+            spawnEnemy(EnemyCategory.AA_TURRET, 0f, 40f)
         }
     }
 
@@ -1105,8 +1105,8 @@ class GameEngine(
                 player.mgTimer = 0f
                 player.activeMuzzleFlash = true
 
-                val leftMuzzle = Vector3D(player.pos.x - 1.1f, player.pos.y + 1.8f, player.pos.z - 0.2f)
-                val rightMuzzle = Vector3D(player.pos.x + 1.1f, player.pos.y + 1.8f, player.pos.z - 0.2f)
+                val leftMuzzle = Vector3D(player.pos.x - 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
+                val rightMuzzle = Vector3D(player.pos.x + 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
                 val bulletSpeed = 75.0f
 
                 val dmg = player.mgDamage
@@ -1200,9 +1200,9 @@ class GameEngine(
         camera.screenShake = 3.5f
         audioSystem?.playPlasmaCharge()
 
-        val offsets = listOf(-2.4f, -1.2f, 0f, 1.2f, 2.4f)
+        val offsets = listOf(-4.2f, -2.1f, 0f, 2.1f, 4.2f)
         for (xOff in offsets) {
-            val origin = Vector3D(player.pos.x + xOff, player.pos.y + 2.5f, player.pos.z - 0.1f)
+            val origin = Vector3D(player.pos.x + xOff, player.pos.y + 4.2f, player.pos.z - 0.1f)
             addBullet(
                 obtainBullet(
                     pos = origin,
@@ -1276,7 +1276,7 @@ class GameEngine(
 
         val spreads = listOf(-3.0f, -1.0f, 1.0f, 3.0f)
         for (spread in spreads) {
-            val podOffset = Vector3D(player.pos.x + (spread * 0.35f), player.pos.y + 1.2f, player.pos.z - 0.2f)
+            val podOffset = Vector3D(player.pos.x + (spread * 0.9f), player.pos.y + 2.8f, player.pos.z - 0.2f)
             val rocket = RocketCluster(
                 id = UUID.randomUUID().toString(),
                 pos = podOffset,
@@ -1303,8 +1303,8 @@ class GameEngine(
 
         val targetId = player.lockedTargetId
 
-        val leftPod = Vector3D(player.pos.x - 1.8f, player.pos.y + 1.0f, player.pos.z - 0.3f)
-        val rightPod = Vector3D(player.pos.x + 1.8f, player.pos.y + 1.0f, player.pos.z - 0.3f)
+        val leftPod = Vector3D(player.pos.x - 4.2f, player.pos.y + 2.4f, player.pos.z - 0.3f)
+        val rightPod = Vector3D(player.pos.x + 4.2f, player.pos.y + 2.4f, player.pos.z - 0.3f)
 
         val dmg = player.missileDamage
         addMissile(GuidedMissile(UUID.randomUUID().toString(), leftPod, Vector3D(-2.5f, 22.0f, 0f), targetId, damage = dmg))
@@ -2310,11 +2310,12 @@ class GameEngine(
             }
         }
 
-        // 1. Check Destructible Subsystems
+        // 1. Check Destructible Subsystems (preserve exact offset match + 5x visual wing pod hit zone)
         for (subsystem in boss.subsystems) {
             if (!subsystem.isDestroyed) {
                 val subPos = currentBossPos + subsystem.offset
-                if (withinHitRange(subPos, 3.2f)) {
+                val visualSubPos = currentBossPos + (subsystem.offset * 2.6f)
+                if (withinHitRange(subPos, 3.2f) || withinHitRange(visualSubPos, 4.5f)) {
                     val wasDestroyed = subsystem.takeDamage(damage)
                     boss.registerHit(discreteHits, isWeakPointHit = false)
                     createExplosion(subPos, Color(0xFFFF9100), count = 6, speed = 5f)
@@ -2337,7 +2338,8 @@ class GameEngine(
         boss.weakPoint?.let { wp ->
             if (wp.isExposed) {
                 val wpPos = currentBossPos + wp.offset
-                if (withinHitRange(wpPos, wp.radius)) {
+                val visualWpPos = currentBossPos + (wp.offset * 2.6f)
+                if (withinHitRange(wpPos, wp.radius) || withinHitRange(visualWpPos, wp.radius * 2.0f)) {
                     boss.takeDamage(damage, isWeakPointHit = true)
                     boss.registerHit(discreteHits, isWeakPointHit = true)
                     createExplosion(wpPos, Color(0xFFFFD600), count = 16, speed = 8f)
@@ -2350,8 +2352,8 @@ class GameEngine(
             }
         }
 
-        // 3. Main Hull Hit
-        if (withinHitRange(currentBossPos, if (isGroundOrTallBoss) 8.8f else 7.8f)) {
+        // 3. Main Hull Hit (expanded for 5x boss silhouettes)
+        if (withinHitRange(currentBossPos, if (isGroundOrTallBoss) 19.0f else 18.8f)) {
             boss.takeDamage(damage, isWeakPointHit = false)
             boss.registerHit(discreteHits, isWeakPointHit = false)
             createExplosion(hitPos, boss.empire.primaryColor, count = 8, speed = 6f)
@@ -2450,6 +2452,17 @@ class GameEngine(
         }
     }
 
+    internal fun enemyHitRadius(category: EnemyCategory): Float = when (category) {
+        EnemyCategory.INFANTRY_SOLDIER -> 4.2f
+        EnemyCategory.ROCKET_SOLDIER -> 4.5f
+        EnemyCategory.WATCHTOWER_SNIPER -> 5.0f
+        EnemyCategory.AA_TURRET -> 5.8f
+        EnemyCategory.MISSILE_LAUNCHER -> 5.8f
+        EnemyCategory.GROUND_TANK -> 6.4f
+        EnemyCategory.ATTACK_HELICOPTER -> 5.8f
+        EnemyCategory.FIGHTER_AIRCRAFT -> 5.8f
+    }
+
     private fun checkCollisions() {
         // 1. Player Bullets vs Enemies & Boss
         val bIt = bullets.iterator()
@@ -2504,7 +2517,7 @@ class GameEngine(
             if (hitBarracks) continue
 
             for (enemy in enemies) {
-                val hitDist = if (enemy.isGroundUnit) 3.0f else 2.4f
+                val hitDist = enemyHitRadius(enemy.category)
                 if ((b.pos - enemy.pos).length() < hitDist) {
                     enemy.health -= b.damage
                     enemy.isAlerted = true
@@ -2554,13 +2567,14 @@ class GameEngine(
 
             if (!exploded) {
                 for (enemy in enemies) {
-                    if ((r.pos - enemy.pos).length() < r.splashRadius) {
+                    val directDist = maxOf(r.splashRadius, enemyHitRadius(enemy.category) + 1.5f)
+                    if ((r.pos - enemy.pos).length() < directDist) {
                         enemy.health -= r.damage
                         enemy.isAlerted = true
                         enemy.hitFlashTimer = 0.18f
                         exploded = true
                         for (other in enemies) {
-                            if (other.id != enemy.id && (other.pos - r.pos).length() < r.splashRadius) {
+                            if (other.id != enemy.id && (other.pos - r.pos).length() < r.splashRadius + 3.5f) {
                                 other.health -= r.damage * 0.6f
                                 other.isAlerted = true
                             }
@@ -2614,13 +2628,14 @@ class GameEngine(
                 // Player missile vs Enemies
                 if (!impacted) {
                     for (enemy in enemies) {
-                        if ((m.pos - enemy.pos).length() < 3.2f) {
+                        val hitDist = maxOf(3.2f, enemyHitRadius(enemy.category) + 1.0f)
+                        if ((m.pos - enemy.pos).length() < hitDist) {
                             enemy.health -= m.damage
                             enemy.isAlerted = true
                             enemy.hitFlashTimer = 0.2f
                             impacted = true
                             for (other in enemies) {
-                                if (other.id != enemy.id && (other.pos - m.pos).length() < 6.5f) {
+                                if (other.id != enemy.id && (other.pos - m.pos).length() < 8.5f) {
                                     other.health -= m.damage * 0.5f
                                     other.isAlerted = true
                                 }
@@ -2631,7 +2646,7 @@ class GameEngine(
                 }
             } else {
                 // Enemy missile vs Player
-                if ((m.pos - player.pos).length() < 2.2f) {
+                if ((m.pos - player.pos).length() < 3.0f) {
                     applyPlayerIncomingDamage(rawDamage = m.damage, hitWeight = 1)
                     impacted = true
                     camera.screenShake = 3.5f
@@ -2651,7 +2666,7 @@ class GameEngine(
             val b = ebIt.next()
             if (b.isPlayer) continue
 
-            val hitDist = if (b.isFlakBurst) 3.0f else 1.8f
+            val hitDist = if (b.isFlakBurst) 3.8f else 2.6f
             if ((b.pos - player.pos).length() < hitDist) {
                 applyPlayerIncomingDamage(rawDamage = b.damage, hitWeight = 1)
                 camera.screenShake = 2.0f

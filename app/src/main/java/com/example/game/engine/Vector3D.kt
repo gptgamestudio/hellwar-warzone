@@ -44,7 +44,7 @@ class Camera3D(
 
         // Smooth aerial camera tracking with horizontal, forward, and vertical velocity look-ahead
         val leadX = (velX * 0.14f).coerceIn(-4.5f, 4.5f)
-        val leadY = (velY * 0.12f).coerceIn(-3.5f, 5.5f)
+        val leadY = (velY * 0.05f).coerceIn(-3.0f, 1.4f)
         val leadZ = (velZ * 0.16f).coerceIn(-0.8f, 1.0f)
         val speedZoomZ = (kotlin.math.abs(velY) * 0.03f).coerceIn(0f, 1.0f)
         val targetCamX = targetX + leadX
