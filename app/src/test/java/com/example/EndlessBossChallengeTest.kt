@@ -127,7 +127,7 @@ class EndlessBossChallengeTest {
         )
         assertEquals(BossEncounterState.BOSS_DEFEATED, engine.bossEncounterState)
         var guard = 0
-        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 80) {
+        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 120) {
             engine.player.invulnerableTimer = 1.0f
             engine.update(0.15f)
             guard++
@@ -276,10 +276,10 @@ class EndlessBossChallengeTest {
         assertEquals(BossEncounterState.BOSS_DEFEATED, engine.bossEncounterState)
         assertEquals("BIG BOSS DEFEATED!", engine.hudState.value.bossAnnouncementTitle)
 
-        // Step through BOSS_DEFEATED -> NEXT_WAVE -> NORMAL_WAVE
+        // Step through 15s exploration (BOSS_DEFEATED -> NEXT_WAVE -> NORMAL_WAVE)
         var sawNextWaveBanner = false
         var guard = 0
-        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 80) {
+        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 120) {
             engine.player.invulnerableTimer = 1.0f
             engine.update(0.15f)
             if (engine.bossEncounterState == BossEncounterState.NEXT_WAVE) {
@@ -656,6 +656,135 @@ class EndlessBossChallengeTest {
                 renderer.render(this, engine, size.width, size.height)
             }
             bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun scenario14_allFourEmpires_enforceExact100AirEnemies_oneBoss_and15SecondExplorationBetweenCycles() {
+        for (empire in EmpireType.entries) {
+            val engine = GameEngine(
+                selectedEmpire = empire,
+                gameMode = GameMode.ENDLESS_SURVIVAL,
+                initialEndlessMaxActiveEnemies = 10,
+                initialEndlessSpawnIntervalSec = 0.25f
+            )
+            engine.player.isAutoFiring = false
+
+            // Cycle 1: track total spawned, active + defeated cap <= 100, and air-only composition
+            var steps = 0
+            while (engine.endlessCycleKills < 99 && steps < 4000) {
+                engine.player.invulnerableTimer = 1.0f
+                assertTrue(
+                    "$empire spawned (${engine.endlessCycleSpawned}) must never exceed 100",
+                    engine.endlessCycleSpawned <= 100
+                )
+                assertTrue(
+                    "$empire kills + live (${engine.endlessCycleKills + engine.enemies.size}) must never exceed 100",
+                    engine.endlessCycleKills + engine.enemies.size <= 100
+                )
+                assertNull("$empire Boss must NOT spawn before 100 kills", engine.activeBoss)
+                assertEquals(100 - engine.endlessCycleKills, engine.endlessCycleRemaining)
+                assertTrue(
+                    "$empire enemies must be air-only",
+                    engine.enemies.all {
+                        it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT
+                    }
+                )
+                if (engine.enemies.isNotEmpty()) {
+                    val neededBeforeLast = 99 - engine.endlessCycleKills
+                    engine.enemies.take(neededBeforeLast).forEach { it.health = 0f }
+                }
+                engine.update(0.15f)
+                steps++
+            }
+            assertEquals(99, engine.endlessCycleKills)
+            assertEquals(1, engine.endlessCycleRemaining)
+
+            // Wait until the 100th enemy is spawned; verify total spawned == 100 and NO 101st spawns
+            var waitLastSpawn = 0
+            while (engine.enemies.isEmpty() && waitLastSpawn < 60) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.15f)
+                waitLastSpawn++
+            }
+            assertEquals(1, engine.enemies.size)
+            assertEquals(100, engine.endlessCycleSpawned)
+
+            // Hold for several frames with the 100th enemy still alive -> Boss must NOT spawn
+            repeat(5) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.15f)
+                assertNull("$empire Boss must wait until last regular enemy is defeated", engine.activeBoss)
+                assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                assertEquals(1, engine.enemies.size)
+            }
+
+            // Defeat the 100th regular enemy -> Cycle clears regular enemies (0 remaining) and transitions to BOSS_INTRO
+            engine.enemies.first().health = 0f
+            engine.update(0.15f)
+            assertEquals(100, engine.endlessCycleKills)
+            assertEquals(0, engine.endlessCycleRemaining)
+            assertTrue(engine.enemies.isEmpty())
+            assertEquals(BossEncounterState.BOSS_INTRO, engine.bossEncounterState)
+
+            // Advance into BOSS_ACTIVE -> exactly ONE airborne Big Boss, zero regular enemies
+            stepUntilBossActive(engine)
+            val boss = engine.activeBoss!!
+            assertEquals(empire, boss.empire)
+            assertTrue("$empire Big Boss must remain airborne", boss.pos.z >= 9.0f)
+            engine.spawnEndlessBigBoss() // Duplicate call ignored
+            assertTrue(engine.activeBoss === boss)
+            repeat(10) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.2f)
+                assertTrue("$empire must NOT spawn regular enemies during boss fight", engine.enemies.isEmpty())
+                assertTrue(engine.activeBoss === boss)
+            }
+
+            // Defeat Big Boss -> cycle clears and begins EXACT 15 seconds of free exploration
+            engine.applyDamageToBoss(boss.maxHealth * 5f, boss.pos.copy(), discreteHits = boss.maxBossHits + 10)
+            assertNull(engine.activeBoss)
+            assertEquals(1, engine.endlessBossesDefeated)
+            assertEquals(0, engine.endlessCycleKills)
+            assertEquals(0, engine.endlessCycleSpawned)
+            assertEquals(100, engine.endlessCycleRemaining)
+            assertEquals(BossEncounterState.BOSS_DEFEATED, engine.bossEncounterState)
+
+            // Step 14.5 seconds (29 * 0.5f): must stay in exploration with ZERO regular enemies and ZERO boss
+            repeat(29) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.15f)
+                engine.update(0.15f)
+                engine.update(0.10f)
+                engine.update(0.10f)
+                assertTrue("$empire must remain enemy-free during 15s exploration", engine.enemies.isEmpty())
+                assertNull("$empire must remain boss-free during 15s exploration", engine.activeBoss)
+                assertTrue(engine.bossEncounterState != BossEncounterState.NORMAL_WAVE)
+            }
+
+            // Advance remaining 0.5s -> exactly 15.0s elapsed -> starts next 100-enemy cycle
+            repeat(5) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
+            assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+            assertTrue(
+                "$empire next cycle must spawn initial aircraft after 15s exploration",
+                engine.enemies.isNotEmpty()
+            )
+            assertEquals(engine.enemies.size, engine.endlessCycleSpawned)
+            assertEquals(0, engine.endlessCycleKills)
+            assertEquals(100, engine.endlessCycleRemaining)
+
+            // Complete Cycle 2 as well to confirm repeat loop across cycles
+            advanceRegularKillsTo(engine, 200)
+            stepUntilBossActive(engine)
+            val boss2 = engine.activeBoss!!
+            assertEquals(2, boss2.bossTier)
+            defeatActiveBossAndResumeNextCycle(engine)
+            assertEquals(2, engine.endlessBossesDefeated)
+            assertEquals(200, engine.endlessTotalRegularKills)
+            assertEquals(0, engine.endlessCycleKills)
         }
     }
 }

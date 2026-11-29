@@ -114,6 +114,7 @@ data class GameHudState(
     val endlessAggregateKills: Int = 0,
     val endlessAggregateTarget: Int = GameEngine.ENDLESS_CHALLENGE_TARGET,
     val endlessCycleKills: Int = 0,
+    val endlessCycleRemaining: Int = GameEngine.ENDLESS_BOSS_CYCLE_KILLS,
     val endlessCycleTarget: Int = GameEngine.ENDLESS_BOSS_CYCLE_KILLS,
     val endlessBossesDefeated: Int = 0,
     val endlessBossRotationIndex: Int = 0,
@@ -250,6 +251,10 @@ class GameEngine(
         private set
     var endlessCycleKills: Int = 0
         private set
+    var endlessCycleSpawned: Int = 0
+        private set
+    val endlessCycleRemaining: Int
+        get() = (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(0)
     var endlessBossesDefeated: Int = 0
         private set
     var endlessBossRotationIndex: Int = 0
@@ -323,9 +328,10 @@ class GameEngine(
         const val EMPIRE_ENDLESS_CHALLENGE_TARGET = 250_000
         const val ENDLESS_CHALLENGE_TARGET = 1_000_000
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
+        const val ENDLESS_EXPLORATION_DURATION_SEC = 15.0f
         private const val BOSS_INTRO_DURATION_SEC = 1.5f
-        private const val BOSS_DEFEATED_BANNER_SEC = 1.8f
-        private const val NEXT_WAVE_BANNER_SEC = 0.8f
+        private const val BOSS_DEFEATED_BANNER_SEC = 2.0f
+        private const val NEXT_WAVE_EXPLORATION_SEC = ENDLESS_EXPLORATION_DURATION_SEC - BOSS_DEFEATED_BANNER_SEC
         const val MIN_AIRCRAFT_SEPARATION = 11.5f
         const val MIN_BOSS_AIRCRAFT_SEPARATION = 16.0f
 
@@ -545,6 +551,7 @@ class GameEngine(
             } else {
                 initialEndlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
             }
+            endlessCycleSpawned = endlessCycleKills
             endlessBossesDefeated = if (preserveEndlessCumulative) {
                 maxOf(initialEndlessBossesDefeated, endlessBossesDefeated).coerceAtLeast(0)
             } else {
@@ -748,6 +755,7 @@ class GameEngine(
         ).coerceAtLeast(0)
         kills = endlessTotalRegularKills
         endlessCycleKills = checkpoint.cycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
+        endlessCycleSpawned = endlessCycleKills
         endlessBossesDefeated = maxOf(initialEndlessBossesDefeated, checkpoint.bossesDefeated).coerceAtLeast(0)
         endlessBossRotationIndex = selectedEmpire.ordinal
         endlessBossRewardClaimed = checkpoint.bossRewardClaimed
@@ -804,11 +812,13 @@ class GameEngine(
             }
             BossEncounterState.BOSS_DEFEATED, BossEncounterState.NEXT_WAVE -> {
                 endlessCycleKills = 0
+                endlessCycleSpawned = 0
                 bossEncounterState = BossEncounterState.NEXT_WAVE
-                bossStateTimer = 0.6f
+                bossStateTimer = NEXT_WAVE_EXPLORATION_SEC
                 activeEndlessBossType = null
-                bossAnnouncementTitle = "NEXT WAVE INCOMING"
-                bossAnnouncementSubtitle = "CYCLE #${endlessBossesDefeated + 1}"
+                bossAnnouncementTitle = "FREE EXPLORATION"
+                val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                bossAnnouncementSubtitle = "NEXT CYCLE #${endlessBossesDefeated + 1} IN ${secsLeft}s • 100 HOSTILES"
             }
             BossEncounterState.NORMAL_WAVE -> {
                 if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
@@ -818,7 +828,12 @@ class GameEngine(
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    val initialBurst = minOf(2, endlessMaxActiveEnemies, (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0))
+                    val initialBurst = minOf(
+                        2,
+                        endlessMaxActiveEnemies,
+                        (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
+                        (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
+                    )
                     repeat(initialBurst) {
                         spawnEndlessWaveEnemy()
                     }
@@ -865,7 +880,16 @@ class GameEngine(
 
     private fun spawnInitialSquadron() {
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            val initialBurst = minOf(2, endlessMaxActiveEnemies, (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0))
+            if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+                triggerEndlessBossIntro()
+                return
+            }
+            val initialBurst = minOf(
+                2,
+                endlessMaxActiveEnemies,
+                (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
+                (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
+            )
             repeat(initialBurst) {
                 spawnEndlessWaveEnemy()
             }
@@ -1334,7 +1358,12 @@ class GameEngine(
 
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             val activeLimit = endlessMaxActiveEnemies.coerceIn(1, MAX_ACTIVE_ENEMIES)
-            if (bossEncounterState == BossEncounterState.NORMAL_WAVE && activeBoss == null) {
+            val canSpawnCycleEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                activeBoss == null &&
+                !bossSpawned &&
+                endlessCycleSpawned < ENDLESS_BOSS_CYCLE_KILLS &&
+                (endlessCycleKills + enemies.size) < ENDLESS_BOSS_CYCLE_KILLS
+            if (canSpawnCycleEnemy) {
                 if (waveTransitionTimer > 0f) {
                     waveTransitionTimer = (waveTransitionTimer - delta).coerceAtLeast(0f)
                     if (waveTransitionTimer <= 0f) {
@@ -1536,12 +1565,14 @@ class GameEngine(
                 it.remove()
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                     waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
+                    endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
                 }
             } else if (enemy.pos.y < camera.y - 24.0f) {
                 recycleEnemy(enemy)
                 it.remove()
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                     waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
+                    endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
                 }
             }
         }
@@ -1669,14 +1700,23 @@ class GameEngine(
     }
 
     private fun spawnEndlessWaveEnemy() {
-        if (bossEncounterState != BossEncounterState.NORMAL_WAVE || activeBoss != null) return
+        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
+            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+            activeBoss != null ||
+            bossSpawned
+        ) return
         val activeLimit = endlessMaxActiveEnemies.coerceIn(1, MAX_ACTIVE_ENEMIES)
-        if (waveEnemiesSpawned >= waveTotalEnemies || enemies.size >= activeLimit) return
+        if (endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
+            (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS ||
+            waveEnemiesSpawned >= waveTotalEnemies ||
+            enemies.size >= activeLimit
+        ) return
         val spawnX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 38f)).coerceIn(minX + 4f, maxX - 4f)
         val spawnY = player.pos.y + 30f + (Math.random().toFloat() * 12f)
         val category = nextMixedEndlessCategory()
         if (spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true)) {
             waveEnemiesSpawned++
+            endlessCycleSpawned++
         }
     }
 
@@ -1690,6 +1730,15 @@ class GameEngine(
 
     private fun spawnEnemy(category: EnemyCategory, x: Float, y: Float, alerted: Boolean = false): Boolean {
         if (category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT) {
+            return false
+        }
+        if (gameMode == GameMode.ENDLESS_SURVIVAL &&
+            (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+                activeBoss != null ||
+                bossSpawned ||
+                endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
+                (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS)
+        ) {
             return false
         }
         if (enemies.size >= MAX_ACTIVE_ENEMIES) return false
@@ -1851,8 +1900,8 @@ class GameEngine(
             BossEncounterState.NORMAL_WAVE -> Unit
             BossEncounterState.BOSS_INTRO -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0f) {
-                    if (activeBoss == null && !bossSpawned) {
+                if (bossStateTimer <= 0.0001f) {
+                    if (activeBoss == null && !bossSpawned && enemies.isEmpty()) {
                         spawnEndlessBigBoss()
                     }
                     bossEncounterState = BossEncounterState.BOSS_ACTIVE
@@ -1868,25 +1917,43 @@ class GameEngine(
             }
             BossEncounterState.BOSS_DEFEATED -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0f) {
+                if (bossStateTimer <= 0.0001f) {
+                    val spillover = (-bossStateTimer).coerceAtLeast(0f)
                     endlessCycleKills = 0
+                    endlessCycleSpawned = 0
                     bossEncounterState = BossEncounterState.NEXT_WAVE
-                    bossStateTimer = NEXT_WAVE_BANNER_SEC
-                    bossAnnouncementTitle = "NEXT WAVE INCOMING"
-                    bossAnnouncementSubtitle = "CYCLE #${endlessBossesDefeated + 1} • $ENDLESS_BOSS_CYCLE_KILLS HOSTILES"
+                    bossStateTimer = (NEXT_WAVE_EXPLORATION_SEC - spillover).coerceAtLeast(0f)
+                    bossAnnouncementTitle = "FREE EXPLORATION"
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                    bossAnnouncementSubtitle = "NEXT CYCLE #${endlessBossesDefeated + 1} IN ${secsLeft}s • 100 HOSTILES"
                 }
             }
             BossEncounterState.NEXT_WAVE -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0f) {
+                if (bossStateTimer <= 0.0001f) {
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
+                    waveTransitionTimer = 0f
                     enemySpawnTimer = 0.25f
                     if (waveEnemiesDefeated >= waveTotalEnemies && enemies.isEmpty()) {
                         completeCurrentEndlessWave()
                     }
+                    waveTransitionTimer = 0f
+                    val initialGroup = minOf(
+                        2,
+                        endlessMaxActiveEnemies,
+                        (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
+                        (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
+                    )
+                    repeat(initialGroup) {
+                        spawnEndlessWaveEnemy()
+                    }
+                } else {
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                    bossAnnouncementTitle = "FREE EXPLORATION"
+                    bossAnnouncementSubtitle = "NEXT CYCLE #${endlessBossesDefeated + 1} IN ${secsLeft}s • 100 HOSTILES"
                 }
             }
         }
@@ -1896,7 +1963,8 @@ class GameEngine(
         if (gameMode != GameMode.ENDLESS_SURVIVAL ||
             bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
-            bossSpawned
+            bossSpawned ||
+            enemies.isNotEmpty()
         ) {
             return
         }
@@ -1908,14 +1976,6 @@ class GameEngine(
         bossAnnouncementTitle = "BIG BOSS APPROACHING"
         bossAnnouncementSubtitle = themedBossName
 
-        // Clear unkilled regular escort enemies cleanly back into pool without counting as kills
-        for (e in enemies) {
-            createExplosion(e.pos, Color(0xFFFF9100), count = 4, speed = 5f)
-            recycleEnemy(e)
-        }
-        enemies.clear()
-        waveEnemiesSpawned = waveEnemiesDefeated
-
         audioSystem?.playBossWarning()
         threatAlert = ThreatAlert(
             "WARNING: ${selectedEmpire.name} BOSS #${endlessBossesDefeated + 1} — $themedBossName",
@@ -1926,7 +1986,7 @@ class GameEngine(
     }
 
     fun spawnEndlessBigBoss() {
-        if (activeBoss != null || bossSpawned) return
+        if (gameMode != GameMode.ENDLESS_SURVIVAL || activeBoss != null || bossSpawned || enemies.isNotEmpty()) return
         val tier = endlessBossesDefeated + 1
         val diffScale = 1.0f + endlessBossesDefeated * 0.28f
         val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = diffScale)
@@ -2377,6 +2437,21 @@ class GameEngine(
             activeBoss = null
             bossSpawned = false
 
+            // Clear the completed combat cycle before starting 15s free exploration
+            for (e in enemies) recycleEnemy(e)
+            enemies.clear()
+            val ebIt = bullets.iterator()
+            while (ebIt.hasNext()) {
+                val b = ebIt.next()
+                if (!b.isPlayer) {
+                    recycleBullet(b)
+                    ebIt.remove()
+                }
+            }
+            missiles.removeAll { it.isEnemy }
+            endlessCycleKills = 0
+            endlessCycleSpawned = 0
+
             endlessBossesDefeated++
             endlessBossRotationIndex = selectedEmpire.ordinal
             endlessBestScore = maxOf(endlessBestScore, score)
@@ -2384,7 +2459,7 @@ class GameEngine(
             bossEncounterState = BossEncounterState.BOSS_DEFEATED
             bossStateTimer = BOSS_DEFEATED_BANNER_SEC
             bossAnnouncementTitle = "BIG BOSS DEFEATED!"
-            bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS)"
+            bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS) • 15s EXPLORATION"
 
             onEndlessBossDefeated?.invoke(
                 EndlessBossDefeatedEvent(
@@ -2399,7 +2474,7 @@ class GameEngine(
             )
 
             threatAlert = ThreatAlert(
-                "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! RESUMING NEXT 100-ENEMY WAVE",
+                "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 15s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
                 Color(0xFF00E676),
                 4.5f
             )
@@ -2867,6 +2942,7 @@ class GameEngine(
         if (gameMode == GameMode.ENDLESS_SURVIVAL &&
             bossEncounterState == BossEncounterState.NORMAL_WAVE &&
             endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS &&
+            enemies.isEmpty() &&
             activeBoss == null &&
             !bossSpawned
         ) {
@@ -3229,6 +3305,7 @@ class GameEngine(
             endlessAggregateKills = currentAggregateChallengeKills(),
             endlessAggregateTarget = ENDLESS_CHALLENGE_TARGET,
             endlessCycleKills = endlessCycleKills,
+            endlessCycleRemaining = endlessCycleRemaining,
             endlessCycleTarget = ENDLESS_BOSS_CYCLE_KILLS,
             endlessBossesDefeated = endlessBossesDefeated,
             endlessBossRotationIndex = endlessBossRotationIndex,
