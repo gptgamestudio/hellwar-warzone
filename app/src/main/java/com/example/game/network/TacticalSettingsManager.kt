@@ -35,7 +35,7 @@ data class TacticalSettings(
     val musicEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val screenShakeEnabled: Boolean = true,
-    val autoFireByDefault: Boolean = true
+    val autoFireByDefault: Boolean = false
 ) {
     val isSfxActive: Boolean get() = soundAndMusicEnabled && sfxEnabled
     val isMusicActive: Boolean get() = soundAndMusicEnabled && musicEnabled
@@ -100,7 +100,7 @@ class TacticalSettingsManager private constructor(
             musicEnabled = music,
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
             screenShakeEnabled = prefs.getBoolean(KEY_SCREEN_SHAKE, true),
-            autoFireByDefault = prefs.getBoolean(KEY_AUTO_FIRE_DEFAULT, true)
+            autoFireByDefault = prefs.getBoolean(KEY_AUTO_FIRE_DEFAULT, false)
         )
     }
 
@@ -114,7 +114,7 @@ class TacticalSettingsManager private constructor(
             musicEnabled = music,
             hapticsEnabled = preferences[DS_KEY_HAPTICS_ENABLED] ?: true,
             screenShakeEnabled = preferences[DS_KEY_SCREEN_SHAKE] ?: true,
-            autoFireByDefault = preferences[DS_KEY_AUTO_FIRE_DEFAULT] ?: true
+            autoFireByDefault = preferences[DS_KEY_AUTO_FIRE_DEFAULT] ?: false
         )
     }
 

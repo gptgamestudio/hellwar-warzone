@@ -74,7 +74,7 @@ data class GameHudState(
     val overdriveChargePercent: Float = 0.4f,
     val isOverdriveReady: Boolean = false,
 
-    val isAutoFiring: Boolean = true,
+    val isAutoFiring: Boolean = false,
     val activeThreat: ThreatAlert? = null,
     val isGameOver: Boolean = false,
     val isVictory: Boolean = false,
@@ -132,7 +132,7 @@ class GameEngine(
     val initialUpgrades: com.example.game.model.HelicopterUpgrades = com.example.game.model.HelicopterUpgrades(),
     val campaignService: WarNetCampaignService? = null,
     initialScreenShakeEnabled: Boolean = true,
-    private val initialAutoFire: Boolean = true,
+    private val initialAutoFire: Boolean = false,
     val gameMode: GameMode = GameMode.CAMPAIGN,
     private val onEndlessWaveCompleted: ((EndlessWaveCompletionEvent) -> Unit)? = null,
     private val onEndlessBossDefeated: ((EndlessBossDefeatedEvent) -> Unit)? = null,
@@ -200,6 +200,7 @@ class GameEngine(
     var missionProgress: Float = 0f
     var isGameOver: Boolean = false
     var isVictory: Boolean = false
+    var isPaused: Boolean = false
     var threatAlert: ThreatAlert? = null
 
     // Open-world expansive boundaries (Free-flight exploration)
@@ -224,6 +225,8 @@ class GameEngine(
     private var hqGuardSpawnTimer: Float = 0f
     private var rocketRechargeTimer: Float = 0f
     private var missileRechargeTimer: Float = 0f
+    private var mgCooldownTimer: Float = 0f
+    private var muzzleFlashTimer: Float = 0f
 
     // Endless Survival Wave State
     var currentWave: Int = 1
@@ -520,6 +523,11 @@ class GameEngine(
         player.pitchAngle = 0f
         player.lockedTargetId = null
         player.isAutoFiring = initialAutoFire
+        player.mgTimer = 0f
+        player.activeMuzzleFlash = false
+        mgCooldownTimer = 0f
+        muzzleFlashTimer = 0f
+        isPaused = false
 
         clearMovementInputs()
 
@@ -657,7 +665,7 @@ class GameEngine(
             destroyedBarracksIds = allBarracks.filter { it.isDestroyed }.map { it.id }.toSet(),
             bossSpawned = bossSpawned,
             bossDefeated = hq?.isBossDefeated == true,
-            bossHitsRemaining = activeBoss?.bossHitsRemaining ?: if (hq?.isBossDefeated == true) 0 else 100,
+            bossHitsRemaining = activeBoss?.bossHitsRemaining ?: if (hq?.isBossDefeated == true) 0 else baseBossHitsForEmpire(selectedEmpire),
             hqUnlocked = hq?.isUnlocked == true,
             hqHitsRemaining = hq?.hitsRemaining ?: 1000,
             overdriveCharge = player.overdriveCharge
@@ -711,7 +719,8 @@ class GameEngine(
 
         if (checkpoint.bossSpawned && !(enemyHeadquarters?.isBossDefeated ?: false) && (enemyHeadquarters?.isUnlocked == true)) {
             spawnEmpireBoss()
-            activeBoss?.bossHitsRemaining = checkpoint.bossHitsRemaining.coerceIn(1, 100)
+            val maxHits = activeBoss?.maxBossHits ?: baseBossHitsForEmpire(selectedEmpire)
+            activeBoss?.bossHitsRemaining = checkpoint.bossHitsRemaining.coerceIn(1, maxHits)
         } else {
             bossSpawned = checkpoint.bossSpawned && (enemyHeadquarters?.isUnlocked == true)
         }
@@ -1181,13 +1190,15 @@ class GameEngine(
     }
 
     private fun updateWeapons(delta: Float) {
-        // 1. Automatic Machine Gun (when enabled; manual bullet button can always fire independently)
-        if (player.isAutoFiring) {
+        mgCooldownTimer = (mgCooldownTimer - delta).coerceAtLeast(0f)
+        muzzleFlashTimer = (muzzleFlashTimer - delta).coerceAtLeast(0f)
+        player.activeMuzzleFlash = muzzleFlashTimer > 0f
+
+        // 1. Automatic Machine Gun (disabled by default; only runs if explicitly enabled in Settings/test)
+        if (player.isAutoFiring && !isPaused) {
             player.mgTimer += delta
-            if (player.mgTimer >= player.mgFireRate) {
+            if (mgCooldownTimer <= 0f || player.mgTimer >= player.mgFireRate) {
                 fireManualBullets(respectFireRate = false)
-            } else {
-                player.activeMuzzleFlash = false
             }
         }
 
@@ -1231,7 +1242,7 @@ class GameEngine(
      * Tactical Weapon 1: Chaff / EMP Countermeasure Flares — intercepts incoming enemy bullets & missiles.
      */
     fun activateFlareCountermeasure() {
-        if (player.flareCooldownTimer > 0f || isGameOver) return
+        if (player.flareCooldownTimer > 0f || isPaused || isGameOver || isVictory) return
         player.flareCooldownTimer = player.flareCooldownMax
         player.flareActiveTimer = 1.4f
         player.invulnerableTimer = kotlin.math.max(player.invulnerableTimer, 1.2f)
@@ -1258,7 +1269,7 @@ class GameEngine(
      * Tactical Weapon 2: Overdrive Plasma Cannon — unleashes high-impact piercing bolts.
      */
     fun activateOverdriveBeam() {
-        if (player.overdriveCharge < 100f || isGameOver) return
+        if (player.overdriveCharge < 100f || isPaused || isGameOver || isVictory) return
         player.overdriveCharge = 0f
         player.overdriveBeamTimer = 0.85f
         camera.screenShake = 3.5f
@@ -1331,10 +1342,12 @@ class GameEngine(
      * Manual Normal Bullet Fire: Twin electric-cyan autocannon salvo fired cleanly on demand.
      */
     fun fireManualBullets(respectFireRate: Boolean = false) {
-        if (isGameOver || isVictory) return
-        if (respectFireRate && player.mgTimer > 0f && player.mgTimer < player.mgFireRate) return
+        if (isPaused || isGameOver || isVictory) return
+        if (respectFireRate && mgCooldownTimer > 0f) return
 
         player.mgTimer = 0f
+        mgCooldownTimer = player.mgFireRate
+        muzzleFlashTimer = 0.06f
         player.activeMuzzleFlash = true
 
         val leftMuzzle = Vector3D(player.pos.x - 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
@@ -1352,7 +1365,7 @@ class GameEngine(
      * cooldown blocking and zero ammunition depletion.
      */
     fun launchRocketBarrage() {
-        if (isGameOver || isVictory) return
+        if (isPaused || isGameOver || isVictory) return
 
         player.rocketCooldownTimer = 0f
         player.rocketAmmo = player.maxRocketAmmo
@@ -1379,7 +1392,7 @@ class GameEngine(
      * Target-Lock Guided Missiles: Launches dual homing Hellfire missiles
      */
     fun launchMissiles() {
-        if (player.missileTimer > 0f || player.missileAmmo < 2 || isGameOver) return
+        if (player.missileTimer > 0f || player.missileAmmo < 2 || isPaused || isGameOver || isVictory) return
 
         player.missileAmmo -= 2
         player.missileTimer = player.missileCooldown
@@ -1911,6 +1924,13 @@ class GameEngine(
         val subsystems: MutableList<BossSubsystem>
     )
 
+    private fun baseBossHitsForEmpire(empire: EmpireType): Int = when (empire) {
+        EmpireType.DRAGON -> 950
+        EmpireType.ALIEN -> 1050
+        EmpireType.ORC -> 1150
+        EmpireType.HUMAN -> 1250
+    }
+
     private fun buildEmpireFlagshipBossSpec(
         empire: EmpireType,
         scale: Float = 1.0f
@@ -1921,11 +1941,13 @@ class GameEngine(
             EmpireType.ORC -> "Warlord Gashrak: Ironclad Sky Fortress"
             EmpireType.HUMAN -> "Project Titan: Supreme Gunship"
         }
+        // Calibrated against manual autocannon (200-770 DPS) + MRL rocket burst so Big Bosses
+        // sustain 25-45s multi-phase aerial battles across Scout through Ultimate War gunships.
         val baseHp = when (empire) {
-            EmpireType.DRAGON -> 1800f
-            EmpireType.ALIEN -> 2200f
-            EmpireType.ORC -> 2400f
-            EmpireType.HUMAN -> 2600f
+            EmpireType.DRAGON -> 14000f
+            EmpireType.ALIEN -> 16500f
+            EmpireType.ORC -> 18500f
+            EmpireType.HUMAN -> 20000f
         } * scale
         val baseShield = when (empire) {
             EmpireType.DRAGON -> 200f
@@ -1941,13 +1963,13 @@ class GameEngine(
         val subsystems = mutableListOf<BossSubsystem>()
         when (empire) {
             EmpireType.ALIEN -> {
-                subsystems.add(BossSubsystem("A_L_TURRET", "PORT PLASMA CANNON", 90f * scale, 90f * scale, offset = Vector3D(-4.2f, 0f, 0f)))
-                subsystems.add(BossSubsystem("A_R_TURRET", "STARBOARD PLASMA CANNON", 90f * scale, 90f * scale, offset = Vector3D(4.2f, 0f, 0f)))
+                subsystems.add(BossSubsystem("A_L_TURRET", "PORT PLASMA CANNON", 220f * scale, 220f * scale, offset = Vector3D(-4.2f, 0f, 0f)))
+                subsystems.add(BossSubsystem("A_R_TURRET", "STARBOARD PLASMA CANNON", 220f * scale, 220f * scale, offset = Vector3D(4.2f, 0f, 0f)))
             }
             EmpireType.HUMAN -> {
-                subsystems.add(BossSubsystem("H_GATLING", "30MM ROTARY VULCAN", 110f * scale, 110f * scale, offset = Vector3D(0f, -3.2f, -0.5f)))
-                subsystems.add(BossSubsystem("H_L_MISSILE", "PORT STINGER POD", 85f * scale, 85f * scale, offset = Vector3D(-3.8f, 1.0f, 0f)))
-                subsystems.add(BossSubsystem("H_R_MISSILE", "STARBOARD STINGER POD", 85f * scale, 85f * scale, offset = Vector3D(3.8f, 1.0f, 0f)))
+                subsystems.add(BossSubsystem("H_GATLING", "30MM ROTARY VULCAN", 240f * scale, 240f * scale, offset = Vector3D(0f, -3.2f, -0.5f)))
+                subsystems.add(BossSubsystem("H_L_MISSILE", "PORT STINGER POD", 200f * scale, 200f * scale, offset = Vector3D(-3.8f, 1.0f, 0f)))
+                subsystems.add(BossSubsystem("H_R_MISSILE", "STARBOARD STINGER POD", 200f * scale, 200f * scale, offset = Vector3D(3.8f, 1.0f, 0f)))
             }
             else -> {}
         }
@@ -1963,12 +1985,13 @@ class GameEngine(
 
     /**
      * Boss System: Stays inside Main Headquarters until all 50 Barracks are destroyed
-     * AND Player triggers the HQ Danger Zone. 100-Hit endurance with Medium->Hard evasion AI.
+     * AND Player triggers the HQ Danger Zone. Multi-phase aerial boss endurance & evasion AI.
      */
     fun spawnEmpireBoss() {
         if (activeBoss != null) return
         bossSpawned = true
         val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = 1.0f)
+        val bossHits = baseBossHitsForEmpire(selectedEmpire)
 
         val spawnPos = enemyHeadquarters?.let { hq ->
             if (kotlin.math.abs(player.pos.y - hq.pos.y) <= HQ_DANGER_ZONE_RADIUS + 40f) {
@@ -1990,12 +2013,12 @@ class GameEngine(
             phase = 1,
             weakPoint = spec.weakPoint,
             subsystems = spec.subsystems,
-            bossHitsRemaining = 100,
-            maxBossHits = 100
+            bossHitsRemaining = bossHits,
+            maxBossHits = bossHits
         )
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
-        threatAlert = ThreatAlert("HQ DANGER ZONE: ${spec.campaignName} EMERGED! (100 HITS TO DEFEAT)", Color(0xFFFF1744), 6.0f)
+        threatAlert = ThreatAlert("HQ DANGER ZONE: ${spec.campaignName} EMERGED!", Color(0xFFFF1744), 6.0f)
         camera.screenShake = 5.0f
         createExplosion(spawnPos, selectedEmpire.primaryColor, count = 24, speed = 10f)
     }
@@ -2130,10 +2153,10 @@ class GameEngine(
     fun spawnEndlessBigBoss() {
         if (gameMode != GameMode.ENDLESS_SURVIVAL || activeBoss != null || bossSpawned || enemies.isNotEmpty()) return
         val tier = endlessBossesDefeated + 1
-        val diffScale = 1.0f + endlessBossesDefeated * 0.28f
+        val diffScale = 1.0f + endlessBossesDefeated * 0.25f
         val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = diffScale)
         val bossTitle = if (tier > 1) "${spec.endlessName} [T$tier]" else spec.endlessName
-        val bossHits = 100 + (endlessBossesDefeated * 10).coerceAtMost(100)
+        val bossHits = baseBossHitsForEmpire(selectedEmpire) + (endlessBossesDefeated * 150)
 
         val spawnPos = Vector3D(
             player.pos.x.coerceIn(minX + 20f, maxX - 20f),
@@ -2177,17 +2200,25 @@ class GameEngine(
         if (boss.hitFlashTimer > 0f) boss.hitFlashTimer = (boss.hitFlashTimer - delta).coerceAtLeast(0f)
         if (boss.evadeCooldownTimer > 0f) boss.evadeCooldownTimer = (boss.evadeCooldownTimer - delta).coerceAtLeast(0f)
 
-        // Check phase transitions by HP OR remaining hit threshold (66 / 33 out of 100)
+        // Check phase transitions by HP OR remaining hit threshold (66% / 33%)
         val hitPct = boss.bossHitsRemaining.toFloat() / boss.maxBossHits.toFloat()
         val hpPct = kotlin.math.min(boss.health / boss.maxHealth, hitPct)
         if (hpPct <= 0.33f && boss.phase < 3) {
             boss.phase = 3
             boss.enrageFactor = kotlin.math.max(boss.enrageFactor, 1.5f)
+            boss.shield = kotlin.math.max(boss.shield, boss.maxShield)
             boss.weakPoint?.isExposed = true
+            boss.attackTimer = -0.6f
+            audioSystem?.playBossWarning()
+            createExplosion(boss.pos, Color(0xFFFF1744), count = 18, speed = 9f)
             threatAlert = ThreatAlert("BOSS WARNING: ${boss.name} ENTERED PHASE 3 ENRAGED!", Color(0xFFFF1744), 5.0f)
         } else if (hpPct <= 0.66f && boss.phase < 2) {
             boss.phase = 2
             boss.enrageFactor = kotlin.math.max(boss.enrageFactor, 1.25f)
+            boss.shield = kotlin.math.max(boss.shield, boss.maxShield * 0.7f)
+            boss.attackTimer = -0.5f
+            audioSystem?.playBossWarning()
+            createExplosion(boss.pos, Color(0xFFFF9100), count = 14, speed = 8f)
             threatAlert = ThreatAlert("BOSS WARNING: ${boss.name} ENTERED PHASE 2 AGGRESSIVE!", Color(0xFFFF9100), 4.0f)
         }
 
@@ -2231,31 +2262,46 @@ class GameEngine(
         when (boss.currentAttackMode) {
             BossAttackMode.AERIAL_CHARGE -> {
                 boss.modeTimer += delta
-                val diveT = (boss.modeTimer / 1.2f).coerceIn(0f, 1f)
-                val diveY = sin(diveT * kotlin.math.PI.toFloat()) * 18.0f
-                boss.chargeOffset = Vector3D(0f, -diveY, -diveY * 0.25f)
-                val currentPos = boss.pos + boss.chargeOffset
-                if ((currentPos - player.pos).length() < 3.8f) {
-                    applyPlayerIncomingDamage(rawDamage = 32f, hitWeight = 1)
-                    camera.screenShake = 3.5f
-                    createExplosion(player.pos, Color(0xFFFF3D00), count = 4, speed = 5f)
+                // 0.55s pullback telegraph before 1.1s forward dive lunge so player can strafe cleanly
+                if (boss.modeTimer < 0.55f) {
+                    val windupT = (boss.modeTimer / 0.55f).coerceIn(0f, 1f)
+                    boss.chargeOffset = Vector3D(0f, windupT * 3.5f, windupT * 1.2f)
+                    if (Math.random() < 0.35) {
+                        createExplosion(boss.pos + boss.chargeOffset, Color(0xFFFF9100), count = 2, speed = 4f)
+                    }
+                } else {
+                    val diveT = ((boss.modeTimer - 0.55f) / 1.10f).coerceIn(0f, 1f)
+                    val diveY = sin(diveT * kotlin.math.PI.toFloat()) * 18.0f
+                    boss.chargeOffset = Vector3D(0f, -diveY, -diveY * 0.25f)
+                    val currentPos = boss.pos + boss.chargeOffset
+                    if ((currentPos - player.pos).length() < 3.8f) {
+                        applyPlayerIncomingDamage(rawDamage = 32f, hitWeight = 1)
+                        camera.screenShake = 3.5f
+                        createExplosion(player.pos, Color(0xFFFF3D00), count = 4, speed = 5f)
+                    }
                 }
-                if (boss.modeTimer >= 1.2f) {
+                if (boss.modeTimer >= 1.65f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
                     boss.chargeOffset = Vector3D(0f, 0f, 0f)
                 }
             }
             BossAttackMode.RAMMING_SURGE -> {
                 boss.modeTimer += delta
-                val surgeT = (boss.modeTimer / 1.3f).coerceIn(0f, 1f)
-                val surgeY = sin(surgeT * kotlin.math.PI.toFloat()) * 16.0f
-                boss.chargeOffset = Vector3D(0f, -surgeY, 0f)
-                val currentPos = boss.pos + boss.chargeOffset
-                if ((currentPos - player.pos).length() < 4.2f) {
-                    applyPlayerIncomingDamage(rawDamage = 36f, hitWeight = 1)
-                    camera.screenShake = 4.0f
+                // 0.55s pullback telegraph before ramming surge
+                if (boss.modeTimer < 0.55f) {
+                    val windupT = (boss.modeTimer / 0.55f).coerceIn(0f, 1f)
+                    boss.chargeOffset = Vector3D(0f, windupT * 3.2f, 0f)
+                } else {
+                    val surgeT = ((boss.modeTimer - 0.55f) / 1.15f).coerceIn(0f, 1f)
+                    val surgeY = sin(surgeT * kotlin.math.PI.toFloat()) * 16.0f
+                    boss.chargeOffset = Vector3D(0f, -surgeY, 0f)
+                    val currentPos = boss.pos + boss.chargeOffset
+                    if ((currentPos - player.pos).length() < 4.2f) {
+                        applyPlayerIncomingDamage(rawDamage = 36f, hitWeight = 1)
+                        camera.screenShake = 4.0f
+                    }
                 }
-                if (boss.modeTimer >= 1.3f) {
+                if (boss.modeTimer >= 1.70f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
                     boss.chargeOffset = Vector3D(0f, 0f, 0f)
                 }
@@ -2264,9 +2310,9 @@ class GameEngine(
                 boss.modeTimer += delta
                 bossFireBreathCooldown -= delta
                 if (bossFireBreathCooldown <= 0f) {
-                    bossFireBreathCooldown = 0.12f
+                    bossFireBreathCooldown = 0.14f
                     val aim = (player.pos - (boss.pos + boss.chargeOffset)).normalized()
-                    addBullet(TracerBullet(boss.pos.copy(y = boss.pos.y - 1.5f), aim * 34f, damage = 14f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
+                    addBullet(TracerBullet(boss.pos.copy(y = boss.pos.y - 1.5f), aim * 32f, damage = 14f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
                     createExplosion(boss.pos.copy(y = boss.pos.y - 1.5f), Color(0xFFD500F9), count = 3, speed = 6f)
                 }
                 if (boss.modeTimer >= 1.5f) {
@@ -2280,7 +2326,7 @@ class GameEngine(
         boss.attackTimer += delta * boss.enrageFactor
 
         // Boss Attack Dispatcher
-        if (boss.attackTimer >= (2.2f / boss.enrageFactor)) {
+        if (boss.attackTimer >= (2.4f / boss.enrageFactor)) {
             boss.attackTimer = 0f
             audioSystem?.playRadioIncomingAttack()
             val aim = (player.pos - (boss.pos + boss.chargeOffset)).normalized()
@@ -2330,8 +2376,8 @@ class GameEngine(
                                 }
                             }
                             else -> {
-                                // Phase 3: Enraged
-                                if (roll < 0.5) {
+                                // Phase 3: Enraged (alternates telegraphed charge vs breath salvo cleanly)
+                                if (roll < 0.45) {
                                     boss.currentAttackMode = BossAttackMode.AERIAL_CHARGE
                                     boss.modeTimer = 0f
                                     audioSystem?.playDragonRoar()
@@ -2341,10 +2387,10 @@ class GameEngine(
                                     boss.modeTimer = 0f
                                     bossFireBreathCooldown = 0f
                                     audioSystem?.playDragonRoar()
-                                }
-                                for (i in -3..3) {
-                                    val fireDir = Vector3D(aim.x + (i * 0.15f), aim.y, aim.z).normalized()
-                                    addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 36.0f, damage = 24f, isPlayer = false, isBossAttack = true))
+                                    for (i in -2..2) {
+                                        val fireDir = Vector3D(aim.x + (i * 0.14f), aim.y, aim.z).normalized()
+                                        addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 33.0f, damage = 22f, isPlayer = false, isBossAttack = true))
+                                    }
                                 }
                             }
                         }
@@ -2699,6 +2745,8 @@ class GameEngine(
                     boss.registerHit(discreteHits, isWeakPointHit = false)
                     createExplosion(subPos, Color(0xFFFF9100), count = 6, speed = 5f)
                     if (wasDestroyed) {
+                        val hullShock = if (boss.empire == EmpireType.ALIEN) 900f else 850f
+                        boss.takeDamage(hullShock, isWeakPointHit = false)
                         createExplosion(subPos, Color(0xFFFF3D00), count = 30, speed = 12f)
                         score += 3500
                         camera.screenShake = 3.0f
@@ -2718,7 +2766,7 @@ class GameEngine(
             if (wp.isExposed) {
                 val wpPos = currentBossPos + wp.offset
                 val visualWpPos = currentBossPos + (wp.offset * 2.6f)
-                if (withinHitRange(wpPos, wp.radius) || withinHitRange(visualWpPos, wp.radius * 2.0f)) {
+                if (withinHitRange(wpPos, wp.radius) || withinHitRange(visualWpPos, wp.radius * 1.15f)) {
                     boss.takeDamage(damage, isWeakPointHit = true)
                     boss.registerHit(discreteHits, isWeakPointHit = true)
                     createExplosion(wpPos, Color(0xFFFFD600), count = 16, speed = 8f)
@@ -2731,8 +2779,8 @@ class GameEngine(
             }
         }
 
-        // 3. Main Hull Hit (expanded for 5x boss silhouettes)
-        if (withinHitRange(currentBossPos, if (isGroundOrTallBoss) 19.0f else 18.8f)) {
+        // 3. Main Hull Hit (calibrated to aerial boss silhouette)
+        if (withinHitRange(currentBossPos, if (isGroundOrTallBoss) 13.0f else 12.5f)) {
             boss.takeDamage(damage, isWeakPointHit = false)
             boss.registerHit(discreteHits, isWeakPointHit = false)
             createExplosion(hitPos, boss.empire.primaryColor, count = 8, speed = 6f)
@@ -2848,7 +2896,7 @@ class GameEngine(
         while (bIt.hasNext()) {
             val b = bIt.next()
             if (!b.isPlayer) continue
-            val bulletHits = if (b.isPlayerPlasma) 6 else 1
+            val bulletHits = if (b.isPlayerPlasma) 2 else 1
             val barracksBulletDmg = if (b.isPlayerPlasma) 6f else 1f
             val hqBulletHits = if (b.isPlayerPlasma) 15 else 2
 
@@ -2918,8 +2966,8 @@ class GameEngine(
             val r = rIt.next()
             var exploded = false
 
-            // Boss check (6 hits per rocket)
-            if (applyDamageToBoss(r.damage, r.pos, discreteHits = 6)) {
+            // Boss check (2 hits per rocket, explosive armor mitigation prevents instant boss melts)
+            if (applyDamageToBoss(r.damage * 0.72f, r.pos, discreteHits = 2)) {
                 exploded = true
             }
 
@@ -3751,36 +3799,46 @@ class GameEngine(
 
     private fun generateEnvironmentChunk(startY: Float) {
         val rand = java.util.Random(startY.toLong())
-        // Natural forests, mountain hills, and empire landmarks scattered across wide coordinates
-        for (i in 0..2) {
-            val fx = (rand.nextFloat() * 260f - 130f)
-            val fy = startY + rand.nextFloat() * 30f
-            structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.DENSE_FOREST, selectedEmpire, Vector3D(fx, fy, 0.1f), 7f, 7f, 4f))
-        }
+        // Natural forests, distant hills, and sparse empire landmarks framed cleanly away from center aerial lanes
+        val fx = if (rand.nextBoolean()) (rand.nextFloat() * 75f + 42f) else -(rand.nextFloat() * 75f + 42f)
+        val fy = startY + rand.nextFloat() * 24f
+        structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.DENSE_FOREST, selectedEmpire, Vector3D(fx, fy, 0.1f), 6.5f, 6.5f, 3.8f))
 
-        val mx = if (rand.nextBoolean()) (rand.nextFloat() * 80f + 50f) else -(rand.nextFloat() * 80f + 50f)
-        structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MOUNTAIN_HILL, selectedEmpire, Vector3D(mx, startY + 14f, 0.1f), 12f, 12f, 9f))
+        val mx = if (rand.nextBoolean()) (rand.nextFloat() * 80f + 56f) else -(rand.nextFloat() * 80f + 56f)
+        structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MOUNTAIN_HILL, selectedEmpire, Vector3D(mx, startY + 14f, 0.1f), 11f, 11f, 8.5f))
 
+        val alternateChunk = ((startY / 30f).toInt() and 1) == 0
         when (selectedEmpire) {
             EmpireType.DRAGON -> {
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.VOLCANIC_SPIRE, selectedEmpire, Vector3D(-24f, startY + 6f, 0.1f), 6f, 6f, 11f))
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.DRAGON_CASTLE, selectedEmpire, Vector3D(28f, startY + 16f, 0.1f), 8f, 10f, 12f))
+                if (alternateChunk) {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.VOLCANIC_SPIRE, selectedEmpire, Vector3D(-28f, startY + 6f, 0.1f), 5.5f, 5.5f, 10f))
+                } else {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.DRAGON_CASTLE, selectedEmpire, Vector3D(32f, startY + 16f, 0.1f), 7.5f, 9f, 11f))
+                }
                 hazards.add(EnvironmentHazard(UUID.randomUUID().toString(), HazardType.LAVA_GEYSER, Vector3D(-6f, startY + 12f, 0.1f), radius = 4.5f, damage = 28f))
             }
             EmpireType.ALIEN -> {
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.ALIEN_PYLON, selectedEmpire, Vector3D(-20f, startY + 8f, 0.1f), 5f, 5f, 12f))
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MOTHERSHIP_PORTAL, selectedEmpire, Vector3D(22f, startY + 18f, 0.1f), 8f, 8f, 9f))
+                if (alternateChunk) {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.ALIEN_PYLON, selectedEmpire, Vector3D(-26f, startY + 8f, 0.1f), 5f, 5f, 11f))
+                } else {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MOTHERSHIP_PORTAL, selectedEmpire, Vector3D(28f, startY + 18f, 0.1f), 7.5f, 7.5f, 8.5f))
+                }
                 hazards.add(EnvironmentHazard(UUID.randomUUID().toString(), HazardType.PLASMA_LIGHTNING, Vector3D(12f, startY + 14f, 0.1f), radius = 4.2f, damage = 25f))
             }
             EmpireType.ORC -> {
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.ORC_WATCHTOWER, selectedEmpire, Vector3D(-18f, startY + 10f, 0.1f), 5f, 6f, 9f))
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.SIEGE_FORTRESS, selectedEmpire, Vector3D(25f, startY + 15f, 0.1f), 9f, 11f, 10f))
+                if (alternateChunk) {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.ORC_WATCHTOWER, selectedEmpire, Vector3D(-26f, startY + 10f, 0.1f), 5f, 6f, 8.5f))
+                } else {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.SIEGE_FORTRESS, selectedEmpire, Vector3D(30f, startY + 15f, 0.1f), 8.5f, 10f, 9.5f))
+                }
                 hazards.add(EnvironmentHazard(UUID.randomUUID().toString(), HazardType.SMOG_FIREPIT, Vector3D(-10f, startY + 8f, 0.1f), radius = 4.0f, damage = 22f))
             }
             EmpireType.HUMAN -> {
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MILITARY_HANGAR, selectedEmpire, Vector3D(-26f, startY + 6f, 0.1f), 8f, 12f, 6f))
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.RADAR_DOME, selectedEmpire, Vector3D(24f, startY + 14f, 0.1f), 6f, 6f, 8f))
-                structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MISSILE_SILO, selectedEmpire, Vector3D(-14f, startY + 20f, 0.1f), 5f, 5f, 3f))
+                if (alternateChunk) {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.MILITARY_HANGAR, selectedEmpire, Vector3D(-30f, startY + 6f, 0.1f), 7.5f, 11f, 5.5f))
+                } else {
+                    structures.add(TerrainStructure(UUID.randomUUID().toString(), StructureType.RADAR_DOME, selectedEmpire, Vector3D(28f, startY + 14f, 0.1f), 5.5f, 5.5f, 7.5f))
+                }
                 hazards.add(EnvironmentHazard(UUID.randomUUID().toString(), HazardType.EMP_GRID, Vector3D(16f, startY + 11f, 0.1f), radius = 4.2f, damage = 30f))
             }
         }

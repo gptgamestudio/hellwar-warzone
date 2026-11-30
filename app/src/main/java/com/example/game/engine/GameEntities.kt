@@ -134,7 +134,7 @@ data class PlayerHelo(
     var mgDamage: Float = 10f,
     var mgTimer: Float = 0f,
     var mgFireRate: Float = 0.10f,
-    var isAutoFiring: Boolean = true,
+    var isAutoFiring: Boolean = false,
     var activeMuzzleFlash: Boolean = false,
 
     // Multiple Rocket Launcher (MRL)

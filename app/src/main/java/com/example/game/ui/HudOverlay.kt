@@ -122,23 +122,47 @@ fun HudOverlay(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compactVertical = maxHeight < 290.dp
-        val joystickSize = if (compactVertical) 86.dp else 96.dp
+        val joystickSize = if (compactVertical) 82.dp else 96.dp
         val weaponButtonSize = if (compactVertical) 56.dp else 62.dp
 
-        // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Endless 1,000,000 Challenge Counters
+        // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Score + Endless Challenge Counters
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 16.dp, top = if (compactVertical) 16.dp else 20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(start = 16.dp, top = if (compactVertical) 8.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactVertical) 2.dp else 4.dp)
         ) {
-            CompactHealthHud(
-                hearts = hudState.hearts,
-                maxHearts = hudState.maxHearts,
-                hitsRemainingInHeart = hudState.hitsRemainingInHeart,
-                hitsPerHeart = hudState.hitsPerHeart,
-                compactVertical = compactVertical
-            )
+            if (hudState.gameMode == GameMode.ENDLESS_SURVIVAL) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactHealthHud(
+                        hearts = hudState.hearts,
+                        maxHearts = hudState.maxHearts,
+                        hitsRemainingInHeart = hudState.hitsRemainingInHeart,
+                        hitsPerHeart = hudState.hitsPerHeart,
+                        compactVertical = compactVertical
+                    )
+                    CompactScoreHud(
+                        score = hudState.score,
+                        compactVertical = compactVertical
+                    )
+                }
+            } else {
+                CompactHealthHud(
+                    hearts = hudState.hearts,
+                    maxHearts = hudState.maxHearts,
+                    hitsRemainingInHeart = hudState.hitsRemainingInHeart,
+                    hitsPerHeart = hudState.hitsPerHeart,
+                    compactVertical = compactVertical
+                )
+
+                CompactScoreHud(
+                    score = hudState.score,
+                    compactVertical = compactVertical
+                )
+            }
 
             if (hudState.gameMode == GameMode.ENDLESS_SURVIVAL) {
                 EndlessChallengeHud(
@@ -168,6 +192,7 @@ fun HudOverlay(
         IconButton(
             onClick = {
                 engine.clearMovementInputs()
+                engine.isPaused = true
                 showPauseDialog = true
                 onPauseClick()
                 onPauseStateChange(true)
@@ -195,7 +220,7 @@ fun HudOverlay(
             isEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = 14.dp)
+                .padding(start = 16.dp, bottom = if (compactVertical) 10.dp else 14.dp)
         )
 
         // LOWER-RIGHT: Side-by-Side Circular Weapon Controls (Normal Bullet Fire Left, Manual Unlimited Rocket Right)
@@ -236,15 +261,18 @@ fun HudOverlay(
                 onToggleSoundAndMusic = onToggleSoundAndMusic,
                 onResume = {
                     showPauseDialog = false
+                    engine.isPaused = false
                     onPauseStateChange(false)
                 },
                 onRestart = {
                     showPauseDialog = false
+                    engine.isPaused = false
                     onPauseStateChange(false)
                     onRestartSortie()
                 },
                 onQuit = {
                     showPauseDialog = false
+                    engine.isPaused = true
                     onPauseStateChange(false)
                     onSaveAndReturnToDashboard()
                 }
@@ -340,6 +368,35 @@ private fun CompactHealthHud(
 }
 
 @Composable
+private fun CompactScoreHud(
+    score: Int,
+    compactVertical: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val formattedScore = remember(score) { formatter.format(score) }
+    Text(
+        text = "SCORE $formattedScore",
+        color = MilitaryGold,
+        fontSize = if (compactVertical) 8.5.sp else 10.sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontFamily = FontFamily.Monospace,
+        maxLines = 1,
+        softWrap = false,
+        style = TextStyle(
+            shadow = Shadow(
+                color = Color(0xDD000000),
+                offset = Offset(1f, 1f),
+                blurRadius = 3f
+            )
+        ),
+        modifier = modifier
+            .semantics { contentDescription = "Score $formattedScore" }
+            .testTag("hud_score_counter")
+    )
+}
+
+@Composable
 private fun EndlessChallengeHud(
     activeEmpire: EmpireType,
     totalRegularKills: Int,
@@ -370,9 +427,9 @@ private fun EndlessChallengeHud(
                 color = if (isEmpireConquered) MilitaryGold.copy(alpha = 0.85f) else activeEmpire.primaryColor.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(8.dp)
             )
-            .padding(horizontal = 6.dp, vertical = if (compactVertical) 3.dp else 4.dp)
+            .padding(horizontal = 6.dp, vertical = if (compactVertical) 2.dp else 4.dp)
             .testTag("endless_challenge_hud"),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 2.dp)
     ) {
         Text(
             text = "${activeEmpire.name}: $formattedKills / $formattedTarget",
@@ -527,7 +584,7 @@ private fun TopCenterBossHud(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "P${boss.phase} • ${(hpPct * 100).toInt()}%",
+                    text = "P${boss.phase}/3 • ${(hpPct * 100).toInt()}%",
                     color = accent,
                     fontSize = if (compactVertical) 8.5.sp else 9.5.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -555,6 +612,33 @@ private fun TopCenterBossHud(
                             )
                         )
                 )
+                // Phase transition markers at 33% and 66%
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.33f)
+                        .height(if (compactVertical) 7.dp else 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(1.dp)
+                            .height(if (compactVertical) 7.dp else 8.dp)
+                            .background(Color(0xAAFFFFFF))
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.66f)
+                        .height(if (compactVertical) 7.dp else 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(1.dp)
+                            .height(if (compactVertical) 7.dp else 8.dp)
+                            .background(Color(0xAAFFFFFF))
+                    )
+                }
             }
             if (shieldPct > 0f) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -740,24 +824,38 @@ private fun ManualBulletFireButton(
 ) {
     var isHolding by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            isHolding = false
+        }
+    }
+
+    LaunchedEffect(isEnabled) {
+        if (!isEnabled) {
+            isHolding = false
+        }
+    }
+
     LaunchedEffect(isHolding, isEnabled) {
         if (isHolding && isEnabled) {
-            while (true) {
-                delay(110L)
-                onFireTick()
+            while (isHolding && isEnabled) {
+                delay(90L)
+                if (isHolding && isEnabled) {
+                    onFireTick()
+                }
             }
         }
     }
 
     val fillBrush = when {
         !isEnabled -> Brush.verticalGradient(
-            colors = listOf(Color(0xAA0C4A6E), Color(0xAA082F49))
+            colors = listOf(Color(0x990C4A6E), Color(0x99082F49))
         )
         isHolding -> Brush.verticalGradient(
             colors = listOf(Color(0xFF40F2FF), Color(0xFF00B8D4))
         )
         else -> Brush.verticalGradient(
-            colors = listOf(Color(0xFF00E5FF), Color(0xFF0091EA))
+            colors = listOf(Color(0xEB00E5FF), Color(0xEB0091EA))
         )
     }
 
@@ -767,8 +865,8 @@ private fun ManualBulletFireButton(
             .clip(CircleShape)
             .background(fillBrush)
             .border(
-                width = if (isHolding) 2.6.dp else 2.dp,
-                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                width = if (isHolding) 2.6.dp else 1.8.dp,
+                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.50f),
                 shape = CircleShape
             )
             .semantics {
@@ -827,15 +925,27 @@ private fun ManualRocketFireButton(
 ) {
     var isPressed by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            isPressed = false
+        }
+    }
+
+    LaunchedEffect(isEnabled) {
+        if (!isEnabled) {
+            isPressed = false
+        }
+    }
+
     val fillBrush = when {
         !isEnabled -> Brush.verticalGradient(
-            colors = listOf(Color(0xAA7F1D1D), Color(0xAA450A0A))
+            colors = listOf(Color(0x997F1D1D), Color(0x99450A0A))
         )
         isPressed -> Brush.verticalGradient(
             colors = listOf(Color(0xFFFF9100), Color(0xFFFF3D00))
         )
         else -> Brush.verticalGradient(
-            colors = listOf(Color(0xFFFF6D00), Color(0xFFD50000))
+            colors = listOf(Color(0xEBFF6D00), Color(0xEBD50000))
         )
     }
 
@@ -845,8 +955,8 @@ private fun ManualRocketFireButton(
             .clip(CircleShape)
             .background(fillBrush)
             .border(
-                width = if (isPressed) 2.6.dp else 2.dp,
-                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                width = if (isPressed) 2.6.dp else 1.8.dp,
+                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.50f),
                 shape = CircleShape
             )
             .semantics {

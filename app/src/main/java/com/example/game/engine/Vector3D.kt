@@ -28,9 +28,9 @@ class Camera3D(
     var targetLeadY: Float = 8f
 ) {
     companion object {
-        const val DEFAULT_FOLLOW_Y = -14.8f
-        const val DEFAULT_FOLLOW_Z = 29.5f
-        const val FOLLOW_HEIGHT_OFFSET = 20.0f
+        const val DEFAULT_FOLLOW_Y = -15.5f
+        const val DEFAULT_FOLLOW_Z = 29.2f
+        const val FOLLOW_HEIGHT_OFFSET = 19.7f
     }
 
     var screenShake: Float = 0f
@@ -55,7 +55,7 @@ class Camera3D(
         val speedZoomZ = (kotlin.math.abs(velY) * 0.03f).coerceIn(0f, 1.0f)
         val targetCamX = targetX + leadX
         val targetCamY = targetY + DEFAULT_FOLLOW_Y + leadY
-        val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(26.0f, 34.4f)
+        val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(24.0f, 34.4f)
 
         val smoothX = 1f - kotlin.math.exp(-7.5f * safeDelta)
         val smoothY = 1f - kotlin.math.exp(-8.0f * safeDelta)
@@ -63,7 +63,7 @@ class Camera3D(
 
         x += (targetCamX - x) * smoothX
         y += (targetCamY - y) * smoothY
-        z = (z + (targetCamZ - z) * smoothZ).coerceIn(24.0f, 36.0f)
+        z = (z + (targetCamZ - z) * smoothZ).coerceIn(20.0f, 36.0f)
 
         if (screenShake > 0.02f) {
             shakeOffsetX = (Math.random().toFloat() - 0.5f) * screenShake
@@ -93,8 +93,8 @@ class Camera3D(
         val relY = world.y - y + shakeOffsetY
         val relZ = world.z - z
 
-        // 48-degree camera pitch angle for ideal 3D depth and forward battlefield visibility
-        val pitchRad = Math.toRadians(48.0).toFloat()
+        // 38-degree camera pitch angle opens the upper sky for aerial dogfighting while keeping ground depth clean
+        val pitchRad = Math.toRadians(38.0).toFloat()
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
 
@@ -111,7 +111,7 @@ class Camera3D(
 
         val projX = (screenWidth / 2f) + (relX * scale)
         // Position player helicopter cleanly in lower-center combat zone (clear of upper HUD and lower-left joystick)
-        val projY = (screenHeight * 0.64f) - (height * scale)
+        val projY = (screenHeight * 0.59f) - (height * scale)
         if (!projX.isFinite() || !projY.isFinite()) return null
 
         return ProjectedPoint(

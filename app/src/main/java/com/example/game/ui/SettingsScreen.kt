@@ -203,7 +203,7 @@ fun SettingsScreen(
 
                 SettingToggleItem(
                     title = "AUTO-FIRE ON SORTIE LAUNCH",
-                    subtitle = "Arm twin 30mm autocannons automatically at takeoff",
+                    subtitle = "Optional: arm 30mm autocannons automatically (OFF by default)",
                     checked = settings.autoFireByDefault,
                     testTag = "setting_autofire_toggle",
                     onCheckedChange = { settingsManager.setAutoFireByDefault(it) }

@@ -873,17 +873,17 @@ class ExampleUnitTest {
         assertTrue(settingsMgr.settings.value.sfxEnabled)
         assertTrue(settingsMgr.settings.value.screenShakeEnabled)
         assertTrue(settingsMgr.settings.value.hapticsEnabled)
-        assertTrue(settingsMgr.settings.value.autoFireByDefault)
+        assertFalse(settingsMgr.settings.value.autoFireByDefault)
 
         settingsMgr.setSfxEnabled(false)
         settingsMgr.setScreenShakeEnabled(false)
         settingsMgr.setHapticsEnabled(false)
-        settingsMgr.setAutoFireByDefault(false)
+        settingsMgr.setAutoFireByDefault(true)
 
         assertFalse(settingsMgr.settings.value.sfxEnabled)
         assertFalse(settingsMgr.settings.value.screenShakeEnabled)
         assertFalse(settingsMgr.settings.value.hapticsEnabled)
-        assertFalse(settingsMgr.settings.value.autoFireByDefault)
+        assertTrue(settingsMgr.settings.value.autoFireByDefault)
 
         val engine = GameEngine(
             selectedEmpire = EmpireType.DRAGON,

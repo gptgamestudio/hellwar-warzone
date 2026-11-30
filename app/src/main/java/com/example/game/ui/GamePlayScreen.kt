@@ -316,6 +316,7 @@ fun GamePlayScreen(
     var isBannerVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(
+        engine,
         isPaused,
         isFullScreenAdShowing,
         isExitingBattle,
@@ -324,6 +325,7 @@ fun GamePlayScreen(
         tacticalSettings.isMusicActive,
         tacticalSettings.isSfxActive
     ) {
+        engine.isPaused = isPaused || isFullScreenAdShowing || isExitingBattle
         val canPlayBattleAudio = !isPaused &&
             !isFullScreenAdShowing &&
             !isExitingBattle &&
@@ -579,9 +581,13 @@ fun GamePlayScreen(
             HudOverlay(
                 hudState = hudState,
                 engine = engine,
-                onPauseClick = { isPaused = true },
+                onPauseClick = {
+                    isPaused = true
+                    engine.isPaused = true
+                },
                 onPauseStateChange = { paused ->
                     isPaused = paused
+                    engine.isPaused = paused
                     if (paused && gameMode == GameMode.ENDLESS_SURVIVAL && !engine.isGameOver) {
                         publishEndlessProgress(engine, engine.wavesCompleted)
                         onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))

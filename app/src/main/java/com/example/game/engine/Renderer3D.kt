@@ -340,7 +340,11 @@ class Renderer3D(
             )
             val groundDepthTop = (horizonY - height * 0.06f).coerceAtLeast(0f)
             cachedGroundDepthBrush = Brush.verticalGradient(
-                colors = listOf(hazeColor.copy(alpha = hazeAlpha * 0.72f), Color.Transparent, Color(0x1E000000)),
+                colors = listOf(
+                    hazeColor.copy(alpha = hazeAlpha * 0.78f),
+                    Color.Transparent,
+                    Color(0x36070B12)
+                ),
                 startY = groundDepthTop,
                 endY = height.coerceAtLeast(1f)
             )
@@ -464,6 +468,22 @@ class Renderer3D(
             topLeft = Offset(0f, hazeTop),
             size = Size(width, (hazeBottom - hazeTop).coerceAtLeast(1f))
         )
+
+        // Subtle high-altitude sky wind streaks to reinforce airborne flight speed without visual noise
+        val streakSpanY = (horizonY * 0.88f).coerceAtLeast(24f)
+        val scrollOffset = ((camera.y * 5.2f) % streakSpanY + streakSpanY) % streakSpanY
+        for (i in 0..3) {
+            val sx = width * (0.16f + i * 0.22f) + ((-camera.x * (0.35f + i * 0.08f)) % 60f)
+            val sy = ((i * streakSpanY * 0.27f) + scrollOffset) % streakSpanY
+            val len = 18f + (i % 2) * 10f
+            scope.drawLine(
+                color = Color.White.copy(alpha = 0.16f),
+                start = Offset(sx, sy),
+                end = Offset(sx, (sy + len).coerceAtMost(horizonY)),
+                strokeWidth = 1.6f,
+                cap = StrokeCap.Round
+            )
+        }
     }
 
     private fun drawGroundTerrain(
@@ -555,21 +575,21 @@ class Renderer3D(
             scope.drawPath(terrainPath, baseTerrainColor, style = Fill)
         }
 
-        // 1b. Deterministic Ground Patches anchored in world space
+        // 1b. Deterministic Ground Patches kept forward toward mid-field so lower combat area stays clean
         val cellSize = 18
         val startCellX = ((camera.x - 110f) / cellSize).toInt()
         val endCellX = ((camera.x + 110f) / cellSize).toInt()
-        val startCellY = (startY / cellSize).toInt()
+        val startCellY = ((camera.y + 4f) / cellSize).toInt()
         val endCellY = (endY / cellSize).toInt()
 
         for (gx in startCellX..endCellX) {
             for (gy in startCellY..endCellY) {
                 val hash = (gx * 73856093) xor (gy * 19349663)
-                if ((hash and 3) != 0) {
+                if ((hash and 3) == 1 || (hash and 3) == 2) {
                     val patchX = gx * cellSize + ((hash ushr 3) % 9 - 4).toFloat()
                     val patchY = gy * cellSize + ((hash ushr 7) % 9 - 4).toFloat()
-                    val patchW = 6.5f + ((hash ushr 11) and 3) * 2.2f
-                    val patchH = 4.5f + ((hash ushr 13) and 3) * 1.8f
+                    val patchW = 6.0f + ((hash ushr 11) and 3) * 1.8f
+                    val patchH = 4.2f + ((hash ushr 13) and 3) * 1.5f
 
                     val pL1 = camera.project(Vector3D(patchX - patchW, patchY - patchH, 0.002f), width, height)
                     val pR1 = camera.project(Vector3D(patchX + patchW, patchY - patchH, 0.002f), width, height)
@@ -585,14 +605,14 @@ class Renderer3D(
                             lineTo(pL2.screenPos.x, pL2.screenPos.y)
                             close()
                         }
-                        scope.drawPath(earthQuad, soilPatchOuter.copy(alpha = 0.72f), style = Fill)
+                        scope.drawPath(earthQuad, soilPatchOuter.copy(alpha = 0.36f), style = Fill)
 
-                        if ((hash and 7) < 4) {
+                        if ((hash and 7) < 3) {
                             val center = camera.project(Vector3D(patchX, patchY, 0.004f), width, height)
                             if (center != null) {
-                                val rPx = patchW * (center.scale / 18f) * 1.1f
+                                val rPx = patchW * (center.scale / 18f) * 1.0f
                                 scope.drawOval(
-                                    soilPatchInner.copy(alpha = 0.65f),
+                                    soilPatchInner.copy(alpha = 0.34f),
                                     Offset(center.screenPos.x - rPx, center.screenPos.y - rPx * 0.45f),
                                     Size(rPx * 2f, rPx * 0.9f)
                                 )
@@ -628,7 +648,7 @@ class Renderer3D(
                     lineTo(bL2.screenPos.x, bL2.screenPos.y)
                     close()
                 }
-                scope.drawPath(bankQuad, bankColor, style = Fill)
+                scope.drawPath(bankQuad, bankColor.copy(alpha = 0.78f), style = Fill)
             }
 
             val wL1 = camera.project(Vector3D(rx1 - waterHalfW, ry, 0.015f), width, height)
@@ -645,24 +665,24 @@ class Renderer3D(
                     lineTo(wL2.screenPos.x, wL2.screenPos.y)
                     close()
                 }
-                scope.drawPath(waterQuad, riverMainColor, style = Fill)
+                scope.drawPath(waterQuad, riverMainColor.copy(alpha = 0.78f), style = Fill)
 
                 val m1 = (wL1.screenPos + wR1.screenPos) / 2f
                 val m2 = (wL2.screenPos + wR2.screenPos) / 2f
-                scope.drawLine(riverHighlightColor.copy(alpha = 0.7f), m1, m2, (wL1.screenPos - wR1.screenPos).getDistance() * 0.35f, StrokeCap.Round)
+                scope.drawLine(riverHighlightColor.copy(alpha = 0.45f), m1, m2, (wL1.screenPos - wR1.screenPos).getDistance() * 0.30f, StrokeCap.Round)
             }
 
             ry += riverStep
         }
 
-        // 3. Themed Supply Road / Convoy Highway / Airbase Tarmac
+        // 3. Themed Supply Road / Convoy Highway / Airbase Tarmac (subdued so aerial combat stands out)
         val roadStep = 12f
         var dy = startY
         while (dy <= endY - roadStep) {
             val nextDY = dy + roadStep
             val dx1 = cos(dy * 0.04f) * 36f + 16f
             val dx2 = cos(nextDY * 0.04f) * 36f + 16f
-            val roadHalfW = 6.5f
+            val roadHalfW = 6.0f
 
             val rL1 = camera.project(Vector3D(dx1 - roadHalfW, dy, 0.02f), width, height)
             val rR1 = camera.project(Vector3D(dx1 + roadHalfW, dy, 0.02f), width, height)
@@ -678,13 +698,13 @@ class Renderer3D(
                     lineTo(rL2.screenPos.x, rL2.screenPos.y)
                     close()
                 }
-                scope.drawPath(roadQuad, roadBaseColor, style = Fill)
+                scope.drawPath(roadQuad, roadBaseColor.copy(alpha = 0.70f), style = Fill)
 
                 // Dashed military convoy / runway centerline every alternate road segment
                 if (((dy / roadStep).toInt() and 1) == 0) {
                     val m1 = (rL1.screenPos + rR1.screenPos) / 2f
                     val m2 = (rL2.screenPos + rR2.screenPos) / 2f
-                    scope.drawLine(roadCenterColor, m1, m2, 2.8f, StrokeCap.Round)
+                    scope.drawLine(roadCenterColor.copy(alpha = 0.55f), m1, m2, 2.2f, StrokeCap.Round)
                 }
             }
 
@@ -693,16 +713,16 @@ class Renderer3D(
 
         // 4. Subtle terrain elevation / tactical sector lines for 3D motion & depth
         val contourStep = 24f
-        var cyLine = (camera.y / contourStep).toInt() * contourStep - contourStep
+        var cyLine = (camera.y / contourStep).toInt() * contourStep + contourStep
         while (cyLine <= camera.y + 130f) {
             val lProj = camera.project(Vector3D(camera.x - 160f, cyLine, 0.008f), width, height)
             val rProj = camera.project(Vector3D(camera.x + 160f, cyLine, 0.008f), width, height)
             if (lProj != null && rProj != null) {
                 scope.drawLine(
-                    color = Color.Black.copy(alpha = 0.14f),
+                    color = Color.Black.copy(alpha = 0.07f),
                     start = lProj.screenPos,
                     end = rProj.screenPos,
-                    strokeWidth = 1.4f
+                    strokeWidth = 1.2f
                 )
             }
             cyLine += contourStep
@@ -720,7 +740,8 @@ class Renderer3D(
     }
 
     private fun drawStructures(scope: DrawScope, camera: Camera3D, structures: List<TerrainStructure>, width: Float, height: Float) {
-        val minVisY = camera.y - 24f
+        // Keep decorative ground props ahead of the immediate lower HUD / rotor foreground
+        val minVisY = camera.y + 8f
         val maxVisY = camera.y + 180f
         val minVisX = camera.x - 240f
         val maxVisX = camera.x + 240f
@@ -1082,7 +1103,7 @@ class Renderer3D(
     }
 
     private fun drawHazards(scope: DrawScope, camera: Camera3D, hazards: List<EnvironmentHazard>, width: Float, height: Float) {
-        val minVisY = camera.y - 20f
+        val minVisY = camera.y + 4f
         val maxVisY = camera.y + 165f
         val minVisX = camera.x - 135f
         val maxVisX = camera.x + 135f
