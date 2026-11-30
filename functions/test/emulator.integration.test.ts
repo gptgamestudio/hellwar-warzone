@@ -369,3 +369,125 @@ test("Endless Survival Cloud Functions: selected-Empire sessions, escalating rew
   assert.equal(lbDoc.get("totalBarracksDestroyed"), 0);
   assert.equal(lbDoc.get("hqClearedCount"), 0);
 });
+
+test("Rewarded SSV failure edge cases: expired nonce, user mismatch, unknown key, and unauthorized claim", async () => {
+  const aliceUid = "pilot_ssv_edge_alice";
+  const bobUid = "pilot_ssv_edge_bob";
+  await seedPilot(aliceUid, 18500);
+  await seedPilot(bobUid, 18500);
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const keyLookup = async (keyId: string) => (keyId === "42" ? publicPem : null);
+
+  function signAdMobQuery(baseParams: string, keyId = "42"): string {
+    const signer = crypto.createSign("SHA256");
+    signer.update(baseParams, "utf8");
+    signer.end();
+    const sig = signer.sign(privateKey).toString("base64url");
+    return `${baseParams}&signature=${sig}&key_id=${keyId}`;
+  }
+
+  // Uninitialized user profile fails prepareRewardedSession
+  await assert.rejects(
+    () => prepareRewardedSessionCore(db, "pilot_missing_profile", "SUPPLY_DROP", 1_700_000_000_000),
+    /not initialized/i
+  );
+
+  // Unknown key_id rejected 403
+  const session = await prepareRewardedSessionCore(db, aliceUid, "SUPPLY_DROP", 1_700_000_000_000);
+  const unknownKeyQuery = signAdMobQuery(
+    `ad_unit=9371034967&custom_data=${session.nonceId}&transaction_id=tx_unknown_key_1&user_id=${aliceUid}`,
+    "999"
+  );
+  const unknownKeyRes = await handleAdmobSsvCallbackCore(db, unknownKeyQuery, keyLookup, 1_700_000_005_000);
+  assert.equal(unknownKeyRes.httpStatus, 403);
+  assert.equal(unknownKeyRes.reason, "UNKNOWN_KEY_ID");
+
+  // User mismatch in SSV callback rejected 403
+  const mismatchQuery = signAdMobQuery(
+    `ad_unit=9371034967&custom_data=${session.nonceId}&transaction_id=tx_mismatch_1&user_id=${bobUid}`
+  );
+  const mismatchRes = await handleAdmobSsvCallbackCore(db, mismatchQuery, keyLookup, 1_700_000_006_000);
+  assert.equal(mismatchRes.httpStatus, 403);
+  assert.equal(mismatchRes.reason, "USER_MISMATCH");
+
+  // Bob cannot inspect Alice's nonce via claimRewardedOutcome
+  await assert.rejects(
+    () => claimRewardedOutcomeCore(db, bobUid, session.nonceId, 1_700_000_007_000),
+    /does not belong/i
+  );
+
+  // Non-existent nonce rejected
+  await assert.rejects(
+    () => claimRewardedOutcomeCore(db, aliceUid, "ssv_nonexistent_nonce_001", 1_700_000_007_000),
+    /not found/i
+  );
+
+  // Expired nonce (> 15 min TTL) rejected with 410 and reported EXPIRED without granting credits
+  const expiredTime = 1_700_000_000_000 + 16 * 60 * 1000;
+  const expiredQuery = signAdMobQuery(
+    `ad_unit=9371034967&custom_data=${session.nonceId}&transaction_id=tx_expired_1&user_id=${aliceUid}`
+  );
+  const expiredRes = await handleAdmobSsvCallbackCore(db, expiredQuery, keyLookup, expiredTime);
+  assert.equal(expiredRes.httpStatus, 410);
+  assert.equal(expiredRes.reason, "NONCE_EXPIRED");
+
+  const outcome = await claimRewardedOutcomeCore(db, aliceUid, session.nonceId, expiredTime);
+  assert.equal(outcome.status, "EXPIRED");
+  assert.equal(outcome.settledCredits, 0);
+  assert.equal(outcome.availableCredits, 18500);
+});
+
+test("AH-64 TITAN GUNSHIP (helo_heavy, 8000 CR) purchase flow: insufficient funds, supply drop top-up, atomic unlock, and idempotency", async () => {
+  const uid = "pilot_ah64_buyer";
+  // Seed pilot just 1 CR short of 8,000 CR
+  await seedPilot(uid, 7999);
+
+  // 1. Insufficient credits (< 8000 CR) MUST reject unlockHelicopter("helo_heavy")
+  await assert.rejects(
+    () => unlockHelicopterCore(db, uid, "helo_heavy"),
+    /Insufficient War Credits: need 8000 CR, available 7999 CR/i
+  );
+  const stillLocked = await getOrInitHangarCore(db, uid);
+  assert.deepEqual(stillLocked.unlockedHelicopters, ["helo_scout"]);
+  assert.equal(stillLocked.availableCredits, 7999);
+
+  // 2. Claim +1,000 CR Supply Drop via SSV -> availableCredits becomes 8,999 CR
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const keyLookup = async (keyId: string) => (keyId === "42" ? publicPem : null);
+
+  const supplySession = await prepareRewardedSessionCore(db, uid, "SUPPLY_DROP", 1_700_000_000_000);
+  const baseParams = `ad_unit=9371034967&custom_data=${supplySession.nonceId}&reward_amount=1000&transaction_id=tx_ah64_supply_1&user_id=${uid}`;
+  const signer = crypto.createSign("SHA256");
+  signer.update(baseParams, "utf8");
+  signer.end();
+  const sig = signer.sign(privateKey).toString("base64url");
+  const ssvRes = await handleAdmobSsvCallbackCore(
+    db,
+    `${baseParams}&signature=${sig}&key_id=42`,
+    keyLookup,
+    1_700_000_002_000
+  );
+  assert.equal(ssvRes.status, "SETTLED");
+
+  // 3. Unlock AH-64 TITAN GUNSHIP (helo_heavy, 8,000 CR) -> deducts 8,000 CR, leaves 999 CR
+  const unlocked = await unlockHelicopterCore(db, uid, "helo_heavy");
+  assert.ok(unlocked.unlockedHelicopters.includes("helo_heavy"));
+  assert.equal(unlocked.selectedHelicopterClass, "HEAVY_GUNSHIP");
+  assert.equal(unlocked.creditsSpentCloud, 8000);
+  assert.equal(unlocked.availableCredits, 999);
+
+  // 4. Repeat unlock call is idempotent and does NOT double-charge 8,000 CR
+  const repeatUnlock = await unlockHelicopterCore(db, uid, "helo_heavy");
+  assert.equal(repeatUnlock.creditsSpentCloud, 8000);
+  assert.equal(repeatUnlock.availableCredits, 999);
+  assert.equal(repeatUnlock.selectedHelicopterClass, "HEAVY_GUNSHIP");
+
+  // 5. Fresh read confirms persistence
+  const reloaded = await getOrInitHangarCore(db, uid);
+  assert.ok(reloaded.unlockedHelicopters.includes("helo_heavy"));
+  assert.equal(reloaded.availableCredits, 999);
+});
+

@@ -411,33 +411,6 @@ class WarNetCampaignService private constructor(
         return res
     }
 
-    @Synchronized
-    fun grantRewardedAdSupplyDrop(creditsAmount: Int = com.example.game.ads.AdMobManager.REWARDED_CREDITS_BONUS) {
-        val currentUser = auth.currentUser ?: return
-        val safeBonus = creditsAmount.coerceIn(1, 2500)
-        profileCredits += safeBonus.toLong()
-        _campaignState.value = buildState(isConnected = true)
-
-        scope.launch {
-            val res = repository.awardSupplyDropCredits(safeBonus.toLong())
-            if (res.isFailure) {
-                profileCredits = (profileCredits - safeBonus.toLong()).coerceAtLeast(0L)
-                val syncRes = syncFromCloud(currentCallsign)
-                if (syncRes.isFailure) {
-                    _campaignState.value = buildState(
-                        isConnected = false,
-                        error = res.exceptionOrNull()?.localizedMessage ?: "Failed to credit supply drop in Cloud Firestore."
-                    )
-                }
-            } else {
-                res.getOrNull()?.let { authoritativeCredits ->
-                    profileCredits = authoritativeCredits
-                    _campaignState.value = buildState(isConnected = auth.currentUser?.uid == currentUser.uid)
-                }
-            }
-        }
-    }
-
     fun getProgressForEmpire(empire: EmpireType): CampaignEmpireProgress {
         val state = _campaignState.value
         return when (empire) {

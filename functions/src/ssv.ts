@@ -24,24 +24,46 @@ interface AdMobVerifierKeyEntry {
 }
 
 let cachedGoogleKeys: { keys: AdMobVerifierKeyEntry[]; fetchedAtMs: number } | null = null;
+const KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const KEY_CACHE_MIN_REFRESH_INTERVAL_MS = 60 * 1000;
+
+export function resetGoogleKeyCacheForTest(): void {
+  cachedGoogleKeys = null;
+}
+
+async function refreshAdMobVerifierKeys(now: number): Promise<AdMobVerifierKeyEntry[]> {
+  const response = await fetch(ADMOB_VERIFIER_KEYS_URL);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch AdMob verifier keys: HTTP ${response.status}`);
+  }
+  const payload = (await response.json()) as { keys?: AdMobVerifierKeyEntry[] };
+  const keys = Array.isArray(payload.keys) ? payload.keys : [];
+  cachedGoogleKeys = {
+    keys,
+    fetchedAtMs: now,
+  };
+  return keys;
+}
 
 export async function fetchGoogleAdMobPublicKey(keyId: string): Promise<string | null> {
   const now = Date.now();
-  if (!cachedGoogleKeys || now - cachedGoogleKeys.fetchedAtMs > 12 * 60 * 60 * 1000) {
-    const response = await fetch(ADMOB_VERIFIER_KEYS_URL);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch AdMob verifier keys: HTTP ${response.status}`);
-    }
-    const payload = (await response.json()) as { keys?: AdMobVerifierKeyEntry[] };
-    cachedGoogleKeys = {
-      keys: Array.isArray(payload.keys) ? payload.keys : [],
-      fetchedAtMs: now,
-    };
+  if (!cachedGoogleKeys || now - cachedGoogleKeys.fetchedAtMs > KEY_CACHE_TTL_MS) {
+    await refreshAdMobVerifierKeys(now);
   }
   const numericId = Number(keyId);
-  const found = cachedGoogleKeys.keys.find(
+  let found = cachedGoogleKeys?.keys.find(
     (entry) => String(entry.keyId) === keyId || entry.keyId === numericId
   );
+  if (
+    !found &&
+    cachedGoogleKeys &&
+    now - cachedGoogleKeys.fetchedAtMs >= KEY_CACHE_MIN_REFRESH_INTERVAL_MS
+  ) {
+    const refreshed = await refreshAdMobVerifierKeys(now);
+    found = refreshed.find(
+      (entry) => String(entry.keyId) === keyId || entry.keyId === numericId
+    );
+  }
   return found?.pem ?? null;
 }
 

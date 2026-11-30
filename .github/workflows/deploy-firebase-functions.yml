@@ -1,0 +1,53 @@
+name: Auto-Deploy Firebase Cloud Functions
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'functions/**'
+      - 'firebase.json'
+      - '.firebaserc'
+      - '.github/workflows/deploy-firebase-functions.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy-functions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install Cloud Functions dependencies
+        run: npm --prefix functions ci --no-audit --no-fund
+
+      - name: Build Cloud Functions TypeScript
+        run: npm --prefix functions run build
+
+      - name: Check Firebase Service Account secret
+        id: check_secret
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE }}
+        run: |
+          if [ -n "$FIREBASE_SA" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Secret FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE is not configured yet. Add it in GitHub Repo Settings -> Secrets and variables -> Actions to deploy Cloud Functions."
+          fi
+
+      - name: Deploy Cloud Functions to hellwar-warzone (us-central1)
+        if: steps.check_secret.outputs.configured == 'true'
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE }}
+        run: |
+          SA_PATH="$RUNNER_TEMP/firebase-sa.json"
+          printf '%s' "$FIREBASE_SA" > "$SA_PATH"
+          trap 'rm -f "$SA_PATH"' EXIT
+          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" npx --yes firebase-tools deploy --only functions --project hellwar-warzone --non-interactive --force

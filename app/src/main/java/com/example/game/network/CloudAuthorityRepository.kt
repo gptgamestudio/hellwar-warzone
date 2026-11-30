@@ -14,6 +14,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PreparedRewardSession(
@@ -238,35 +240,48 @@ class CloudAuthorityRepository private constructor(
     }
 
     private suspend fun triggerInitialLegacyMigration(uid: String, legacyLocal: HangarLocalState) {
-        try {
-            val payload = hashMapOf(
-                "creditsSpent" to legacyLocal.creditsSpent,
-                "selectedHelicopterClass" to legacyLocal.selectedHelicopterClass.name,
-                "selectedSkin" to legacyLocal.selectedSkin.name,
-                "unlockedHelicopters" to legacyLocal.unlockedHelicopters.toList(),
-                "upgradesByClass" to legacyLocal.upgradesByClass.mapValues { (_, up) ->
-                    hashMapOf(
-                        "engineLevel" to up.engineLevel,
-                        "armorLevel" to up.armorLevel,
-                        "weaponLevel" to up.weaponLevel,
-                        "defenseLevel" to up.defenseLevel,
-                        "radarLevel" to up.radarLevel
-                    )
-                }
-            )
-            val result = functions.getHttpsCallable("migrateLegacyHangar").call(payload).await()
-            val data = result.data as? Map<*, *>
-            val hangarMap = data?.get("hangar") as? Map<*, *>
-            if (hangarMap != null) {
-                applyCallableHangarMap(uid, hangarMap)
-            } else {
-                _state.value = _state.value.copy(isSyncing = false)
+        val payload = hashMapOf(
+            "creditsSpent" to legacyLocal.creditsSpent,
+            "selectedHelicopterClass" to legacyLocal.selectedHelicopterClass.name,
+            "selectedSkin" to legacyLocal.selectedSkin.name,
+            "unlockedHelicopters" to legacyLocal.unlockedHelicopters.toList(),
+            "upgradesByClass" to legacyLocal.upgradesByClass.mapValues { (_, up) ->
+                hashMapOf(
+                    "engineLevel" to up.engineLevel,
+                    "armorLevel" to up.armorLevel,
+                    "weaponLevel" to up.weaponLevel,
+                    "defenseLevel" to up.defenseLevel,
+                    "radarLevel" to up.radarLevel
+                )
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            SafeLog.w(TAG, "Legacy hangar migration deferred (${SafeLog.safeThrowableSummary(e)})")
-            _state.value = _state.value.copy(isSyncing = false)
+        )
+        for (attempt in 0..1) {
+            try {
+                val result = functions.getHttpsCallable("migrateLegacyHangar").call(payload).await()
+                val data = result.data as? Map<*, *>
+                val hangarMap = data?.get("hangar") as? Map<*, *>
+                if (hangarMap != null) {
+                    applyCallableHangarMap(uid, hangarMap)
+                } else {
+                    _state.value = _state.value.copy(isSyncing = false)
+                }
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val isProfileNotReady = e is FirebaseFunctionsException &&
+                    e.code == FirebaseFunctionsException.Code.FAILED_PRECONDITION
+                if (isProfileNotReady && attempt == 0) {
+                    delay(1200L)
+                    continue
+                }
+                if (isProfileNotReady) {
+                    migrationAttemptedForUid.set(false)
+                }
+                SafeLog.w(TAG, "Legacy hangar migration deferred (${SafeLog.safeThrowableSummary(e)})")
+                _state.value = _state.value.copy(isSyncing = false)
+                return
+            }
         }
     }
 
@@ -602,6 +617,54 @@ class CloudAuthorityRepository private constructor(
                     functions = Firebase.functions(FUNCTIONS_REGION),
                     localCache = HangarPersistenceManager.getInstance(appContext)
                 ).also { instance = it }
+            }
+        }
+
+        fun classifyCloudFunctionError(throwable: Throwable?): String {
+            if (throwable == null) return "CLOUD TRANSACTION ERROR — PLEASE RETRY"
+            if (throwable is FirebaseFunctionsException) {
+                val cleanMsg = SafeLog.redactText(throwable.message).trim()
+                return when (throwable.code) {
+                    FirebaseFunctionsException.Code.NOT_FOUND ->
+                        "CLOUD FUNCTION NOT DEPLOYED (NOT_FOUND) — BACKEND DEPLOYMENT REQUIRED"
+                    FirebaseFunctionsException.Code.UNAUTHENTICATED ->
+                        "GOOGLE SIGN-IN REQUIRED — RE-AUTHENTICATE TO CONTINUE"
+                    FirebaseFunctionsException.Code.PERMISSION_DENIED ->
+                        "CLOUD PERMISSION DENIED — ACCOUNT VERIFICATION FAILED"
+                    FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
+                        if (cleanMsg.contains("limit", ignoreCase = true)) {
+                            "DAILY 10/10 CONTINUE LIMIT REACHED (RESETS IN 24H)"
+                        } else {
+                            "CLOUD RATE LIMIT REACHED — TRY AGAIN SHORTLY"
+                        }
+                    FirebaseFunctionsException.Code.FAILED_PRECONDITION ->
+                        when {
+                            cleanMsg.contains("Insufficient", ignoreCase = true) ||
+                                cleanMsg.contains("locked", ignoreCase = true) ||
+                                cleanMsg.contains("maximum", ignoreCase = true) ||
+                                cleanMsg.contains("initialized", ignoreCase = true) ->
+                                cleanMsg.uppercase()
+                            else -> "CLOUD PRECONDITION FAILED — SYNC AND RETRY"
+                        }
+                    FirebaseFunctionsException.Code.INVALID_ARGUMENT ->
+                        "INVALID CLOUD REQUEST PARAMETERS"
+                    FirebaseFunctionsException.Code.UNAVAILABLE,
+                    FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
+                        "CLOUD SERVER UNREACHABLE — CHECK CONNECTION"
+                    else ->
+                        "CLOUD TRANSACTION ERROR (${throwable.code.name}) — PLEASE RETRY"
+                }
+            }
+            if (throwable is IOException) {
+                return "NETWORK CONNECTION INTERRUPTED — CHECK CONNECTION"
+            }
+            val summary = SafeLog.safeThrowableSummary(throwable)
+            return when {
+                summary.contains("Google Sign-In required", ignoreCase = true) ->
+                    "GOOGLE SIGN-IN REQUIRED — RE-AUTHENTICATE TO CONTINUE"
+                summary.contains("NOT_FOUND", ignoreCase = true) ->
+                    "CLOUD FUNCTION NOT DEPLOYED (NOT_FOUND) — BACKEND DEPLOYMENT REQUIRED"
+                else -> summary
             }
         }
     }

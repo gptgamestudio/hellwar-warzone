@@ -289,7 +289,12 @@ fun GarageScreen(
                 onClick = {
                     onWatchSupplyAd { msg ->
                         transactionMessage = msg
-                        messageIsError = !msg.contains("CREDITED")
+                        val isNonErrorStatus = msg.contains("CREDITED") ||
+                            msg.contains("PREPARING") ||
+                            msg.contains("CONFIRMING") ||
+                            msg.contains("LOADING") ||
+                            msg.contains("PENDING")
+                        messageIsError = !isNonErrorStatus
                     }
                 },
                 shape = RoundedCornerShape(8.dp),

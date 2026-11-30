@@ -310,4 +310,54 @@ class GarageUpgradeAndVisualTest {
         }
         assertEquals(12, frames)
     }
+
+    @Test
+    fun garageScreen_ah64TitanGunshipPurchaseRequires8000Cr_andSupplyAirdropInvokesCallback() {
+        var unlockCalls = 0
+        var supplyAdCalls = 0
+        val insufficientProfile = PlayerProfile(
+            credits = 7_999,
+            selectedHelicopterClass = HelicopterClass.SCOUT
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                GarageScreen(
+                    profile = insufficientProfile,
+                    onProfileUpdated = {},
+                    onBack = {},
+                    onWatchSupplyAd = { onStatus ->
+                        supplyAdCalls++
+                        onStatus("SUPPLY DROP CREDITED: +1000 CR")
+                    },
+                    onUnlockHelicopterAsync = { _, onDone ->
+                        unlockCalls++
+                        onDone(true, "UNLOCKED")
+                    },
+                    enablePreviewAnimation = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify AH-64 TITAN GUNSHIP card & 8000 CR price are displayed
+        composeRule.onNodeWithText("AH-64 TITAN GUNSHIP").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("UNLOCK AIRFRAME (8000 CR)").performScrollTo().assertIsDisplayed()
+
+        // Attempting unlock with 7999 CR must block locally and NOT invoke cloud unlock
+        composeRule.onNodeWithTag("unlock_btn_${HelicopterClass.HEAVY_GUNSHIP.id}")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, unlockCalls)
+        composeRule.onNodeWithText("INSUFFICIENT CREDITS: NEED 8000 CR").performScrollTo().assertIsDisplayed()
+
+        // Clicking Supply Airdrop strip invokes callback and displays +1000 CR credit confirmation
+        composeRule.onNodeWithTag("garage_rewarded_ad_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, supplyAdCalls)
+        composeRule.onNodeWithText("SUPPLY DROP CREDITED: +1000 CR").performScrollTo().assertIsDisplayed()
+    }
 }

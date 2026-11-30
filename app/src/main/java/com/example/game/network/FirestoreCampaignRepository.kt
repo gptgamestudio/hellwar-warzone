@@ -420,44 +420,6 @@ class FirestoreCampaignRepository(
         }
     }
 
-    suspend fun awardSupplyDropCredits(
-        amount: Long,
-        targetUserId: String? = null
-    ): Result<Long> {
-        val safeAmount = amount.coerceIn(1L, 2500L)
-        val uid = try {
-            targetUserId ?: requireUserId()
-        } catch (e: Exception) {
-            return Result.failure(e)
-        }
-        val userRef = db.collection("users").document(uid)
-
-        return try {
-            if (!userRef.get().await().exists()) {
-                ensureUserProfile().getOrThrow()
-            }
-            val updatedCredits = db.runTransaction { tx ->
-                val profileSnap = tx.get(userRef)
-                val currentCredits = profileSnap.getLong("credits") ?: 18500L
-                val nextCredits = (currentCredits + safeAmount).coerceAtMost(100_000_000L)
-                tx.update(
-                    userRef,
-                    mapOf(
-                        "credits" to nextCredits,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                nextCredits
-            }.await()
-            Result.success(updatedCredits)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, userRef.path)
-            Result.failure(e)
-        }
-    }
-
     suspend fun getTopLeaderboardEntries(limit: Long = 5L): Result<List<LeaderboardRecord>> {
         val safeLimit = limit.coerceIn(1L, 25L)
         return try {

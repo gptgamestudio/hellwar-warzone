@@ -31,6 +31,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.game.ads.AdConsentManager
 import com.example.game.ads.AdMobManager
+import com.example.game.ads.RewardedAdBackendGateway
+import com.example.game.ads.RewardedAdDisplayGateway
+import com.example.game.ads.RewardedAdFlowCoordinator
 import com.example.game.ads.findActivity
 import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
@@ -42,8 +45,8 @@ import com.example.game.network.EndlessSurvivalRecord
 import com.example.game.network.HangarPersistenceManager
 import com.example.game.network.NetworkMonitor
 import com.example.game.network.OnlineStatus
-import com.example.game.network.RewardSettlementStatus
-import com.example.game.network.SafeLog
+import com.example.game.network.PreparedRewardSession
+import com.example.game.network.RewardedSettlementOutcome
 import com.example.game.network.SortieCheckpoint
 import com.example.game.network.WarNetCampaignService
 import com.example.game.network.attemptAutoSignIn
@@ -364,103 +367,72 @@ private fun AuthenticatedGameNavigation(
         progressionTick++
     }
 
-    val triggerRewardedContinueAd: (onContinued: () -> Unit, onStatus: (String) -> Unit) -> Unit =
-        { onContinued, onStatus ->
-            if (!adContinueQuota.canWatchAdToContinue) {
-                onStatus("DAILY 10/10 CONTINUE LIMIT REACHED (RESETS IN 24H)")
-            } else {
-                val activity = context.findActivity()
-                coroutineScope.launch {
-                    onStatus("VERIFYING SECURE AD SESSION...")
-                    val prep = cloudAuthority.prepareRewardedSession("AD_CONTINUE")
-                    if (prep.isFailure) {
-                        val summary = SafeLog.safeThrowableSummary(prep.exceptionOrNull())
-                        onStatus(
-                            if (summary.contains("limit", ignoreCase = true)) {
-                                "DAILY 10/10 CONTINUE LIMIT REACHED (RESETS IN 24H)"
-                            } else {
-                                "SERVER SSV SESSION UNAVAILABLE — CHECK CONNECTION"
-                            }
-                        )
-                        return@launch
-                    }
-                    val session = prep.getOrThrow()
+    val rewardedAdCoordinator = remember(user.uid, coroutineScope) {
+        RewardedAdFlowCoordinator(
+            backend = object : RewardedAdBackendGateway {
+                override val currentUserId: String?
+                    get() = Firebase.auth.currentUser?.uid ?: user.uid
+
+                override suspend fun prepareSession(rewardType: String): Result<PreparedRewardSession> =
+                    cloudAuthority.prepareRewardedSession(rewardType)
+
+                override suspend fun awaitSettlement(nonceId: String): Result<RewardedSettlementOutcome> =
+                    cloudAuthority.awaitRewardedSettlement(nonceId)
+
+                override suspend fun syncProfileAfterSupplyDrop() {
+                    campaignService.syncFromCloud(displayCallsign)
+                }
+            },
+            display = object : RewardedAdDisplayGateway {
+                override val canRequestAds: Boolean
+                    get() = AdConsentManager.canRequestAds.value
+
+                override val isRewardedReady: Boolean
+                    get() = AdMobManager.isRewardedReady.value
+
+                override fun ensureAdsLoaded() {
+                    AdMobManager.ensureAdsLoaded(context.applicationContext)
+                }
+
+                override fun showRewardedAd(
+                    ssvUserId: String,
+                    ssvCustomData: String,
+                    onRewardEarned: (Int) -> Unit,
+                    onDismissedWithoutReward: () -> Unit,
+                    onUnavailable: () -> Unit
+                ) {
                     AdMobManager.showRewardedAd(
-                        activity = activity,
-                        ssvUserId = user.uid,
-                        ssvCustomData = session.nonceId,
-                        onRewardEarned = {
-                            onStatus("VERIFYING AD REWARD WITH CLOUD SERVER...")
-                            coroutineScope.launch {
-                                val settlementRes = cloudAuthority.awaitRewardedSettlement(session.nonceId)
-                                val outcome = settlementRes.getOrNull()
-                                if (outcome != null &&
-                                    outcome.status == RewardSettlementStatus.VERIFIED_SETTLED &&
-                                    outcome.continueGranted
-                                ) {
-                                    progressionTick++
-                                    onContinued()
-                                    onStatus("+5 MAIN HEARTS RESTORED! (${outcome.adContinueRemaining}/10 LEFT TODAY)")
-                                } else if (outcome?.status == RewardSettlementStatus.PENDING_SSV || settlementRes.isFailure) {
-                                    onStatus("AD WATCH RECORDED — WAITING FOR SERVER SSV CONFIRMATION")
-                                } else {
-                                    onStatus("CONTINUE REWARD NOT AUTHORIZED (${outcome?.status ?: "REJECTED"})")
-                                }
-                            }
-                        },
-                        onDismissedWithoutReward = {
-                            onStatus("WATCH FULL AD TO CONTINUE WITH +5 HEARTS")
-                        },
-                        onUnavailable = {
-                            onStatus("LOADING CONTINUE AD... TRY AGAIN IN A MOMENT")
-                        }
+                        activity = context.findActivity(),
+                        ssvUserId = ssvUserId,
+                        ssvCustomData = ssvCustomData,
+                        onRewardEarned = onRewardEarned,
+                        onDismissedWithoutReward = onDismissedWithoutReward,
+                        onUnavailable = onUnavailable
                     )
                 }
-            }
+            },
+            scope = coroutineScope
+        )
+    }
+
+    val triggerRewardedContinueAd: (onContinued: () -> Unit, onStatus: (String) -> Unit) -> Unit =
+        { onContinued, onStatus ->
+            rewardedAdCoordinator.startAdContinue(
+                canWatchAdToContinue = adContinueQuota.canWatchAdToContinue,
+                onContinued = {
+                    progressionTick++
+                    onContinued()
+                },
+                onStatus = onStatus
+            )
         }
 
     val triggerRewardedSupplyDrop: (onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit =
         { onGranted, onStatus ->
-            val activity = context.findActivity()
-            coroutineScope.launch {
-                onStatus("PREPARING SSV SUPPLY DROP...")
-                val prep = cloudAuthority.prepareRewardedSession("SUPPLY_DROP")
-                if (prep.isFailure) {
-                    onStatus("UNABLE TO VERIFY REWARDED SESSION — CHECK CONNECTION")
-                    return@launch
-                }
-                val session = prep.getOrThrow()
-                AdMobManager.showRewardedAd(
-                    activity = activity,
-                    ssvUserId = user.uid,
-                    ssvCustomData = session.nonceId,
-                    onRewardEarned = {
-                        onStatus("CONFIRMING SUPPLY DROP WITH CLOUD SERVER...")
-                        coroutineScope.launch {
-                            val settlementRes = cloudAuthority.awaitRewardedSettlement(session.nonceId)
-                            val outcome = settlementRes.getOrNull()
-                            if (outcome != null &&
-                                outcome.status == RewardSettlementStatus.VERIFIED_SETTLED &&
-                                outcome.settledCredits > 0
-                            ) {
-                                campaignService.syncFromCloud(displayCallsign)
-                                onGranted(outcome.settledCredits)
-                                onStatus("SUPPLY DROP CREDITED: +${outcome.settledCredits} CR")
-                            } else if (outcome?.status == RewardSettlementStatus.PENDING_SSV || settlementRes.isFailure) {
-                                onStatus("AD VERIFIED — SERVER SSV SETTLEMENT PENDING")
-                            } else {
-                                onStatus("SUPPLY DROP REWARD NOT AUTHORIZED BY SERVER")
-                            }
-                        }
-                    },
-                    onDismissedWithoutReward = {
-                        onStatus("WATCH FULL AD TO CLAIM +${AdMobManager.REWARDED_CREDITS_BONUS} CR")
-                    },
-                    onUnavailable = {
-                        onStatus("LOADING REWARDED AD... TRY AGAIN IN A MOMENT")
-                    }
-                )
-            }
+            rewardedAdCoordinator.startSupplyDrop(
+                onGranted = onGranted,
+                onStatus = onStatus
+            )
         }
 
     when (currentScreen) {
@@ -693,7 +665,7 @@ private fun AuthenticatedGameNavigation(
                         res.fold(
                             onSuccess = { msg -> onDone(true, msg) },
                             onFailure = { err ->
-                                onDone(false, SafeLog.safeThrowableSummary(err))
+                                onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
                         )
                     }
@@ -704,7 +676,7 @@ private fun AuthenticatedGameNavigation(
                         res.fold(
                             onSuccess = { msg -> onDone(true, msg) },
                             onFailure = { err ->
-                                onDone(false, SafeLog.safeThrowableSummary(err))
+                                onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
                         )
                     }
@@ -715,7 +687,7 @@ private fun AuthenticatedGameNavigation(
                         res.fold(
                             onSuccess = { msg -> onDone(true, msg) },
                             onFailure = { err ->
-                                onDone(false, SafeLog.safeThrowableSummary(err))
+                                onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
                         )
                     }
