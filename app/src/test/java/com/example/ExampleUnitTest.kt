@@ -68,15 +68,20 @@ class ExampleUnitTest {
         assertEquals(engine.player.maxRocketAmmo, initialAmmo)
         assertEquals(0, engine.rockets.size)
 
-        // Launch 4-rocket salvo
-        engine.launchRocketBarrage()
-        assertEquals("Should consume 4 rockets", initialAmmo - 4, engine.player.rocketAmmo)
-        assertEquals("Should spawn 4 fan-spread rockets", 4, engine.rockets.size)
-        assertTrue("Rocket cooldown must be triggered", engine.player.rocketCooldownTimer > 0f)
+        // Update ticks must never auto-fire rockets
+        engine.update(0.25f)
+        assertEquals("Rockets must never auto-fire", 0, engine.rockets.size)
 
-        // Subsequent launch while on cooldown should be ignored
+        // Launch 4-rocket salvo manually with unlimited ammo and zero cooldown
         engine.launchRocketBarrage()
-        assertEquals("Should not launch on cooldown", 4, engine.rockets.size)
+        assertEquals("Unlimited rocket ammo must not deplete", initialAmmo, engine.player.rocketAmmo)
+        assertEquals("Should spawn 4 fan-spread rockets", 4, engine.rockets.size)
+        assertEquals("Rocket cooldown must remain 0", 0f, engine.player.rocketCooldownTimer, 0.001f)
+
+        // Subsequent manual launch succeeds immediately with zero cooldown delay
+        engine.launchRocketBarrage()
+        assertEquals("Subsequent manual launch should spawn another salvo", 8, engine.rockets.size)
+        assertEquals(initialAmmo, engine.player.rocketAmmo)
     }
 
     @Test

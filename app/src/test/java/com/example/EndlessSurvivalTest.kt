@@ -97,10 +97,19 @@ class EndlessSurvivalTest {
         }
 
         val w1Count = GameEngine.endlessEnemyCountForWave(1)
+        val w2Count = GameEngine.endlessEnemyCountForWave(2)
+        val w3Count = GameEngine.endlessEnemyCountForWave(3)
+        val w4Count = GameEngine.endlessEnemyCountForWave(4)
         val w5Count = GameEngine.endlessEnemyCountForWave(5)
-        val w10Count = GameEngine.endlessEnemyCountForWave(10)
-        assertTrue("Wave 5 enemy count must exceed Wave 1", w5Count > w1Count)
-        assertTrue("Wave 10 enemy count must exceed Wave 5", w10Count > w5Count)
+        val w6Count = GameEngine.endlessEnemyCountForWave(6)
+        assertEquals(25, w1Count)
+        assertEquals(35, w2Count)
+        assertEquals(40, w3Count)
+        assertEquals(25, w4Count)
+        assertEquals(35, w5Count)
+        assertEquals(40, w6Count)
+        assertTrue("Wave 2 enemy count must exceed Wave 1", w2Count > w1Count)
+        assertTrue("Wave 3 enemy count must exceed Wave 2", w3Count > w2Count)
 
         assertTrue(
             "Enemy HP multiplier must scale upward across waves",
@@ -129,11 +138,17 @@ class EndlessSurvivalTest {
             assertEquals(expectedWave, engine.currentWave)
             assertEquals(EmpireType.ORC, engine.selectedEmpire)
 
-            // Wait through transition timer if active, spawn all wave enemies, and eliminate them
+            // Wait through exploration/cooldown timers, spawn all wave enemies, defeat boss at cycle end, and advance
             var guardSteps = 0
-            while (engine.currentWave == expectedWave && guardSteps < 400) {
+            while (engine.currentWave == expectedWave && guardSteps < 1500) {
+                engine.player.invulnerableTimer = 1.0f
                 if (engine.enemies.isNotEmpty()) {
                     engine.enemies.forEach { it.health = 0f }
+                }
+                engine.activeBoss?.let { boss ->
+                    if (engine.bossEncounterState == com.example.game.engine.BossEncounterState.BOSS_ACTIVE) {
+                        engine.applyDamageToBoss(boss.maxHealth * 5f, boss.pos.copy(), discreteHits = boss.maxBossHits + 10)
+                    }
                 }
                 engine.update(0.15f)
                 guardSteps++
@@ -164,12 +179,21 @@ class EndlessSurvivalTest {
         engine.update(0.2f)
         assertTrue("Endless forward flight must allow Y > 1080", engine.player.pos.y > 1500f)
 
+        // Advance past 15s initial exploration so Wave 1 aircraft have spawned
+        engine.player.isAutoFiring = false
+        repeat(155) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.1f)
+        }
+        assertTrue("Wave 1 aircraft should spawn after 15s initial exploration", engine.enemies.isNotEmpty())
+
         // Simulate enemy behind camera getting culled; waveEnemiesSpawned must re-queue
+        val spawnedBeforeCull = engine.waveEnemiesSpawned
         engine.enemies.forEach { it.pos = Vector3D(0f, engine.camera.y - 100f, 9.5f) }
         engine.update(0.1f)
         assertTrue(
             "Culled behind-camera enemies must decrement spawned count so wave can respawn",
-            engine.waveEnemiesSpawned < engine.waveTotalEnemies
+            engine.waveEnemiesSpawned < spawnedBeforeCull && engine.waveEnemiesSpawned < engine.waveTotalEnemies
         )
     }
 

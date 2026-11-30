@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -122,7 +123,7 @@ fun HudOverlay(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compactVertical = maxHeight < 290.dp
         val joystickSize = if (compactVertical) 86.dp else 96.dp
-        val missileButtonSize = if (compactVertical) 58.dp else 64.dp
+        val weaponButtonSize = if (compactVertical) 56.dp else 62.dp
 
         // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Endless 1,000,000 Challenge Counters
         Column(
@@ -163,7 +164,7 @@ fun HudOverlay(
                 .padding(top = if (compactVertical) 10.dp else 12.dp, start = 168.dp, end = 72.dp)
         )
 
-        // UPPER-RIGHT: Pause Button Only (aligned with lower-right LOCKED button)
+        // UPPER-RIGHT: Pause Button Only (aligned with lower-right circular rocket button)
         IconButton(
             onClick = {
                 engine.clearMovementInputs()
@@ -197,20 +198,31 @@ fun HudOverlay(
                 .padding(start = 16.dp, bottom = 14.dp)
         )
 
-        // LOWER-RIGHT: LOCKED Bomb / Guided Missile Circular Button Only
-        Box(
+        // LOWER-RIGHT: Side-by-Side Circular Weapon Controls (Normal Bullet Fire Left, Manual Unlimited Rocket Right)
+        val controlsEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 14.dp)
                 .testTag("right_action_buttons"),
-            contentAlignment = Alignment.Center
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            DedicatedMissileButton(
-                hudState = hudState,
-                sizeDp = missileButtonSize,
-                onLaunch = {
+            ManualBulletFireButton(
+                sizeDp = weaponButtonSize,
+                isEnabled = controlsEnabled,
+                onFireTick = {
+                    engine.fireManualBullets(respectFireRate = true)
+                },
+                onPressPulse = pulseHaptic
+            )
+
+            ManualRocketFireButton(
+                sizeDp = weaponButtonSize,
+                isEnabled = controlsEnabled,
+                onFireOnce = {
                     pulseHaptic()
-                    engine.launchMissiles()
+                    engine.launchRocketBarrage()
                 }
             )
         }
@@ -717,25 +729,35 @@ private fun VirtualCircularJoystick(
 }
 
 /**
- * Dedicated Guided Missile / LOCKED Bomb-Missile Button (Red Circular Button)
+ * Manual Normal Bullet Fire Button (Electric Cyan Circular Button — Tap or Hold for Rapid Cannon Fire)
  */
 @Composable
-private fun DedicatedMissileButton(
-    hudState: GameHudState,
-    sizeDp: Dp = 64.dp,
-    onLaunch: () -> Unit
+private fun ManualBulletFireButton(
+    sizeDp: Dp = 62.dp,
+    isEnabled: Boolean = true,
+    onFireTick: () -> Unit,
+    onPressPulse: () -> Unit
 ) {
-    val isReady = hudState.isMissileReady
-    val hasLock = hudState.lockedTargetName != null
+    var isHolding by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isHolding, isEnabled) {
+        if (isHolding && isEnabled) {
+            while (true) {
+                delay(110L)
+                onFireTick()
+            }
+        }
+    }
+
     val fillBrush = when {
-        hasLock && isReady -> Brush.verticalGradient(
-            colors = listOf(Color(0xFFFF3D5E), Color(0xFFE0143C))
+        !isEnabled -> Brush.verticalGradient(
+            colors = listOf(Color(0xAA0C4A6E), Color(0xAA082F49))
         )
-        isReady -> Brush.verticalGradient(
-            colors = listOf(Color(0xFFE11D48), Color(0xFFB91C1C))
+        isHolding -> Brush.verticalGradient(
+            colors = listOf(Color(0xFF40F2FF), Color(0xFF00B8D4))
         )
         else -> Brush.verticalGradient(
-            colors = listOf(Color(0xD97F1D1D), Color(0xD9450A0A))
+            colors = listOf(Color(0xFF00E5FF), Color(0xFF0091EA))
         )
     }
 
@@ -745,42 +767,126 @@ private fun DedicatedMissileButton(
             .clip(CircleShape)
             .background(fillBrush)
             .border(
-                width = 2.dp,
-                color = if (isReady) Color.White else Color.White.copy(alpha = 0.7f),
+                width = if (isHolding) 2.6.dp else 2.dp,
+                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.55f),
                 shape = CircleShape
             )
             .semantics {
-                contentDescription = if (hasLock) "Missile locked" else "Missile attack"
+                contentDescription = "Fire main cannons"
             }
-            .pointerInput(isReady) {
-                if (isReady) {
-                    detectTapGestures(onTap = { onLaunch() })
+            .pointerInput(isEnabled) {
+                if (!isEnabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isHolding = true
+                    onPressPulse()
+                    onFireTick()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active == null || !active.pressed) {
+                                break
+                            }
+                            active.consume()
+                        }
+                    } finally {
+                        isHolding = false
+                    }
                 }
             }
-            .testTag("missile_attack_button"),
+            .testTag("bullet_fire_button"),
         contentAlignment = Alignment.Center
     ) {
-        if (!isReady) {
-            CircularProgressIndicator(
-                progress = { hudState.missileReadyPercent },
-                modifier = Modifier.fillMaxSize().padding(3.dp),
-                color = AmberWarning,
-                trackColor = Color(0x28FFFFFF),
-                strokeWidth = 2.5.dp
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Default.GpsFixed,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(21.dp)
+            )
+            Text(
+                text = "FIRE",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White
             )
         }
+    }
+}
 
+/**
+ * Manual Unlimited Rocket Launch Button (Flame Orange-Red Circular Button — Fires Strictly Once Per Press)
+ */
+@Composable
+private fun ManualRocketFireButton(
+    sizeDp: Dp = 62.dp,
+    isEnabled: Boolean = true,
+    onFireOnce: () -> Unit
+) {
+    var isPressed by remember { mutableStateOf(false) }
+
+    val fillBrush = when {
+        !isEnabled -> Brush.verticalGradient(
+            colors = listOf(Color(0xAA7F1D1D), Color(0xAA450A0A))
+        )
+        isPressed -> Brush.verticalGradient(
+            colors = listOf(Color(0xFFFF9100), Color(0xFFFF3D00))
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(Color(0xFFFF6D00), Color(0xFFD50000))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(fillBrush)
+            .border(
+                width = if (isPressed) 2.6.dp else 2.dp,
+                color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                shape = CircleShape
+            )
+            .semantics {
+                contentDescription = "Launch rocket salvo"
+            }
+            .pointerInput(isEnabled) {
+                if (!isEnabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onFireOnce()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active == null || !active.pressed) {
+                                break
+                            }
+                            active.consume()
+                        }
+                    } finally {
+                        isPressed = false
+                    }
+                }
+            }
+            .testTag("rocket_fire_button"),
+        contentAlignment = Alignment.Center
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
                 imageVector = Icons.Default.RocketLaunch,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
             Text(
-                text = if (hasLock) "LOCKED" else if (isReady) "${hudState.missileAmmo} MIS" else "ARMING",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
+                text = "ROCKET",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White
             )
         }

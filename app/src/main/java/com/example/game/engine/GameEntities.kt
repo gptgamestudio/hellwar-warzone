@@ -15,7 +15,9 @@ enum class EnemyCategory(val label: String, val baseHp: Float, val scoreVal: Int
 }
 
 enum class BossEncounterState {
+    INITIAL_EXPLORATION,
     NORMAL_WAVE,
+    WAVE_COOLDOWN,
     BOSS_INTRO,
     BOSS_ACTIVE,
     BOSS_DEFEATED,
@@ -276,7 +278,8 @@ data class TracerBullet(
     var life: Float = 1.6f,
     var isTankShell: Boolean = false,
     var isFlakBurst: Boolean = false,
-    var isPlayerPlasma: Boolean = false
+    var isPlayerPlasma: Boolean = false,
+    var isBossAttack: Boolean = false
 ) {
     fun reset(
         px: Float,
@@ -290,7 +293,8 @@ data class TracerBullet(
         life: Float,
         isTankShell: Boolean,
         isFlakBurst: Boolean,
-        isPlayerPlasma: Boolean
+        isPlayerPlasma: Boolean,
+        isBossAttack: Boolean = false
     ) {
         this.pos.x = px
         this.pos.y = py
@@ -304,6 +308,7 @@ data class TracerBullet(
         this.isTankShell = isTankShell
         this.isFlakBurst = isFlakBurst
         this.isPlayerPlasma = isPlayerPlasma
+        this.isBossAttack = isBossAttack
     }
 }
 
@@ -325,6 +330,7 @@ data class GuidedMissile(
     val damage: Float = 110f,
     var life: Float = 4.0f,
     val isEnemy: Boolean = false,
+    val isBossAttack: Boolean = false,
     val smokeTrail: MutableList<Vector3D> = mutableListOf()
 )
 

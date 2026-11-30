@@ -23,10 +23,16 @@ data class Vector3D(
 
 class Camera3D(
     var x: Float = 0f,
-    var y: Float = -12f,
-    var z: Float = 22f,
+    var y: Float = DEFAULT_FOLLOW_Y,
+    var z: Float = DEFAULT_FOLLOW_Z,
     var targetLeadY: Float = 8f
 ) {
+    companion object {
+        const val DEFAULT_FOLLOW_Y = -14.8f
+        const val DEFAULT_FOLLOW_Z = 29.5f
+        const val FOLLOW_HEIGHT_OFFSET = 20.0f
+    }
+
     var screenShake: Float = 0f
     private var shakeOffsetX: Float = 0f
     private var shakeOffsetY: Float = 0f
@@ -42,14 +48,14 @@ class Camera3D(
     ) {
         val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
 
-        // Smooth aerial camera tracking with horizontal, forward, and vertical velocity look-ahead
+        // Smooth aerial camera tracking with wider battlefield follow framing & velocity look-ahead
         val leadX = (velX * 0.14f).coerceIn(-4.5f, 4.5f)
         val leadY = (velY * 0.05f).coerceIn(-3.0f, 1.4f)
         val leadZ = (velZ * 0.16f).coerceIn(-0.8f, 1.0f)
         val speedZoomZ = (kotlin.math.abs(velY) * 0.03f).coerceIn(0f, 1.0f)
         val targetCamX = targetX + leadX
-        val targetCamY = targetY - 12.5f + leadY
-        val targetCamZ = (targetZ + 18.0f + leadZ + speedZoomZ).coerceIn(24.0f, 34.0f)
+        val targetCamY = targetY + DEFAULT_FOLLOW_Y + leadY
+        val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(26.0f, 34.4f)
 
         val smoothX = 1f - kotlin.math.exp(-7.5f * safeDelta)
         val smoothY = 1f - kotlin.math.exp(-8.0f * safeDelta)
@@ -57,7 +63,7 @@ class Camera3D(
 
         x += (targetCamX - x) * smoothX
         y += (targetCamY - y) * smoothY
-        z = (z + (targetCamZ - z) * smoothZ).coerceIn(22.0f, 36.0f)
+        z = (z + (targetCamZ - z) * smoothZ).coerceIn(24.0f, 36.0f)
 
         if (screenShake > 0.02f) {
             shakeOffsetX = (Math.random().toFloat() - 0.5f) * screenShake

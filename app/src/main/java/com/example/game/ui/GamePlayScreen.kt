@@ -303,7 +303,10 @@ fun GamePlayScreen(
         engine.isScreenShakeEnabled = tacticalSettings.screenShakeEnabled
     }
 
-    val renderer = remember { Renderer3D() }
+    val enemySpriteAtlas = remember(context) {
+        com.example.game.engine.EnemySpriteAtlas.fromResources(context.resources)
+    }
+    val renderer = remember(enemySpriteAtlas) { Renderer3D(enemySpriteAtlas) }
     val hudState by engine.hudState.collectAsState()
     var isPaused by remember { mutableStateOf(false) }
     var isExitingBattle by remember { mutableStateOf(false) }
@@ -318,18 +321,25 @@ fun GamePlayScreen(
         isExitingBattle,
         hudState.isGameOver,
         hudState.isVictory,
-        tacticalSettings.isMusicActive
+        tacticalSettings.isMusicActive,
+        tacticalSettings.isSfxActive
     ) {
-        if (tacticalSettings.isMusicActive &&
-            !isPaused &&
+        val canPlayBattleAudio = !isPaused &&
             !isFullScreenAdShowing &&
             !isExitingBattle &&
             !hudState.isGameOver &&
             !hudState.isVictory
-        ) {
+
+        if (canPlayBattleAudio && tacticalSettings.isMusicActive) {
             audioSystem.startMusic()
         } else {
             audioSystem.pauseMusic()
+        }
+
+        if (canPlayBattleAudio && tacticalSettings.isSfxActive) {
+            audioSystem.startAmbience()
+        } else {
+            audioSystem.pauseAmbience()
         }
     }
 

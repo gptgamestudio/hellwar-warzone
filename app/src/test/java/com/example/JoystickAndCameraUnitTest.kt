@@ -56,11 +56,11 @@ class JoystickAndCameraUnitTest {
 
     @Test
     fun cameraProjectionScalesProportionallyForLandscapeResolutions() {
-        val camera = Camera3D(x = 0f, y = -12.5f, z = 27.5f)
+        val camera = Camera3D(x = 0f, y = Camera3D.DEFAULT_FOLLOW_Y, z = Camera3D.DEFAULT_FOLLOW_Z)
         val phonePlayer = camera.project(Vector3D(0f, 0f, 9.5f), 2400f, 1080f)
-        val phoneHorizon = camera.project(Vector3D(0f, 227.5f, 0f), 2400f, 1080f)
+        val phoneHorizon = camera.project(Vector3D(0f, Camera3D.DEFAULT_FOLLOW_Y + 240f, 0f), 2400f, 1080f)
         val hdPlayer = camera.project(Vector3D(0f, 0f, 9.5f), 1280f, 720f)
-        val hdHorizon = camera.project(Vector3D(0f, 227.5f, 0f), 1280f, 720f)
+        val hdHorizon = camera.project(Vector3D(0f, Camera3D.DEFAULT_FOLLOW_Y + 240f, 0f), 1280f, 720f)
 
         assertNotNull(phonePlayer)
         assertNotNull(phoneHorizon)
@@ -112,7 +112,7 @@ class JoystickAndCameraUnitTest {
 
     @Test
     fun cameraFollowsPlayerAltitudeAndVelocitySmoothlyWithoutJitter() {
-        val camera = Camera3D(x = 0f, y = -12.5f, z = 27.5f)
+        val camera = Camera3D(x = 0f, y = Camera3D.DEFAULT_FOLLOW_Y, z = Camera3D.DEFAULT_FOLLOW_Z)
         val initialZ = camera.z
 
         // Climb to 12.5f with upward velocity
@@ -143,6 +143,6 @@ class JoystickAndCameraUnitTest {
                 velZ = 0f
             )
         }
-        assertEquals(27.5f, camera.z, 0.1f)
+        assertEquals(Camera3D.DEFAULT_FOLLOW_Z, camera.z, 0.1f)
     }
 }

@@ -162,25 +162,11 @@ class LandscapeHudAndJoystickTest {
     }
 
     @Test
-    fun rightSideDisplaysOnlyUpperRightPauseAndLowerRightLockedCircularButton() {
+    fun rightSideDisplaysUpperRightPauseAndSideBySideCircularWeaponButtons() {
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
-        engine.player.overdriveCharge = 100f
-        engine.player.lockedTargetId = "boss_or_target"
-        engine.player.lockProgress = 1.0f
-        engine.enemies.clear()
-        engine.enemies.add(
-            com.example.game.engine.EnemyTarget(
-                id = "boss_or_target",
-                empire = EmpireType.DRAGON,
-                category = com.example.game.engine.EnemyCategory.ATTACK_HELICOPTER,
-                pos = Vector3D(0f, 20f, 9.5f),
-                velocity = Vector3D(0f, 0f, 0f),
-                health = 80f,
-                maxHealth = 80f,
-                scoreValue = 450,
-                unitName = "DRAGON WYVERN"
-            )
-        )
+        engine.player.isAutoFiring = false
+        engine.bullets.clear()
+        engine.rockets.clear()
         engine.update(0.05f)
 
         composeRule.setContent {
@@ -196,7 +182,7 @@ class LandscapeHudAndJoystickTest {
         }
         composeRule.waitForIdle()
 
-        // Removed controls (Radar, OVER, and old rectangular ammo panels) must not exist
+        // Removed controls (Radar, OVER, old LOCKED button, and old rectangular ammo panels) must not exist
         composeRule.onNodeWithTag("tactical_radar_minimap").assertDoesNotExist()
         composeRule.onNodeWithTag("overdrive_button").assertDoesNotExist()
         composeRule.onNodeWithText("OVER").assertDoesNotExist()
@@ -205,31 +191,63 @@ class LandscapeHudAndJoystickTest {
         composeRule.onNodeWithTag("rocket_barrage_button").assertDoesNotExist()
         composeRule.onNodeWithTag("missile_ammo_indicator").assertDoesNotExist()
         composeRule.onNodeWithTag("right_ammo_indicators").assertDoesNotExist()
+        composeRule.onNodeWithTag("missile_attack_button").assertDoesNotExist()
 
         val rootBounds = composeRule.onRoot().getBoundsInRoot()
         val rootWidth = rootBounds.right - rootBounds.left
         val rootHeight = rootBounds.bottom - rootBounds.top
 
         val pauseBounds = composeRule.onNodeWithTag("pause_button").assertIsDisplayed().getBoundsInRoot()
-        val lockedBounds = composeRule.onNodeWithTag("missile_attack_button").assertIsDisplayed().getBoundsInRoot()
+        val bulletBounds = composeRule.onNodeWithTag("bullet_fire_button").assertIsDisplayed().getBoundsInRoot()
+        val rocketBounds = composeRule.onNodeWithTag("rocket_fire_button").assertIsDisplayed().getBoundsInRoot()
 
-        // Pause at upper-right, LOCKED Bomb circular button at lower-right, aligned cleanly along right edge
+        // Pause at upper-right; two equal-sized circular weapon buttons side-by-side at lower-right
         assertTrue(pauseBounds.left > rootWidth * 0.5f)
         assertTrue(pauseBounds.top < rootHeight * 0.35f)
-        assertTrue(lockedBounds.left > rootWidth * 0.5f)
-        assertTrue(lockedBounds.top > rootHeight * 0.45f)
+        assertTrue(bulletBounds.left > rootWidth * 0.5f)
+        assertTrue(bulletBounds.top > rootHeight * 0.45f)
+        assertTrue(rocketBounds.left > bulletBounds.right)
+        assertEquals((bulletBounds.right - bulletBounds.left).value, (rocketBounds.right - rocketBounds.left).value, 1.5f)
+        assertEquals((bulletBounds.bottom - bulletBounds.top).value, (rocketBounds.bottom - rocketBounds.top).value, 1.5f)
         assertTrue(
-            "Pause and LOCKED right-side buttons must align cleanly",
-            abs((pauseBounds.right - lockedBounds.right).value) <= 12f
+            "Pause and right-most rocket circular button must align cleanly",
+            abs((pauseBounds.right - rocketBounds.right).value) <= 12f
         )
 
-        composeRule.onNodeWithText("LOCKED").assertIsDisplayed()
+        composeRule.onNodeWithText("FIRE").assertIsDisplayed()
+        composeRule.onNodeWithText("ROCKET").assertIsDisplayed()
 
-        // LOCKED button preserves guided missile launch callback
-        val missilesBefore = engine.missiles.size
-        composeRule.onNodeWithTag("missile_attack_button").performClick()
+        // Manual bullet fire button launches bullets without triggering rockets
+        val bulletsBefore = engine.bullets.size
+        val rocketsBefore = engine.rockets.size
+        composeRule.onNodeWithTag("bullet_fire_button").performTouchInput {
+            down(center)
+            up()
+        }
         composeRule.waitForIdle()
-        assertTrue("Tapping LOCKED button must launch guided missile(s)", engine.missiles.size > missilesBefore)
+        assertTrue("Tapping bullet button must fire player bullets", engine.bullets.size > bulletsBefore)
+        assertEquals("Tapping bullet button must not fire rockets", rocketsBefore, engine.rockets.size)
+
+        // Manual unlimited rocket button fires strictly once per press (holding does NOT auto-fire)
+        val rocketsAfterFirst = engine.rockets.size
+        composeRule.onNodeWithTag("rocket_fire_button").performTouchInput {
+            down(center)
+            advanceEventTime(450L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("One press-and-hold must launch only one rocket salvo (4 rockets)", rocketsAfterFirst + 4, engine.rockets.size)
+
+        composeRule.onNodeWithTag("rocket_fire_button").performTouchInput { up() }
+        composeRule.waitForIdle()
+
+        // Second press immediately launches another salvo with zero cooldown or ammo depletion
+        composeRule.onNodeWithTag("rocket_fire_button").performTouchInput {
+            down(center)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals("Second manual rocket press fires immediately", rocketsAfterFirst + 8, engine.rockets.size)
+        assertEquals(engine.player.maxRocketAmmo, engine.player.rocketAmmo)
     }
 
     @Test

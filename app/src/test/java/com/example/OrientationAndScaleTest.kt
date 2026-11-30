@@ -27,6 +27,7 @@ import com.example.game.ads.UpperGameplayBannerDock
 import com.example.game.engine.BossCombatEntity
 import com.example.game.engine.EndlessBossType
 import com.example.game.engine.EnemyCategory
+import com.example.game.engine.EnemySpriteAtlas
 import com.example.game.engine.EnemyTarget
 import com.example.game.engine.GameEngine
 import com.example.game.engine.GameMode
@@ -41,6 +42,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -189,18 +191,21 @@ class OrientationAndScaleTest {
         val heartsBounds = composeRule.onNodeWithTag("hud_health_hearts").assertIsDisplayed().getBoundsInRoot()
         val pauseBounds = composeRule.onNodeWithTag("pause_button").assertIsDisplayed().getBoundsInRoot()
         val joystickBounds = composeRule.onNodeWithTag("virtual_joystick").assertIsDisplayed().getBoundsInRoot()
-        val lockedBounds = composeRule.onNodeWithTag("missile_attack_button").assertIsDisplayed().getBoundsInRoot()
+        val bulletBounds = composeRule.onNodeWithTag("bullet_fire_button").assertIsDisplayed().getBoundsInRoot()
+        val rocketBounds = composeRule.onNodeWithTag("rocket_fire_button").assertIsDisplayed().getBoundsInRoot()
 
         composeRule.onNodeWithTag("tactical_radar_minimap").assertDoesNotExist()
         composeRule.onNodeWithTag("overdrive_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("missile_attack_button").assertDoesNotExist()
 
         // Zero clipping outside viewport bounds
         assertTrue(heartsBounds.left >= rootBounds.left)
         assertTrue(joystickBounds.left >= rootBounds.left)
         assertTrue(joystickBounds.bottom <= rootBounds.bottom)
         assertTrue(pauseBounds.right <= rootBounds.right)
-        assertTrue(lockedBounds.right <= rootBounds.right)
-        assertTrue(lockedBounds.bottom <= rootBounds.bottom)
+        assertTrue(rocketBounds.right <= rootBounds.right)
+        assertTrue(rocketBounds.bottom <= rootBounds.bottom)
+        assertTrue(bulletBounds.bottom <= rootBounds.bottom)
 
         // Banner dock never overlaps HUD controls
         assertTrue(dockBounds.bottom <= heartsBounds.top)
@@ -208,10 +213,11 @@ class OrientationAndScaleTest {
 
         // Center battlefield remains completely clear between left and right HUD controls
         assertTrue(heartsBounds.right < pauseBounds.left)
-        assertTrue(joystickBounds.right < lockedBounds.left)
+        assertTrue(joystickBounds.right < bulletBounds.left)
+        assertTrue(bulletBounds.right < rocketBounds.left)
 
-        // Pause and LOCKED align cleanly on the right edge
-        assertTrue(abs((pauseBounds.right - lockedBounds.right).value) <= 12f)
+        // Pause and right-most rocket button align cleanly on the right edge
+        assertTrue(abs((pauseBounds.right - rocketBounds.right).value) <= 12f)
     }
 
     @Test
@@ -224,9 +230,9 @@ class OrientationAndScaleTest {
         assertEquals(1.72f * 3.0f, renderer.playerModelScale(HelicopterClass.STEALTH), 0.001f)
         assertEquals(1.68f * 3.0f, renderer.playerModelScale(HelicopterClass.ULTIMATE_WAR), 0.001f)
 
-        // Air enemies: 50% size reduction from prior 5x scale (9.25f -> 4.625f = 1.85f * 2.5f)
-        assertEquals(1.85f * 2.5f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(1.85f * 2.5f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        // Air enemies: additional 30% size reduction from 2.5f (1.85f * 1.75f = 3.2375f)
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
         // Ground categories retain existing scale constants intact (unspawned)
         assertEquals(2.45f * 5.0f, renderer.enemyVisualScale(EnemyCategory.INFANTRY_SOLDIER), 0.001f)
         assertEquals(2.35f * 5.0f, renderer.enemyVisualScale(EnemyCategory.ROCKET_SOLDIER), 0.001f)
@@ -235,8 +241,8 @@ class OrientationAndScaleTest {
         assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.MISSILE_LAUNCHER), 0.001f)
         assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.GROUND_TANK), 0.001f)
 
-        assertEquals(78f * 2.5f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(74f * 2.5f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(78f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(74f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
         val viewports = listOf(1280 to 720, 2340 to 1080, 2400 to 1080)
         val drawScope = CanvasDrawScope()
@@ -258,10 +264,10 @@ class OrientationAndScaleTest {
             val engine = GameEngine(selectedEmpire = empire, gameMode = mode)
             engine.spawnEmpireBoss()
             val boss = engine.activeBoss!!
-            assertEquals(7.5f, renderer.bossVisualScale(boss), 0.001f)
+            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
             assertTrue(
-                "Boss health bar offset must scale with 7.5x boss silhouette",
-                renderer.bossHealthBarOffset(boss) >= 54f * 7.5f - 0.01f
+                "Boss health bar offset must scale with 5.25x boss silhouette",
+                renderer.bossHealthBarOffset(boss) >= 54f * 5.25f - 0.01f
             )
 
             engine.enemies.clear()
@@ -302,8 +308,8 @@ class OrientationAndScaleTest {
                 maxHealth = 1000f,
                 endlessBossType = bossType
             )
-            assertEquals(7.5f, renderer.bossVisualScale(variantBoss), 0.001f)
-            assertTrue(renderer.bossHealthBarOffset(variantBoss) >= 56f * 7.5f - 0.01f)
+            assertEquals(5.25f, renderer.bossVisualScale(variantBoss), 0.001f)
+            assertTrue(renderer.bossHealthBarOffset(variantBoss) >= 56f * 5.25f - 0.01f)
 
             val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())
@@ -433,9 +439,10 @@ class OrientationAndScaleTest {
 
             val endless = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             endless.player.isAutoFiring = false
-            repeat(12) {
+            // Step 18.0s (120 * 0.15f, within 0.16f safeDelta clamp) past 15s initial exploration
+            repeat(120) {
                 endless.player.invulnerableTimer = 1.0f
-                endless.update(0.25f)
+                endless.update(0.15f)
                 assertTrue(
                     "${empire.name} Endless must spawn air-only enemies",
                     endless.enemies.all {
@@ -444,6 +451,7 @@ class OrientationAndScaleTest {
                     }
                 )
             }
+            assertTrue("${empire.name} Endless must spawn air enemies after 15s exploration", endless.enemies.isNotEmpty())
         }
     }
 
@@ -522,6 +530,88 @@ class OrientationAndScaleTest {
                 "Aircraft must separate from ${bossType.name} without overlapping (dist=$dist)",
                 dist >= 10.0f
             )
+        }
+    }
+
+    @Test
+    fun renderer3D_loadsAndRendersCartoonEnemyAndBossSpritesAcrossAllFourEmpires() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val atlas = EnemySpriteAtlas.fromResources(context.resources)
+
+        assertEquals(8, atlas.loadedEnemyCount())
+        assertEquals(4, atlas.loadedBossCount())
+
+        for (empire in EmpireType.entries) {
+            val heliSprite = atlas.getEnemySprite(empire, EnemyCategory.ATTACK_HELICOPTER)
+            val jetSprite = atlas.getEnemySprite(empire, EnemyCategory.FIGHTER_AIRCRAFT)
+            val bossSprite = atlas.getBossSprite(empire)
+
+            assertNotNull("${empire.name} heli sprite must decode", heliSprite)
+            assertNotNull("${empire.name} jet sprite must decode", jetSprite)
+            assertNotNull("${empire.name} boss sprite must decode", bossSprite)
+
+            assertTrue(heliSprite!!.width > 0 && heliSprite.height > 0)
+            assertTrue(jetSprite!!.width > 0 && jetSprite.height > 0)
+            assertTrue(bossSprite!!.width > 0 && bossSprite.height > 0)
+        }
+
+        val renderer = Renderer3D(atlas)
+        val drawScope = CanvasDrawScope()
+        val density = Density(1f)
+
+        // Ensure scales remain exact after -30% additional size reduction
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(1.78f * 3.0f, renderer.playerModelScale(HelicopterClass.SCOUT), 0.001f)
+
+        for (empire in EmpireType.entries) {
+            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
+            engine.enemies.clear()
+            engine.enemies.add(
+                EnemyTarget(
+                    id = "${empire.name}_heli_sprite",
+                    empire = empire,
+                    category = EnemyCategory.ATTACK_HELICOPTER,
+                    pos = Vector3D(-10f, engine.player.pos.y + 38f, 9.5f),
+                    velocity = Vector3D(3.5f, -1f, 0f),
+                    health = 85f,
+                    maxHealth = 85f,
+                    scoreValue = 450,
+                    unitName = "ATTACK HELICOPTER",
+                    strafePhase = 1.2f,
+                    rotorAngle = 0.8f,
+                    isGroundUnit = false,
+                    isAlerted = true,
+                    hitFlashTimer = 0.1f
+                )
+            )
+            engine.enemies.add(
+                EnemyTarget(
+                    id = "${empire.name}_jet_sprite",
+                    empire = empire,
+                    category = EnemyCategory.FIGHTER_AIRCRAFT,
+                    pos = Vector3D(12f, engine.player.pos.y + 44f, 10.5f),
+                    velocity = Vector3D(-4f, -2f, 0f),
+                    health = 65f,
+                    maxHealth = 65f,
+                    scoreValue = 550,
+                    unitName = "FIGHTER AIRCRAFT",
+                    strafePhase = 2.4f,
+                    isGroundUnit = false,
+                    isAlerted = true
+                )
+            )
+            engine.spawnEmpireBoss()
+            val boss = engine.activeBoss!!
+            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
+            boss.hitFlashTimer = 0.1f
+
+            val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap.asImageBitmap())
+            drawScope.draw(density, LayoutDirection.Ltr, canvas, Size(1280f, 720f)) {
+                renderer.render(this, engine, size.width, size.height)
+            }
+            bitmap.recycle()
         }
     }
 }

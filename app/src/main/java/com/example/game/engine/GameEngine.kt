@@ -255,6 +255,8 @@ class GameEngine(
         private set
     val endlessCycleRemaining: Int
         get() = (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(0)
+    var endlessCycleWaveIndex: Int = 1
+        private set
     var endlessBossesDefeated: Int = 0
         private set
     var endlessBossRotationIndex: Int = 0
@@ -272,6 +274,8 @@ class GameEngine(
             field = value.coerceIn(0.2f, 5.0f)
         }
     private var bossStateTimer: Float = 0f
+    val currentPhaseTimerRemainingSec: Float
+        get() = bossStateTimer.coerceAtLeast(0f)
     private var endlessBossRewardClaimed: Boolean = false
     private var empireMilestone250kAnnounced: Boolean = false
     private var millionMilestoneAnnounced: Boolean = false
@@ -328,12 +332,20 @@ class GameEngine(
         const val EMPIRE_ENDLESS_CHALLENGE_TARGET = 250_000
         const val ENDLESS_CHALLENGE_TARGET = 1_000_000
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
-        const val ENDLESS_EXPLORATION_DURATION_SEC = 15.0f
+        const val INITIAL_EXPLORATION_DURATION_SEC = 15.0f
+        const val WAVE_1_ENEMY_COUNT = 25
+        const val WAVE_1_COOLDOWN_SEC = 12.0f
+        const val WAVE_2_ENEMY_COUNT = 35
+        const val WAVE_2_COOLDOWN_SEC = 15.0f
+        const val WAVE_3_ENEMY_COUNT = 40
+        const val ENDLESS_EXPLORATION_DURATION_SEC = 20.0f
         private const val BOSS_INTRO_DURATION_SEC = 1.5f
         private const val BOSS_DEFEATED_BANNER_SEC = 2.0f
         private const val NEXT_WAVE_EXPLORATION_SEC = ENDLESS_EXPLORATION_DURATION_SEC - BOSS_DEFEATED_BANNER_SEC
-        const val MIN_AIRCRAFT_SEPARATION = 11.5f
-        const val MIN_BOSS_AIRCRAFT_SEPARATION = 16.0f
+        private const val PHASE_TIMER_EPSILON = 0.001f
+        const val MIN_AIRCRAFT_SEPARATION = 12.5f
+        const val MIN_BOSS_AIRCRAFT_SEPARATION = 17.5f
+        const val MIN_PLAYER_AIRCRAFT_STANDOFF = 14.0f
 
         val AIR_ONLY_ENEMY_CATEGORIES: List<EnemyCategory> = listOf(
             EnemyCategory.ATTACK_HELICOPTER,
@@ -363,9 +375,21 @@ class GameEngine(
             return 25_000 + bossesDefeatedBeforeThis.coerceAtLeast(0) * 5_000
         }
 
-        fun endlessEnemyCountForWave(wave: Int): Int {
+        fun endlessWaveInCycle(wave: Int): Int {
             val safeWave = wave.coerceAtLeast(1)
-            return (4 + (safeWave - 1) * 2).coerceAtMost(36)
+            return ((safeWave - 1) % 3) + 1
+        }
+
+        fun endlessEnemyCountForWave(wave: Int): Int = when (endlessWaveInCycle(wave)) {
+            1 -> WAVE_1_ENEMY_COUNT
+            2 -> WAVE_2_ENEMY_COUNT
+            else -> WAVE_3_ENEMY_COUNT
+        }
+
+        fun endlessCooldownAfterWaveSec(waveInCycle: Int): Float = when (waveInCycle) {
+            1 -> WAVE_1_COOLDOWN_SEC
+            2 -> WAVE_2_COOLDOWN_SEC
+            else -> 0f
         }
 
         fun endlessHpMultiplierForWave(wave: Int): Float {
@@ -398,7 +422,8 @@ class GameEngine(
         life: Float = 1.6f,
         isTankShell: Boolean = false,
         isFlakBurst: Boolean = false,
-        isPlayerPlasma: Boolean = false
+        isPlayerPlasma: Boolean = false,
+        isBossAttack: Boolean = false
     ): TracerBullet {
         val recycled = bulletPool.removeFirstOrNull()
         return if (recycled != null) {
@@ -414,7 +439,8 @@ class GameEngine(
                 life = life,
                 isTankShell = isTankShell,
                 isFlakBurst = isFlakBurst,
-                isPlayerPlasma = isPlayerPlasma
+                isPlayerPlasma = isPlayerPlasma,
+                isBossAttack = isBossAttack
             )
             recycled
         } else {
@@ -426,7 +452,8 @@ class GameEngine(
                 life = life,
                 isTankShell = isTankShell,
                 isFlakBurst = isFlakBurst,
-                isPlayerPlasma = isPlayerPlasma
+                isPlayerPlasma = isPlayerPlasma,
+                isBossAttack = isBossAttack
             )
         }
     }
@@ -510,9 +537,10 @@ class GameEngine(
         furthestGeneratedY = 0f
 
         camera.x = 0f
-        camera.y = -12.5f
-        camera.z = 27.5f
+        camera.y = Camera3D.DEFAULT_FOLLOW_Y
+        camera.z = Camera3D.DEFAULT_FOLLOW_Z
         camera.screenShake = 0f
+        audioSystem?.resetRadioState()
 
         score = 0
         kills = 0
@@ -531,8 +559,9 @@ class GameEngine(
 
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             currentWave = 1
+            endlessCycleWaveIndex = 1
             wavesCompleted = 0
-            waveTotalEnemies = endlessEnemyCountForWave(1)
+            waveTotalEnemies = WAVE_1_ENEMY_COUNT
             waveEnemiesSpawned = 0
             waveEnemiesDefeated = 0
             waveTransitionTimer = 0f
@@ -558,22 +587,35 @@ class GameEngine(
                 initialEndlessBossesDefeated.coerceAtLeast(0)
             }
             endlessBossRotationIndex = selectedEmpire.ordinal
-            bossEncounterState = BossEncounterState.NORMAL_WAVE
             activeEndlessBossType = null
-            bossStateTimer = 0f
             endlessBossRewardClaimed = false
             empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
             millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
-            bossAnnouncementTitle = null
-            bossAnnouncementSubtitle = null
             allBarracks.clear()
             enemyHeadquarters = null
             barracksDestroyedCount = 0
-            threatAlert = ThreatAlert(
-                "ENDLESS WAR — ${selectedEmpire.title} (250,000 KILL CHALLENGE)",
-                selectedEmpire.primaryColor,
-                4.0f
-            )
+
+            if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+                bossEncounterState = BossEncounterState.NORMAL_WAVE
+                bossStateTimer = 0f
+                bossAnnouncementTitle = null
+                bossAnnouncementSubtitle = null
+                threatAlert = ThreatAlert(
+                    "ENDLESS WAR — ${selectedEmpire.title} (250,000 KILL CHALLENGE)",
+                    selectedEmpire.primaryColor,
+                    4.0f
+                )
+            } else {
+                bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
+                bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
+                bossAnnouncementTitle = "INITIAL EXPLORATION"
+                bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE 1 IN 15s (${WAVE_1_ENEMY_COUNT} HOSTILES)"
+                threatAlert = ThreatAlert(
+                    "ENDLESS WAR — ${selectedEmpire.title} • 15s INITIAL EXPLORATION",
+                    selectedEmpire.primaryColor,
+                    4.0f
+                )
+            }
         } else {
             bossEncounterState = BossEncounterState.NORMAL_WAVE
             activeEndlessBossType = null
@@ -591,6 +633,7 @@ class GameEngine(
 
         // Spawn initial combat squadron
         spawnInitialSquadron()
+        audioSystem?.playRadioMissionStart()
         updateHud()
     }
 
@@ -674,8 +717,8 @@ class GameEngine(
         }
 
         camera.x = player.pos.x
-        camera.y = player.pos.y - 12.5f
-        camera.z = 27.5f
+        camera.y = player.pos.y + Camera3D.DEFAULT_FOLLOW_Y
+        camera.z = Camera3D.DEFAULT_FOLLOW_Z
         threatAlert = ThreatAlert(
             "RESUMED STAGE ${checkpoint.stageNumber}: ${barracksDestroyedCount}/50 BARRACKS DESTROYED",
             Color(0xFF00E676),
@@ -721,10 +764,15 @@ class GameEngine(
     fun restoreFromEndlessCheckpoint(checkpoint: com.example.game.network.EndlessCheckpoint) {
         if (gameMode != GameMode.ENDLESS_SURVIVAL) return
         currentWave = checkpoint.currentWave.coerceAtLeast(1)
+        endlessCycleWaveIndex = endlessWaveInCycle(currentWave)
         wavesCompleted = checkpoint.wavesCompleted.coerceAtLeast(0)
         selectedEmpire = checkpoint.activeEmpire
-        waveTotalEnemies = endlessEnemyCountForWave(currentWave)
-        waveEnemiesDefeated = checkpoint.waveEnemiesDefeated.coerceIn(0, waveTotalEnemies - 1)
+        waveTotalEnemies = if (checkpoint.waveTotalEnemies > 0) {
+            checkpoint.waveTotalEnemies.coerceAtLeast(1)
+        } else {
+            endlessEnemyCountForWave(currentWave)
+        }
+        waveEnemiesDefeated = checkpoint.waveEnemiesDefeated.coerceIn(0, waveTotalEnemies)
         waveEnemiesSpawned = waveEnemiesDefeated
         waveTransitionTimer = 0f
         enemySpawnTimer = 0.4f
@@ -789,6 +837,22 @@ class GameEngine(
         }.getOrDefault(BossEncounterState.NORMAL_WAVE)
 
         when (parsedBossState) {
+            BossEncounterState.INITIAL_EXPLORATION -> {
+                bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
+                bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
+                activeEndlessBossType = null
+                bossAnnouncementTitle = "INITIAL EXPLORATION"
+                bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE $currentWave IN 15s (${waveTotalEnemies} HOSTILES)"
+            }
+            BossEncounterState.WAVE_COOLDOWN -> {
+                val prevWaveInCycle = endlessWaveInCycle((currentWave - 1).coerceAtLeast(1))
+                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+                bossStateTimer = endlessCooldownAfterWaveSec(prevWaveInCycle).coerceAtLeast(WAVE_1_COOLDOWN_SEC)
+                activeEndlessBossType = null
+                val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                bossAnnouncementTitle = "COMBAT COOLDOWN"
+                bossAnnouncementSubtitle = "WAVE $currentWave (${waveTotalEnemies} HOSTILES) IN ${secsLeft}s"
+            }
             BossEncounterState.BOSS_ACTIVE -> {
                 spawnEndlessBigBoss()
                 activeBoss?.let { boss ->
@@ -822,28 +886,21 @@ class GameEngine(
             }
             BossEncounterState.NORMAL_WAVE -> {
                 if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
                     triggerEndlessBossIntro()
                 } else {
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    val initialBurst = minOf(
-                        2,
-                        endlessMaxActiveEnemies,
-                        (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
-                        (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
-                    )
-                    repeat(initialBurst) {
-                        spawnEndlessWaveEnemy()
-                    }
+                    spawnEndlessWaveGroup(maxGroupSize = 2)
                 }
             }
         }
 
         camera.x = player.pos.x
-        camera.y = player.pos.y - 12.5f
-        camera.z = 27.5f
+        camera.y = player.pos.y + Camera3D.DEFAULT_FOLLOW_Y
+        camera.z = Camera3D.DEFAULT_FOLLOW_Z
         threatAlert = ThreatAlert(
             "RESUMED ${selectedEmpire.name} WAVE $currentWave // $endlessTotalRegularKills / $EMPIRE_ENDLESS_CHALLENGE_TARGET",
             Color(0xFF00E676),
@@ -884,19 +941,14 @@ class GameEngine(
                 triggerEndlessBossIntro()
                 return
             }
-            val initialBurst = minOf(
-                2,
-                endlessMaxActiveEnemies,
-                (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
-                (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
-            )
-            repeat(initialBurst) {
-                spawnEndlessWaveEnemy()
+            if (bossEncounterState == BossEncounterState.NORMAL_WAVE) {
+                spawnEndlessWaveGroup(maxGroupSize = 2)
             }
         } else {
             spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -11.5f, 28f)
             spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, 11.5f, 32f)
             spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, 0f, 44f)
+            audioSystem?.playRadioEnemyDetection()
         }
     }
 
@@ -1129,21 +1181,11 @@ class GameEngine(
     }
 
     private fun updateWeapons(delta: Float) {
-        // 1. Automatic Machine Gun
+        // 1. Automatic Machine Gun (when enabled; manual bullet button can always fire independently)
         if (player.isAutoFiring) {
             player.mgTimer += delta
             if (player.mgTimer >= player.mgFireRate) {
-                player.mgTimer = 0f
-                player.activeMuzzleFlash = true
-
-                val leftMuzzle = Vector3D(player.pos.x - 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
-                val rightMuzzle = Vector3D(player.pos.x + 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
-                val bulletSpeed = 75.0f
-
-                val dmg = player.mgDamage
-                addBullet(obtainBullet(leftMuzzle, Vector3D(0f, bulletSpeed, 0f), damage = dmg, isPlayer = true))
-                addBullet(obtainBullet(rightMuzzle, Vector3D(0f, bulletSpeed, 0f), damage = dmg, isPlayer = true))
-                audioSystem?.playMachineGun()
+                fireManualBullets(respectFireRate = false)
             } else {
                 player.activeMuzzleFlash = false
             }
@@ -1155,19 +1197,10 @@ class GameEngine(
             player.shield = kotlin.math.min(player.maxShield, player.shield + delta * rechargeRate)
         }
 
-        // 3. Rocket Cooldown & Reliable Deterministic Auto-Recharge
-        if (player.rocketCooldownTimer > 0f) {
-            player.rocketCooldownTimer = (player.rocketCooldownTimer - delta).coerceAtLeast(0f)
-        }
-        if (player.rocketAmmo < player.maxRocketAmmo) {
-            rocketRechargeTimer += delta
-            if (rocketRechargeTimer >= 1.35f) {
-                rocketRechargeTimer = 0f
-                player.rocketAmmo = (player.rocketAmmo + 1).coerceAtMost(player.maxRocketAmmo)
-            }
-        } else {
-            rocketRechargeTimer = 0f
-        }
+        // 3. Unlimited Manual Rocket System (no cooldown blocking, no ammo depletion, never auto-fires)
+        player.rocketCooldownTimer = 0f
+        player.rocketAmmo = player.maxRocketAmmo
+        rocketRechargeTimer = 0f
 
         // 4. Guided Missile Cooldown & Reliable Deterministic Auto-Recharge
         if (player.missileTimer > 0f) {
@@ -1295,13 +1328,34 @@ class GameEngine(
     }
 
     /**
-     * Multiple Rocket Launcher (MRL): Salvo of 4 cluster rockets with fan spread
+     * Manual Normal Bullet Fire: Twin electric-cyan autocannon salvo fired cleanly on demand.
+     */
+    fun fireManualBullets(respectFireRate: Boolean = false) {
+        if (isGameOver || isVictory) return
+        if (respectFireRate && player.mgTimer > 0f && player.mgTimer < player.mgFireRate) return
+
+        player.mgTimer = 0f
+        player.activeMuzzleFlash = true
+
+        val leftMuzzle = Vector3D(player.pos.x - 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
+        val rightMuzzle = Vector3D(player.pos.x + 2.2f, player.pos.y + 4.0f, player.pos.z - 0.2f)
+        val bulletSpeed = 75.0f
+        val dmg = player.mgDamage
+
+        addBullet(obtainBullet(leftMuzzle, Vector3D(0f, bulletSpeed, 0f), damage = dmg, isPlayer = true))
+        addBullet(obtainBullet(rightMuzzle, Vector3D(0f, bulletSpeed, 0f), damage = dmg, isPlayer = true))
+        audioSystem?.playMachineGun()
+    }
+
+    /**
+     * Manual Unlimited Multiple Rocket Launcher (MRL): Fires strictly on manual press with zero
+     * cooldown blocking and zero ammunition depletion.
      */
     fun launchRocketBarrage() {
-        if (player.rocketCooldownTimer > 0f || player.rocketAmmo < 4 || isGameOver) return
+        if (isGameOver || isVictory) return
 
-        player.rocketAmmo -= 4
-        player.rocketCooldownTimer = player.rocketCooldownMax
+        player.rocketCooldownTimer = 0f
+        player.rocketAmmo = player.maxRocketAmmo
         camera.screenShake = 2.0f
         audioSystem?.playRocketLaunch()
 
@@ -1316,7 +1370,7 @@ class GameEngine(
                 splashRadius = 4.5f
             )
             addRocket(rocket)
-            createExplosion(podOffset, Color(0xFFFF9100), count = 4, speed = 3f)
+            createExplosion(podOffset, Color(0xFFFFD600), count = 4, speed = 3f)
         }
         updateHud()
     }
@@ -1361,23 +1415,15 @@ class GameEngine(
             val canSpawnCycleEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
                 activeBoss == null &&
                 !bossSpawned &&
+                waveEnemiesSpawned < waveTotalEnemies &&
+                (waveEnemiesDefeated + enemies.size) < waveTotalEnemies &&
                 endlessCycleSpawned < ENDLESS_BOSS_CYCLE_KILLS &&
                 (endlessCycleKills + enemies.size) < ENDLESS_BOSS_CYCLE_KILLS
-            if (canSpawnCycleEnemy) {
-                if (waveTransitionTimer > 0f) {
-                    waveTransitionTimer = (waveTransitionTimer - delta).coerceAtLeast(0f)
-                    if (waveTransitionTimer <= 0f) {
-                        if (waveEnemiesSpawned < waveTotalEnemies && enemies.size < activeLimit) {
-                            spawnEndlessWaveEnemy()
-                            enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.40f)).coerceAtLeast(0.30f)
-                        }
-                    }
-                } else if (waveEnemiesSpawned < waveTotalEnemies && enemies.size < activeLimit) {
-                    enemySpawnTimer -= delta
-                    if (enemySpawnTimer <= 0f) {
-                        enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.40f)).coerceAtLeast(0.30f)
-                        spawnEndlessWaveEnemy()
-                    }
+            if (canSpawnCycleEnemy && enemies.size < activeLimit) {
+                enemySpawnTimer -= delta
+                if (enemySpawnTimer <= 0f) {
+                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.35f)).coerceAtLeast(0.30f)
+                    spawnEndlessWaveGroup(maxGroupSize = 3)
                 }
             }
         } else {
@@ -1392,6 +1438,7 @@ class GameEngine(
         }
 
         val it = enemies.iterator()
+        val peacefulPhase = isEndlessPeacefulPhase()
         while (it.hasNext()) {
             val enemy = it.next()
             enemy.strafePhase += delta
@@ -1427,7 +1474,7 @@ class GameEngine(
                     val rowOffsetY = tier * 7.0f
                     computeAircraftSeparation(enemy)
 
-                    val desiredY = player.pos.y + 18.0f + rowOffsetY
+                    val desiredY = player.pos.y + 21.0f + rowOffsetY
                     val yDiff = desiredY - enemy.pos.y
                     val targetVy = ((yDiff * 1.45f) + sepOutY).coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
                     val turnWave = sin(enemy.strafePhase * 1.4f) * 3.2f
@@ -1441,13 +1488,14 @@ class GameEngine(
                     enemy.pos.x = (enemy.pos.x + enemy.velocity.x * delta).coerceIn(minX + 4f, maxX - 4f)
 
                     enemy.attackTimer += delta
-                    if (enemy.attackTimer >= 1.4f * fireRateScale && distToPlayer < 48f && enemy.pos.y > player.pos.y - 6f) {
+                    if (!peacefulPhase && enemy.attackTimer >= 1.4f * fireRateScale && distToPlayer < 48f && enemy.pos.y > player.pos.y - 6f) {
                         enemy.attackTimer = 0f
                         addBullet(TracerBullet(enemy.pos.copy(z = enemy.pos.z - 0.2f), aimToPlayer * (28.0f * speedScale), damage = 12f * dmgMult, isPlayer = false))
                         if (diff > 0.35f || Math.random() < 0.4) {
                             addBullet(TracerBullet(Vector3D(enemy.pos.x - 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
                             addBullet(TracerBullet(Vector3D(enemy.pos.x + 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
                         }
+                        audioSystem?.playRadioIncomingAttack()
                     }
                 }
 
@@ -1473,9 +1521,10 @@ class GameEngine(
                     enemy.turretAngle = atan2(dx, dy)
 
                     enemy.attackTimer += delta
-                    if (enemy.attackTimer >= 0.28f * fireRateScale && distToPlayer < 52f && enemy.pos.y > player.pos.y) {
+                    if (!peacefulPhase && enemy.attackTimer >= 0.28f * fireRateScale && distToPlayer < 52f && enemy.pos.y > player.pos.y) {
                         enemy.attackTimer = 0f
                         addBullet(TracerBullet(enemy.pos.copy(), Vector3D(aimToPlayer.x * 12f, -42.0f, 0f), damage = 15f * dmgMult, isPlayer = false))
+                        audioSystem?.playRadioIncomingAttack()
                     }
                 }
 
@@ -1642,8 +1691,24 @@ class GameEngine(
                 }
             }
         }
+        val pdx = enemy.pos.x - player.pos.x
+        val pdy = enemy.pos.y - player.pos.y
+        val playerDistSq = pdx * pdx + pdy * pdy
+        val playerClearSq = MIN_PLAYER_AIRCRAFT_STANDOFF * MIN_PLAYER_AIRCRAFT_STANDOFF
+        if (enemy.category == EnemyCategory.ATTACK_HELICOPTER && playerDistSq < playerClearSq) {
+            if (playerDistSq < 0.0004f) {
+                sx += if (enemy.id < "M") -8f else 8f
+                sy += 8f
+            } else {
+                val pDist = kotlin.math.sqrt(playerDistSq)
+                val overlapRatio = ((MIN_PLAYER_AIRCRAFT_STANDOFF - pDist) / MIN_PLAYER_AIRCRAFT_STANDOFF).coerceIn(0f, 1f)
+                val push = 10.5f * overlapRatio
+                sx += (pdx / pDist) * push
+                sy += ((pdy / pDist) * push).coerceAtLeast(3.5f * overlapRatio)
+            }
+        }
         sepOutX = sx.coerceIn(-11.0f, 11.0f)
-        sepOutY = sy.coerceIn(-8.5f, 8.5f)
+        sepOutY = sy.coerceIn(-8.5f, 9.5f)
     }
 
     private fun spawnSeparatedAirEnemy(category: EnemyCategory, rawX: Float, rawY: Float, alerted: Boolean): Boolean {
@@ -1699,25 +1764,63 @@ class GameEngine(
         return endlessCategoryDeck.removeFirst()
     }
 
-    private fun spawnEndlessWaveEnemy() {
+    private fun spawnEndlessWaveGroup(maxGroupSize: Int = 3): Int {
         if (gameMode != GameMode.ENDLESS_SURVIVAL ||
             bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
             bossSpawned
-        ) return
+        ) return 0
         val activeLimit = endlessMaxActiveEnemies.coerceIn(1, MAX_ACTIVE_ENEMIES)
-        if (endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
-            (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS ||
-            waveEnemiesSpawned >= waveTotalEnemies ||
-            enemies.size >= activeLimit
-        ) return
-        val spawnX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 38f)).coerceIn(minX + 4f, maxX - 4f)
-        val spawnY = player.pos.y + 30f + (Math.random().toFloat() * 12f)
-        val category = nextMixedEndlessCategory()
-        if (spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true)) {
-            waveEnemiesSpawned++
-            endlessCycleSpawned++
+        val remainingCycleToSpawn = minOf(
+            ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned,
+            ENDLESS_BOSS_CYCLE_KILLS - (endlessCycleKills + enemies.size)
+        ).coerceAtLeast(0)
+        val remainingWaveToSpawn = minOf(
+            waveTotalEnemies - waveEnemiesSpawned,
+            waveTotalEnemies - (waveEnemiesDefeated + enemies.size)
+        ).coerceAtLeast(0)
+        val availableSlots = (activeLimit - enemies.size).coerceAtLeast(0)
+        val targetCount = minOf(
+            maxGroupSize.coerceAtLeast(1),
+            availableSlots,
+            remainingWaveToSpawn,
+            remainingCycleToSpawn
+        )
+        if (targetCount <= 0) return 0
+
+        val baseAnchorX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 16f))
+            .coerceIn(minX + 26f, maxX - 26f)
+        val baseAnchorY = player.pos.y + 33f + (Math.random().toFloat() * 5f)
+        val lateralOffsets = when (targetCount) {
+            1 -> floatArrayOf(0f)
+            2 -> floatArrayOf(-14f, 14f)
+            else -> floatArrayOf(0f, -15f, 15f)
         }
+        val depthOffsets = when (targetCount) {
+            1 -> floatArrayOf(0f)
+            2 -> floatArrayOf(0f, 5f)
+            else -> floatArrayOf(0f, 7f, 7f)
+        }
+
+        var spawned = 0
+        for (i in 0 until targetCount) {
+            val sx = (baseAnchorX + lateralOffsets[i]).coerceIn(minX + 5f, maxX - 5f)
+            val sy = baseAnchorY + depthOffsets[i]
+            val category = nextMixedEndlessCategory()
+            if (spawnSeparatedAirEnemy(category, sx, sy, alerted = true)) {
+                waveEnemiesSpawned++
+                endlessCycleSpawned++
+                spawned++
+            }
+        }
+        if (spawned > 0 && waveEnemiesSpawned <= targetCount) {
+            audioSystem?.playRadioEnemyDetection()
+        }
+        return spawned
+    }
+
+    private fun spawnEndlessWaveEnemy() {
+        spawnEndlessWaveGroup(maxGroupSize = 1)
     }
 
     private fun spawnProgressiveEnemy() {
@@ -1736,6 +1839,8 @@ class GameEngine(
             (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
                 activeBoss != null ||
                 bossSpawned ||
+                waveEnemiesSpawned >= waveTotalEnemies ||
+                (waveEnemiesDefeated + enemies.size) >= waveTotalEnemies ||
                 endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
                 (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS)
         ) {
@@ -1889,6 +1994,7 @@ class GameEngine(
             maxBossHits = 100
         )
         audioSystem?.playBossWarning()
+        audioSystem?.playRadioBigBossArrival()
         threatAlert = ThreatAlert("HQ DANGER ZONE: ${spec.campaignName} EMERGED! (100 HITS TO DEFEAT)", Color(0xFFFF1744), 6.0f)
         camera.screenShake = 5.0f
         createExplosion(spawnPos, selectedEmpire.primaryColor, count = 24, speed = 10f)
@@ -1897,10 +2003,43 @@ class GameEngine(
     private fun updateEndlessBossStateMachine(delta: Float) {
         if (gameMode != GameMode.ENDLESS_SURVIVAL) return
         when (bossEncounterState) {
+            BossEncounterState.INITIAL_EXPLORATION -> {
+                bossStateTimer -= delta
+                if (bossStateTimer <= PHASE_TIMER_EPSILON) {
+                    bossStateTimer = 0f
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    bossAnnouncementTitle = null
+                    bossAnnouncementSubtitle = null
+                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
+                    audioSystem?.playRadioWaveTransition()
+                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                } else {
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                    bossAnnouncementTitle = "INITIAL EXPLORATION"
+                    bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE $currentWave IN ${secsLeft}s (${waveTotalEnemies} HOSTILES)"
+                }
+            }
             BossEncounterState.NORMAL_WAVE -> Unit
+            BossEncounterState.WAVE_COOLDOWN -> {
+                bossStateTimer -= delta
+                if (bossStateTimer <= PHASE_TIMER_EPSILON) {
+                    bossStateTimer = 0f
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    bossAnnouncementTitle = null
+                    bossAnnouncementSubtitle = null
+                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
+                    audioSystem?.playRadioWaveTransition()
+                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                } else {
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
+                    bossAnnouncementTitle = "COMBAT COOLDOWN"
+                    bossAnnouncementSubtitle = "WAVE $currentWave (${waveTotalEnemies} HOSTILES) IN ${secsLeft}s"
+                }
+            }
             BossEncounterState.BOSS_INTRO -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0.0001f) {
+                if (bossStateTimer <= PHASE_TIMER_EPSILON) {
+                    bossStateTimer = 0f
                     if (activeBoss == null && !bossSpawned && enemies.isEmpty()) {
                         spawnEndlessBigBoss()
                     }
@@ -1917,7 +2056,7 @@ class GameEngine(
             }
             BossEncounterState.BOSS_DEFEATED -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0.0001f) {
+                if (bossStateTimer <= PHASE_TIMER_EPSILON) {
                     val spillover = (-bossStateTimer).coerceAtLeast(0f)
                     endlessCycleKills = 0
                     endlessCycleSpawned = 0
@@ -1926,30 +2065,32 @@ class GameEngine(
                     bossAnnouncementTitle = "FREE EXPLORATION"
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementSubtitle = "NEXT CYCLE #${endlessBossesDefeated + 1} IN ${secsLeft}s • 100 HOSTILES"
+                    audioSystem?.playRadioNextCycle()
                 }
             }
             BossEncounterState.NEXT_WAVE -> {
                 bossStateTimer -= delta
-                if (bossStateTimer <= 0.0001f) {
+                if (bossStateTimer <= PHASE_TIMER_EPSILON) {
+                    bossStateTimer = 0f
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
                     waveTransitionTimer = 0f
-                    enemySpawnTimer = 0.25f
+                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
                     if (waveEnemiesDefeated >= waveTotalEnemies && enemies.isEmpty()) {
+                        endlessCycleWaveIndex = 3
                         completeCurrentEndlessWave()
+                    } else {
+                        endlessCycleWaveIndex = 1
+                        waveTotalEnemies = WAVE_1_ENEMY_COUNT
+                        waveEnemiesSpawned = 0
+                        waveEnemiesDefeated = 0
                     }
-                    waveTransitionTimer = 0f
-                    val initialGroup = minOf(
-                        2,
-                        endlessMaxActiveEnemies,
-                        (waveTotalEnemies - waveEnemiesSpawned).coerceAtLeast(0),
-                        (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleSpawned).coerceAtLeast(0)
-                    )
-                    repeat(initialGroup) {
-                        spawnEndlessWaveEnemy()
-                    }
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    bossAnnouncementTitle = null
+                    bossAnnouncementSubtitle = null
+                    spawnEndlessWaveGroup(maxGroupSize = 2)
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementTitle = "FREE EXPLORATION"
@@ -1977,6 +2118,7 @@ class GameEngine(
         bossAnnouncementSubtitle = themedBossName
 
         audioSystem?.playBossWarning()
+        audioSystem?.playRadioBigBossArrival()
         threatAlert = ThreatAlert(
             "WARNING: ${selectedEmpire.name} BOSS #${endlessBossesDefeated + 1} — $themedBossName",
             selectedEmpire.primaryColor,
@@ -2019,6 +2161,7 @@ class GameEngine(
             bossTier = tier
         )
         audioSystem?.playBossWarning()
+        audioSystem?.playRadioBigBossArrival()
         camera.screenShake = 4.5f
         createExplosion(spawnPos, selectedEmpire.primaryColor, count = 26, speed = 11f)
         threatAlert = ThreatAlert(
@@ -2123,8 +2266,8 @@ class GameEngine(
                 if (bossFireBreathCooldown <= 0f) {
                     bossFireBreathCooldown = 0.12f
                     val aim = (player.pos - (boss.pos + boss.chargeOffset)).normalized()
-                    addBullet(TracerBullet(boss.pos.copy(y = boss.pos.y - 1.5f), aim * 34f, damage = 14f, isPlayer = false, isFlakBurst = true))
-                    createExplosion(boss.pos.copy(y = boss.pos.y - 1.5f), Color(0xFFFF5722), count = 3, speed = 6f)
+                    addBullet(TracerBullet(boss.pos.copy(y = boss.pos.y - 1.5f), aim * 34f, damage = 14f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
+                    createExplosion(boss.pos.copy(y = boss.pos.y - 1.5f), Color(0xFFD500F9), count = 3, speed = 6f)
                 }
                 if (boss.modeTimer >= 1.5f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
@@ -2139,6 +2282,7 @@ class GameEngine(
         // Boss Attack Dispatcher
         if (boss.attackTimer >= (2.2f / boss.enrageFactor)) {
             boss.attackTimer = 0f
+            audioSystem?.playRadioIncomingAttack()
             val aim = (player.pos - (boss.pos + boss.chargeOffset)).normalized()
             val roll = Math.random()
             val endlessType = boss.endlessBossType
@@ -2153,12 +2297,12 @@ class GameEngine(
                                     boss.currentAttackMode = BossAttackMode.FIREBALL_SALVO
                                     for (offset in listOf(-2.8f, 0f, 2.8f)) {
                                         val fireDir = Vector3D(aim.x + (offset * 0.08f), aim.y, aim.z).normalized()
-                                        addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 28.0f, damage = 18f, isPlayer = false))
+                                        addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 28.0f, damage = 18f, isPlayer = false, isBossAttack = true))
                                     }
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.WING_SHOCKWAVE
-                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(-24f, -12f, 0f), damage = 16f, isPlayer = false, isFlakBurst = true))
-                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(24f, -12f, 0f), damage = 16f, isPlayer = false, isFlakBurst = true))
+                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(-24f, -12f, 0f), damage = 16f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
+                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(24f, -12f, 0f), damage = 16f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
                                     camera.screenShake = 2.0f
                                 }
                             }
@@ -2180,7 +2324,7 @@ class GameEngine(
                                         boss.currentAttackMode = BossAttackMode.FIREBALL_SALVO
                                         for (i in -2..2) {
                                             val fireDir = Vector3D(aim.x + (i * 0.12f), aim.y, aim.z).normalized()
-                                            addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 32.0f, damage = 20f, isPlayer = false))
+                                            addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 32.0f, damage = 20f, isPlayer = false, isBossAttack = true))
                                         }
                                     }
                                 }
@@ -2200,7 +2344,7 @@ class GameEngine(
                                 }
                                 for (i in -3..3) {
                                     val fireDir = Vector3D(aim.x + (i * 0.15f), aim.y, aim.z).normalized()
-                                    addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 36.0f, damage = 24f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 36.0f, damage = 24f, isPlayer = false, isBossAttack = true))
                                 }
                             }
                         }
@@ -2215,10 +2359,10 @@ class GameEngine(
                                 boss.currentAttackMode = BossAttackMode.PLASMA_CANNONS
                                 audioSystem?.playPlasmaCharge()
                                 if (leftAlive) {
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 4.2f), aim * 26f, damage = 18f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 4.2f), aim * 26f, damage = 18f, isPlayer = false, isBossAttack = true))
                                 }
                                 if (rightAlive) {
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 4.2f), aim * 26f, damage = 18f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 4.2f), aim * 26f, damage = 18f, isPlayer = false, isBossAttack = true))
                                 }
                             }
                             boss.phase == 2 -> {
@@ -2229,8 +2373,8 @@ class GameEngine(
                                     threatAlert = ThreatAlert("WARNING: ESCORT UFO FIGHTERS DEPLOYED", Color(0xFFD500F9), 2.0f)
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
-                                    val m1 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3f), Vector3D(-2f, -16f, 0f), "PLAYER", 32f, isEnemy = true)
-                                    val m2 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3f), Vector3D(2f, -16f, 0f), "PLAYER", 32f, isEnemy = true)
+                                    val m1 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3f), Vector3D(-2f, -16f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
+                                    val m2 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3f), Vector3D(2f, -16f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
                                     addMissile(m1)
                                     addMissile(m2)
                                 }
@@ -2240,10 +2384,10 @@ class GameEngine(
                                 boss.currentAttackMode = BossAttackMode.ANTIMATTER_SWEEP
                                 audioSystem?.playPlasmaCharge()
                                 for (i in -4..4) {
-                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(aim.x + i * 0.09f, -34f, 0f), damage = 22f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(), Vector3D(aim.x + i * 0.09f, -34f, 0f), damage = 22f, isPlayer = false, isBossAttack = true))
                                 }
                                 if (leftAlive || rightAlive) {
-                                    val m = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(), Vector3D(0f, -18f, 0f), "PLAYER", 35f, isEnemy = true)
+                                    val m = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(), Vector3D(0f, -18f, 0f), "PLAYER", 35f, isEnemy = true, isBossAttack = true)
                                     addMissile(m)
                                 }
                             }
@@ -2255,14 +2399,14 @@ class GameEngine(
                             boss.phase == 1 -> {
                                 boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
                                 audioSystem?.playHeavyCannon()
-                                addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 2.5f), aim * 24f, damage = 35f, isPlayer = false, isTankShell = true))
-                                addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 2.5f), aim * 24f, damage = 35f, isPlayer = false, isTankShell = true))
+                                addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 2.5f), aim * 24f, damage = 35f, isPlayer = false, isTankShell = true, isBossAttack = true))
+                                addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 2.5f), aim * 24f, damage = 35f, isPlayer = false, isTankShell = true, isBossAttack = true))
                             }
                             boss.phase == 2 -> {
                                 if (roll < 0.5 || gameMode == GameMode.ENDLESS_SURVIVAL) {
                                     boss.currentAttackMode = BossAttackMode.FLAK_MINEFIELD
                                     for (i in -2..2) {
-                                        addBullet(obtainBullet(boss.pos.copy(), Vector3D(aim.x + i * 0.15f, aim.y * 0.8f, 0f) * 22f, damage = 20f, isPlayer = false, isFlakBurst = true))
+                                        addBullet(obtainBullet(boss.pos.copy(), Vector3D(aim.x + i * 0.15f, aim.y * 0.8f, 0f) * 22f, damage = 20f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
                                     }
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.SUMMON_REINFORCEMENTS
@@ -2281,7 +2425,7 @@ class GameEngine(
                                     boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
                                     audioSystem?.playHeavyCannon()
                                     for (i in -2..2) {
-                                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.5f), aim * 28f, damage = 30f, isPlayer = false, isTankShell = true))
+                                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.5f), aim * 28f, damage = 30f, isPlayer = false, isTankShell = true, isBossAttack = true))
                                     }
                                 }
                             }
@@ -2297,21 +2441,21 @@ class GameEngine(
                             boss.phase == 1 -> {
                                 boss.currentAttackMode = BossAttackMode.GATLING_BARRAGE
                                 if (gatlingAlive) {
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 1f, y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false))
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 1f, y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 1f, y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false, isBossAttack = true))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 1f, y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false, isBossAttack = true))
                                 }
                             }
                             boss.phase == 2 -> {
                                 if (roll < 0.5 || gameMode == GameMode.ENDLESS_SURVIVAL) {
                                     boss.currentAttackMode = BossAttackMode.MISSILE_SALVO
                                     if (leftMissileAlive) {
-                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-2f, -16f, 0f), "PLAYER", 35f, isEnemy = true))
+                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-2f, -16f, 0f), "PLAYER", 35f, isEnemy = true, isBossAttack = true))
                                     }
                                     if (rightMissileAlive) {
-                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(2f, -16f, 0f), "PLAYER", 35f, isEnemy = true))
+                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(2f, -16f, 0f), "PLAYER", 35f, isEnemy = true, isBossAttack = true))
                                     }
                                     if (gameMode == GameMode.ENDLESS_SURVIVAL && gatlingAlive) {
-                                        addBullet(obtainBullet(boss.pos.copy(y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false))
+                                        addBullet(obtainBullet(boss.pos.copy(y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false, isBossAttack = true))
                                     }
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.JET_AIRSTRIKE_SUPPORT
@@ -2324,14 +2468,14 @@ class GameEngine(
                                 // Phase 3: Titan Overdrive
                                 boss.currentAttackMode = BossAttackMode.TITAN_OVERDRIVE
                                 if (gatlingAlive) {
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 1f, y = boss.pos.y - 2.5f), aim * 38f, damage = 18f, isPlayer = false))
-                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 1f, y = boss.pos.y - 2.5f), aim * 38f, damage = 18f, isPlayer = false))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 1f, y = boss.pos.y - 2.5f), aim * 38f, damage = 18f, isPlayer = false, isBossAttack = true))
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + 1f, y = boss.pos.y - 2.5f), aim * 38f, damage = 18f, isPlayer = false, isBossAttack = true))
                                 }
                                 if (leftMissileAlive) {
-                                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-2.5f, -18f, 0f), "PLAYER", 36f, isEnemy = true))
+                                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-2.5f, -18f, 0f), "PLAYER", 36f, isEnemy = true, isBossAttack = true))
                                 }
                                 if (rightMissileAlive) {
-                                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(2.5f, -18f, 0f), "PLAYER", 36f, isEnemy = true))
+                                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(2.5f, -18f, 0f), "PLAYER", 36f, isEnemy = true, isBossAttack = true))
                                 }
                             }
                         }
@@ -2365,13 +2509,13 @@ class GameEngine(
                     val count = if (boss.phase >= 3) 2 else 1
                     for (i in -count..count) {
                         val dir = Vector3D(aim.x + i * 0.12f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.4f, z = fireZ), dir * (28f * tierMult), damage = 26f * tierMult, isPlayer = false, isTankShell = true))
+                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.4f, z = fireZ), dir * (28f * tierMult), damage = 26f * tierMult, isPlayer = false, isTankShell = true, isBossAttack = true))
                     }
                 } else {
                     boss.currentAttackMode = BossAttackMode.FLAK_MINEFIELD
                     for (i in -2..2) {
                         val dir = Vector3D(aim.x + i * 0.14f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(z = fireZ), dir * 24f, damage = 18f * tierMult, isPlayer = false, isFlakBurst = true))
+                        addBullet(obtainBullet(boss.pos.copy(z = fireZ), dir * 24f, damage = 18f * tierMult, isPlayer = false, isFlakBurst = true, isBossAttack = true))
                     }
                 }
             }
@@ -2379,14 +2523,14 @@ class GameEngine(
             EndlessBossType.WAR_HELICOPTER_BOSS -> {
                 if (boss.phase >= 2 && roll < 0.45) {
                     boss.currentAttackMode = BossAttackMode.MISSILE_SALVO
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.6f), Vector3D(-2f, -17f, 0f), "PLAYER", 30f * tierMult, isEnemy = true))
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.6f), Vector3D(2f, -17f, 0f), "PLAYER", 30f * tierMult, isEnemy = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.6f), Vector3D(-2f, -17f, 0f), "PLAYER", 30f * tierMult, isEnemy = true, isBossAttack = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.6f), Vector3D(2f, -17f, 0f), "PLAYER", 30f * tierMult, isEnemy = true, isBossAttack = true))
                 } else {
                     boss.currentAttackMode = BossAttackMode.GATLING_BARRAGE
                     val spread = if (boss.phase >= 3) 2 else 1
                     for (i in -spread..spread) {
                         val dir = Vector3D(aim.x + i * 0.08f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.1f), dir * 34f, damage = 16f * tierMult, isPlayer = false))
+                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.1f), dir * 34f, damage = 16f * tierMult, isPlayer = false, isBossAttack = true))
                     }
                 }
             }
@@ -2394,15 +2538,15 @@ class GameEngine(
             EndlessBossType.ELITE_MECH_SOLDIER_BOSS -> {
                 if (boss.phase >= 2 && roll < 0.45) {
                     boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.2f, z = fireZ), Vector3D(-1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true))
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.2f, z = fireZ), Vector3D(1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.2f, z = fireZ), Vector3D(-1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true, isBossAttack = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.2f, z = fireZ), Vector3D(1.8f, -16f, -0.5f), "PLAYER", 32f * tierMult, isEnemy = true, isBossAttack = true))
                 } else {
                     boss.currentAttackMode = BossAttackMode.PLASMA_CANNONS
                     audioSystem?.playPlasmaCharge()
                     val half = if (boss.phase >= 3) 2 else 1
                     for (i in -half..half) {
                         val dir = Vector3D(aim.x + i * 0.10f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.6f, z = fireZ), dir * 32f, damage = 20f * tierMult, isPlayer = false, isFlakBurst = (i == 0)))
+                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.6f, z = fireZ), dir * 32f, damage = 20f * tierMult, isPlayer = false, isFlakBurst = (i == 0), isBossAttack = true))
                     }
                 }
             }
@@ -2416,15 +2560,35 @@ class GameEngine(
                     audioSystem?.playPlasmaCharge()
                     for (i in -3..3) {
                         val dir = Vector3D(aim.x + i * 0.09f, aim.y, aim.z).normalized()
-                        addBullet(obtainBullet(boss.pos.copy(), dir * 36f, damage = 20f * tierMult, isPlayer = false))
+                        addBullet(obtainBullet(boss.pos.copy(), dir * 36f, damage = 20f * tierMult, isPlayer = false, isBossAttack = true))
                     }
                 } else {
                     boss.currentAttackMode = BossAttackMode.WING_SHOCKWAVE
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 4.4f), Vector3D(-2.5f, -18f, 0f), "PLAYER", 34f * tierMult, isEnemy = true))
-                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 4.4f), Vector3D(2.5f, -18f, 0f), "PLAYER", 34f * tierMult, isEnemy = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 4.4f), Vector3D(-2.5f, -18f, 0f), "PLAYER", 34f * tierMult, isEnemy = true, isBossAttack = true))
+                    addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 4.4f), Vector3D(2.5f, -18f, 0f), "PLAYER", 34f * tierMult, isEnemy = true, isBossAttack = true))
                 }
             }
         }
+    }
+
+    private fun isEndlessPeacefulPhase(): Boolean =
+        gameMode == GameMode.ENDLESS_SURVIVAL && (
+            bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
+                bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
+                bossEncounterState == BossEncounterState.NEXT_WAVE
+            )
+
+    private fun clearEnemyProjectiles() {
+        val ebIt = bullets.iterator()
+        while (ebIt.hasNext()) {
+            val b = ebIt.next()
+            if (!b.isPlayer) {
+                recycleBullet(b)
+                ebIt.remove()
+            }
+        }
+        missiles.removeAll { it.isEnemy }
     }
 
     private fun onBossDefeated(boss: BossCombatEntity) {
@@ -2437,18 +2601,10 @@ class GameEngine(
             activeBoss = null
             bossSpawned = false
 
-            // Clear the completed combat cycle before starting 15s free exploration
+            // Clear the completed combat cycle before starting 20s free exploration
             for (e in enemies) recycleEnemy(e)
             enemies.clear()
-            val ebIt = bullets.iterator()
-            while (ebIt.hasNext()) {
-                val b = ebIt.next()
-                if (!b.isPlayer) {
-                    recycleBullet(b)
-                    ebIt.remove()
-                }
-            }
-            missiles.removeAll { it.isEnemy }
+            clearEnemyProjectiles()
             endlessCycleKills = 0
             endlessCycleSpawned = 0
 
@@ -2459,7 +2615,7 @@ class GameEngine(
             bossEncounterState = BossEncounterState.BOSS_DEFEATED
             bossStateTimer = BOSS_DEFEATED_BANNER_SEC
             bossAnnouncementTitle = "BIG BOSS DEFEATED!"
-            bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS) • 15s EXPLORATION"
+            bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS) • 20s EXPLORATION"
 
             onEndlessBossDefeated?.invoke(
                 EndlessBossDefeatedEvent(
@@ -2473,8 +2629,9 @@ class GameEngine(
                 )
             )
 
+            audioSystem?.playRadioBigBossDefeated()
             threatAlert = ThreatAlert(
-                "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 15s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
+                "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 20s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
                 Color(0xFF00E676),
                 4.5f
             )
@@ -2485,6 +2642,7 @@ class GameEngine(
         triggerBossDestruction(boss, scoreAwarded = 25000, grantCampaignRewards = true)
         activeBoss = null
         enemyHeadquarters?.isBossDefeated = true
+        audioSystem?.playRadioBigBossDefeated()
         threatAlert = ThreatAlert(
             "BOSS DEFEATED! DESTROY MAIN HEADQUARTERS CITADEL (1,000 HITS)!",
             Color(0xFF00E676),
@@ -2865,7 +3023,7 @@ class GameEngine(
                         }
                     }
                 }
-            } else {
+            } else if (!isEndlessPeacefulPhase()) {
                 // Enemy missile vs Player
                 if ((m.pos - player.pos).length() < 3.0f) {
                     applyPlayerIncomingDamage(rawDamage = m.damage, hitWeight = 1)
@@ -2881,11 +3039,18 @@ class GameEngine(
             }
         }
 
-        // 4. Enemy Bullets vs Player
+        val peacefulPhase = isEndlessPeacefulPhase()
+
+        // 4. Enemy Bullets vs Player (blocked during peaceful exploration/cooldowns)
         val ebIt = bullets.iterator()
         while (ebIt.hasNext()) {
             val b = ebIt.next()
             if (b.isPlayer) continue
+            if (peacefulPhase) {
+                recycleBullet(b)
+                ebIt.remove()
+                continue
+            }
 
             val hitDist = if (b.isFlakBurst) 3.8f else 2.6f
             if ((b.pos - player.pos).length() < hitDist) {
@@ -2905,7 +3070,11 @@ class GameEngine(
                 kills++
                 score += enemy.scoreValue
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                    waveEnemiesDefeated++
+                    if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                        waveEnemiesDefeated < waveTotalEnemies
+                    ) {
+                        waveEnemiesDefeated++
+                    }
                     endlessTotalRegularKills++
                     if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
                         endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS
@@ -2952,7 +3121,6 @@ class GameEngine(
         if (gameMode == GameMode.ENDLESS_SURVIVAL &&
             bossEncounterState == BossEncounterState.NORMAL_WAVE &&
             activeBoss == null &&
-            waveTransitionTimer <= 0f &&
             waveEnemiesDefeated >= waveTotalEnemies &&
             enemies.isEmpty()
         ) {
@@ -2964,7 +3132,8 @@ class GameEngine(
         if (gameMode != GameMode.ENDLESS_SURVIVAL ||
             isGameOver ||
             bossEncounterState != BossEncounterState.NORMAL_WAVE ||
-            activeBoss != null
+            activeBoss != null ||
+            enemies.isNotEmpty()
         ) {
             return
         }
@@ -2992,18 +3161,57 @@ class GameEngine(
             )
         )
 
+        val completedCycleWave = endlessCycleWaveIndex.coerceIn(1, 3)
         currentWave = nextWave
-        waveTotalEnemies = endlessEnemyCountForWave(nextWave)
         waveEnemiesSpawned = 0
         waveEnemiesDefeated = 0
-        waveTransitionTimer = 1.6f
+        waveTransitionTimer = 0f
         enemySpawnTimer = 0.4f
 
-        threatAlert = ThreatAlert(
-            "${currentEmp.name} WAVE $completedWave CLEARED! INCOMING WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
-            Color(0xFF00E676),
-            3.2f
-        )
+        when (completedCycleWave) {
+            1 -> {
+                endlessCycleWaveIndex = 2
+                waveTotalEnemies = WAVE_2_ENEMY_COUNT
+                clearEnemyProjectiles()
+                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+                bossStateTimer = WAVE_1_COOLDOWN_SEC
+                bossAnnouncementTitle = "COMBAT COOLDOWN"
+                bossAnnouncementSubtitle = "WAVE $nextWave (${waveTotalEnemies} HOSTILES) IN 12s"
+                threatAlert = ThreatAlert(
+                    "${currentEmp.name} WAVE $completedWave CLEARED! 12s COOLDOWN BEFORE WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
+                    Color(0xFF00E676),
+                    3.5f
+                )
+            }
+            2 -> {
+                endlessCycleWaveIndex = 3
+                waveTotalEnemies = WAVE_3_ENEMY_COUNT
+                clearEnemyProjectiles()
+                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+                bossStateTimer = WAVE_2_COOLDOWN_SEC
+                bossAnnouncementTitle = "COMBAT COOLDOWN"
+                bossAnnouncementSubtitle = "WAVE $nextWave (${waveTotalEnemies} HOSTILES) IN 15s"
+                threatAlert = ThreatAlert(
+                    "${currentEmp.name} WAVE $completedWave CLEARED! 15s COOLDOWN BEFORE WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
+                    Color(0xFF00E676),
+                    3.5f
+                )
+            }
+            else -> {
+                endlessCycleWaveIndex = 1
+                waveTotalEnemies = WAVE_1_ENEMY_COUNT
+                bossEncounterState = BossEncounterState.NORMAL_WAVE
+                bossStateTimer = 0f
+                bossAnnouncementTitle = null
+                bossAnnouncementSubtitle = null
+                threatAlert = ThreatAlert(
+                    "${currentEmp.name} WAVE $completedWave CLEARED! INCOMING WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
+                    Color(0xFF00E676),
+                    3.2f
+                )
+            }
+        }
+        audioSystem?.playRadioWaveCleared()
         updateHud()
     }
 
@@ -3166,6 +3374,7 @@ class GameEngine(
         createExplosion(hq.pos + Vector3D(4f, 4f, 2f), Color(0xFFFF9100), count = 40, speed = 15f)
         createExplosion(hq.pos + Vector3D(-4f, -4f, 2f), Color(0xFFFFD600), count = 40, speed = 15f)
         audioSystem?.playExplosion()
+        audioSystem?.playMissionComplete()
         camera.screenShake = 5.0f
         updateHud()
     }
@@ -3240,7 +3449,7 @@ class GameEngine(
     }
 
     private fun updateHud() {
-        val rocketCdPct = (1.0f - (player.rocketCooldownTimer / player.rocketCooldownMax)).coerceIn(0f, 1f)
+        val rocketCdPct = 1.0f
         val missileCdPct = (1.0f - (player.missileTimer / player.missileCooldown)).coerceIn(0f, 1f)
         val flareCdPct = (1.0f - (player.flareCooldownTimer / player.flareCooldownMax)).coerceIn(0f, 1f)
         val overdrivePct = (player.overdriveCharge / 100f).coerceIn(0f, 1f)
@@ -3262,10 +3471,10 @@ class GameEngine(
             score = score,
             kills = kills,
             missionProgressPercent = missionProgress,
-            rocketAmmo = player.rocketAmmo,
+            rocketAmmo = player.maxRocketAmmo,
             maxRocketAmmo = player.maxRocketAmmo,
             rocketCooldownPercent = rocketCdPct,
-            isRocketReady = player.rocketCooldownTimer <= 0f && player.rocketAmmo >= 4,
+            isRocketReady = !isGameOver && !isVictory,
             missileAmmo = player.missileAmmo,
             maxMissileAmmo = player.maxMissileAmmo,
             missileReadyPercent = missileCdPct,
@@ -3504,7 +3713,13 @@ class GameEngine(
                 h.state = HazardState.DORMANT
             }
 
-            if (h.state == HazardState.ACTIVE) {
+            val isEndlessPeacefulPhase = gameMode == GameMode.ENDLESS_SURVIVAL && (
+                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                    bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
+                    bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
+                    bossEncounterState == BossEncounterState.NEXT_WAVE
+                )
+            if (h.state == HazardState.ACTIVE && !isEndlessPeacefulPhase) {
                 val dist = (Vector3D(h.pos.x, h.pos.y, player.pos.z) - player.pos).length()
                 if (dist < h.radius) {
                     applyPlayerIncomingDamage(rawDamage = h.damage, hitWeight = 1)
