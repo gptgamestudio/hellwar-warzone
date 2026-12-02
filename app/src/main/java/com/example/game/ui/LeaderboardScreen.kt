@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.model.PlayerProfile
@@ -130,11 +131,19 @@ fun LeaderboardScreen(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
-                        color = AmberWarning
+                        color = AmberWarning,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("leaderboard_back_button")) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("leaderboard_back_button")
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -147,6 +156,7 @@ fun LeaderboardScreen(
                         onClick = { refreshTrigger++ },
                         enabled = !isLoadingLeaderboard,
                         modifier = Modifier
+                            .size(48.dp)
                             .minimumInteractiveComponentSize()
                             .testTag("leaderboard_refresh_button")
                     ) {

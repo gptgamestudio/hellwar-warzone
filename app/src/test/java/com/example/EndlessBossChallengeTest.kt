@@ -783,7 +783,7 @@ class EndlessBossChallengeTest {
                 engine.update(0.10f)
             }
             assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-            assertEquals(25, engine.waveTotalEnemies)
+            assertEquals(5, engine.waveTotalEnemies)
             assertTrue(
                 "$empire next cycle must spawn initial aircraft after 20s exploration",
                 engine.enemies.isNotEmpty()
@@ -834,202 +834,106 @@ class EndlessBossChallengeTest {
             assertEquals(initialShield, engine.player.shield, 0.01f)
             assertEquals(initialHearts, engine.player.hearts)
 
-            // Step final 0.10s -> 15.0s elapsed -> enters Wave 1 (25 enemies)
+            // Step final 0.10s -> 15.0s elapsed -> enters Wave 1 (5 enemies)
             engine.update(0.10f)
             assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
             assertEquals(1, engine.currentWave)
-            assertEquals(25, engine.waveTotalEnemies)
+            assertEquals(5, engine.waveTotalEnemies)
             assertTrue("$empire Wave 1 must spawn organized initial aircraft group", engine.enemies.size in 1..3)
 
-            // Verify Wave 1..3 + Boss + 20s Exploration, repeated across 2 full cycles
+            val cycleSequence = listOf(5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 5)
+            assertEquals(100, cycleSequence.sum())
+
+            // Verify repeating 5, 10 sequence to exact 100 kills + 1 Big Boss + 20s Exploration across 2 full cycles
             for (cycle in 1..2) {
                 val baseKillsBeforeCycle = (cycle - 1) * 100
-                val wave1Num = (cycle - 1) * 3 + 1
-                val wave2Num = (cycle - 1) * 3 + 2
-                val wave3Num = (cycle - 1) * 3 + 3
+                var expectedCycleKills = 0
 
-                // --- WAVE 1: EXACTLY 25 ENEMIES ---
-                assertEquals(wave1Num, engine.currentWave)
-                assertEquals(25, engine.waveTotalEnemies)
-                var w1Guard = 0
-                while (engine.waveEnemiesDefeated < 24 && w1Guard < 1000) {
-                    engine.player.invulnerableTimer = 1.0f
-                    assertTrue(
-                        "$empire Wave $wave1Num spawned (${engine.waveEnemiesSpawned}) must never exceed 25",
-                        engine.waveEnemiesSpawned <= 25
-                    )
-                    assertTrue(
-                        engine.enemies.all {
-                            it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT
+                for ((seqIdx, expectedWaveSize) in cycleSequence.withIndex()) {
+                    val expectedWaveNum = (cycle - 1) * cycleSequence.size + seqIdx + 1
+                    assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                    assertEquals(expectedWaveNum, engine.currentWave)
+                    assertEquals(expectedWaveSize, engine.waveTotalEnemies)
+
+                    // Clear all except last enemy in this wave group
+                    var waveGuard = 0
+                    while (engine.waveEnemiesDefeated < expectedWaveSize - 1 && waveGuard < 600) {
+                        engine.player.invulnerableTimer = 1.0f
+                        assertTrue(
+                            "$empire Wave $expectedWaveNum spawned (${engine.waveEnemiesSpawned}) must never exceed $expectedWaveSize",
+                            engine.waveEnemiesSpawned <= expectedWaveSize
+                        )
+                        assertTrue(
+                            "$empire cycle spawned (${engine.endlessCycleSpawned}) must never exceed 100",
+                            engine.endlessCycleSpawned <= 100
+                        )
+                        assertNull("$empire Boss must NOT spawn before 100 kills", engine.activeBoss)
+                        assertTrue(
+                            engine.enemies.all {
+                                it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT
+                            }
+                        )
+                        if (engine.enemies.isNotEmpty()) {
+                            val takeCount = (expectedWaveSize - 1 - engine.waveEnemiesDefeated).coerceAtLeast(0)
+                            engine.enemies.take(takeCount).forEach { it.health = 0f }
                         }
-                    )
-                    if (engine.enemies.isNotEmpty()) {
-                        val takeCount = (24 - engine.waveEnemiesDefeated).coerceAtLeast(0)
-                        engine.enemies.take(takeCount).forEach { it.health = 0f }
+                        engine.update(0.15f)
+                        waveGuard++
                     }
-                    engine.update(0.15f)
-                    w1Guard++
-                }
-                assertEquals(24, engine.waveEnemiesDefeated)
+                    assertEquals(expectedWaveSize - 1, engine.waveEnemiesDefeated)
 
-                // Wait for the 25th Wave 1 enemy to spawn
-                var waitW1Last = 0
-                while (engine.enemies.isEmpty() && waitW1Last < 60) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    waitW1Last++
-                }
-                assertEquals(1, engine.enemies.size)
-                assertEquals(25, engine.waveEnemiesSpawned)
-
-                // Hold with the 25th enemy still alive -> Wave 1 cooldown MUST NOT start and Wave 2 MUST NOT spawn
-                repeat(6) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                    assertEquals(wave1Num, engine.currentWave)
+                    // Wait for final enemy of this wave to spawn
+                    var waitLast = 0
+                    while (engine.enemies.isEmpty() && waitLast < 60) {
+                        engine.player.invulnerableTimer = 1.0f
+                        engine.update(0.15f)
+                        waitLast++
+                    }
                     assertEquals(1, engine.enemies.size)
-                }
+                    assertEquals(expectedWaveSize, engine.waveEnemiesSpawned)
 
-                // Defeat 25th enemy -> Wave 1 clears -> enters EXACT 12s combat cooldown
-                engine.enemies.first().health = 0f
-                engine.update(0.15f)
-                assertEquals(baseKillsBeforeCycle + 25, engine.endlessTotalRegularKills)
-                assertEquals(25, engine.endlessCycleKills)
-                assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-                assertEquals(wave2Num, engine.currentWave)
-                assertEquals(35, engine.waveTotalEnemies)
-                assertEquals(12.0f, engine.currentPhaseTimerRemainingSec, 0.01f)
-
-                // Step 11.9s -> must stay in WAVE_COOLDOWN with 0 enemies spawned
-                repeat(119) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.10f)
-                    assertEquals("$empire Wave 1->2 cooldown must stay active before 12.0s", BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-                    assertTrue("$empire must NOT spawn Wave 2 during 12s cooldown", engine.enemies.isEmpty())
-                }
-                // Step final 0.1s -> exact 12.0s -> enters Wave 2 (35 enemies)
-                engine.update(0.10f)
-                assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                assertEquals(wave2Num, engine.currentWave)
-                assertEquals(35, engine.waveTotalEnemies)
-                assertTrue("$empire Wave 2 must start spawning after 12s cooldown", engine.enemies.isNotEmpty())
-
-                // --- WAVE 2: EXACTLY 35 ENEMIES ---
-                var w2Guard = 0
-                while (engine.waveEnemiesDefeated < 34 && w2Guard < 1000) {
-                    engine.player.invulnerableTimer = 1.0f
-                    assertTrue(
-                        "$empire Wave $wave2Num spawned (${engine.waveEnemiesSpawned}) must never exceed 35",
-                        engine.waveEnemiesSpawned <= 35
-                    )
-                    assertTrue(
-                        engine.enemies.all {
-                            it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT
-                        }
-                    )
-                    if (engine.enemies.isNotEmpty()) {
-                        val takeCount = (34 - engine.waveEnemiesDefeated).coerceAtLeast(0)
-                        engine.enemies.take(takeCount).forEach { it.health = 0f }
+                    // Hold with final enemy alive -> must remain in current wave & before final kill must not spawn Boss
+                    repeat(4) {
+                        engine.player.invulnerableTimer = 1.0f
+                        engine.update(0.15f)
+                        assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                        assertEquals(expectedWaveNum, engine.currentWave)
+                        assertNull(engine.activeBoss)
+                        assertEquals(1, engine.enemies.size)
                     }
+
+                    // Defeat final enemy of this wave
+                    engine.enemies.first().health = 0f
                     engine.update(0.15f)
-                    w2Guard++
-                }
-                assertEquals(34, engine.waveEnemiesDefeated)
+                    expectedCycleKills += expectedWaveSize
+                    assertEquals(expectedCycleKills, engine.endlessCycleKills)
+                    assertEquals(baseKillsBeforeCycle + expectedCycleKills, engine.endlessTotalRegularKills)
 
-                // Wait for 35th Wave 2 enemy
-                var waitW2Last = 0
-                while (engine.enemies.isEmpty() && waitW2Last < 60) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    waitW2Last++
-                }
-                assertEquals(1, engine.enemies.size)
-                assertEquals(35, engine.waveEnemiesSpawned)
-
-                // Hold with 35th enemy alive -> cooldown MUST NOT start
-                repeat(6) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                    assertEquals(wave2Num, engine.currentWave)
-                    assertEquals(1, engine.enemies.size)
-                }
-
-                // Defeat 35th enemy -> enters EXACT 15s combat cooldown
-                engine.enemies.first().health = 0f
-                engine.update(0.15f)
-                assertEquals(baseKillsBeforeCycle + 60, engine.endlessTotalRegularKills)
-                assertEquals(60, engine.endlessCycleKills)
-                assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-                assertEquals(wave3Num, engine.currentWave)
-                assertEquals(40, engine.waveTotalEnemies)
-                assertEquals(15.0f, engine.currentPhaseTimerRemainingSec, 0.01f)
-
-                // Step 14.9s -> must stay in WAVE_COOLDOWN with 0 enemies spawned
-                repeat(149) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.10f)
-                    assertEquals("$empire Wave 2->3 cooldown must stay active before 15.0s", BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-                    assertTrue("$empire must NOT spawn Wave 3 during 15s cooldown", engine.enemies.isEmpty())
-                }
-                // Step final 0.1s -> exact 15.0s -> enters Wave 3 (40 enemies)
-                engine.update(0.10f)
-                assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                assertEquals(wave3Num, engine.currentWave)
-                assertEquals(40, engine.waveTotalEnemies)
-                assertTrue("$empire Wave 3 must start spawning after 15s cooldown", engine.enemies.isNotEmpty())
-
-                // --- WAVE 3: EXACTLY 40 ENEMIES (TOTAL 100) ---
-                var w3Guard = 0
-                while (engine.waveEnemiesDefeated < 39 && w3Guard < 1000) {
-                    engine.player.invulnerableTimer = 1.0f
-                    assertTrue(
-                        "$empire Wave $wave3Num spawned (${engine.waveEnemiesSpawned}) must never exceed 40",
-                        engine.waveEnemiesSpawned <= 40
-                    )
-                    assertNull("$empire Boss must NOT spawn during Wave 3", engine.activeBoss)
-                    if (engine.enemies.isNotEmpty()) {
-                        val takeCount = (39 - engine.waveEnemiesDefeated).coerceAtLeast(0)
-                        engine.enemies.take(takeCount).forEach { it.health = 0f }
+                    if (expectedCycleKills < 100) {
+                        assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                        assertEquals(expectedWaveNum + 1, engine.currentWave)
+                        assertEquals(cycleSequence[seqIdx + 1], engine.waveTotalEnemies)
+                        assertNull("$empire Boss must NOT spawn at $expectedCycleKills/100 kills", engine.activeBoss)
+                    } else {
+                        assertEquals(100, engine.endlessCycleKills)
+                        assertEquals(100, engine.endlessCycleSpawned)
+                        assertEquals(BossEncounterState.BOSS_INTRO, engine.bossEncounterState)
                     }
-                    engine.update(0.15f)
-                    w3Guard++
                 }
-                assertEquals(39, engine.waveEnemiesDefeated)
-                assertEquals(99, engine.endlessCycleKills)
-
-                // Wait for 40th Wave 3 (100th cycle) enemy
-                var waitW3Last = 0
-                while (engine.enemies.isEmpty() && waitW3Last < 60) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    waitW3Last++
-                }
-                assertEquals(1, engine.enemies.size)
-                assertEquals(40, engine.waveEnemiesSpawned)
-                assertEquals(100, engine.endlessCycleSpawned)
-
-                // Hold with 100th enemy alive -> Boss MUST NOT spawn yet
-                repeat(6) {
-                    engine.player.invulnerableTimer = 1.0f
-                    engine.update(0.15f)
-                    assertNull("$empire Boss must wait until 40th Wave 3 enemy is defeated", engine.activeBoss)
-                    assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                }
-
-                // Defeat 40th Wave 3 (100th cycle) enemy -> Boss Phase!
-                engine.enemies.first().health = 0f
-                engine.update(0.15f)
-                assertEquals(100, engine.endlessCycleKills)
-                assertEquals(baseKillsBeforeCycle + 100, engine.endlessTotalRegularKills)
-                assertEquals(BossEncounterState.BOSS_INTRO, engine.bossEncounterState)
 
                 stepUntilBossActive(engine)
                 val boss = engine.activeBoss!!
                 assertEquals(empire, boss.empire)
                 assertEquals(cycle, boss.bossTier)
                 assertTrue("$empire Big Boss must remain airborne", boss.pos.z >= 9.0f)
+
+                // Regular enemies must NEVER spawn while Big Boss is active
+                repeat(10) {
+                    engine.player.invulnerableTimer = 1.0f
+                    engine.update(0.20f)
+                    assertTrue("$empire must not spawn regular enemies while Big Boss is active", engine.enemies.isEmpty())
+                    assertTrue(engine.activeBoss === boss)
+                }
 
                 // Defeat Big Boss -> EXACT 20 seconds free exploration
                 engine.applyDamageToBoss(boss.maxHealth * 5f, boss.pos.copy(), discreteHits = boss.maxBossHits + 10)
@@ -1045,11 +949,11 @@ class EndlessBossChallengeTest {
                     assertNull(engine.activeBoss)
                     assertTrue(engine.bossEncounterState != BossEncounterState.NORMAL_WAVE)
                 }
-                // Step final 0.10s -> exact 20.0s -> starts next cycle Wave 1 (25 enemies)
+                // Step final 0.10s -> exact 20.0s -> starts next cycle Wave 1 (5 enemies)
                 engine.update(0.10f)
                 assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-                assertEquals(cycle * 3 + 1, engine.currentWave)
-                assertEquals(25, engine.waveTotalEnemies)
+                assertEquals(cycle * cycleSequence.size + 1, engine.currentWave)
+                assertEquals(5, engine.waveTotalEnemies)
                 assertEquals(0, engine.endlessCycleKills)
                 assertTrue("$empire next cycle Wave 1 must spawn aircraft after 20s exploration", engine.enemies.isNotEmpty())
             }

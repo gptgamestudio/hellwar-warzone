@@ -230,19 +230,18 @@ class OrientationAndScaleTest {
         assertEquals(1.72f * 3.0f, renderer.playerModelScale(HelicopterClass.STEALTH), 0.001f)
         assertEquals(1.68f * 3.0f, renderer.playerModelScale(HelicopterClass.ULTIMATE_WAR), 0.001f)
 
-        // Air enemies: additional 30% size reduction from 2.5f (1.85f * 1.75f = 3.2375f)
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
-        // Ground categories retain existing scale constants intact (unspawned)
-        assertEquals(2.45f * 5.0f, renderer.enemyVisualScale(EnemyCategory.INFANTRY_SOLDIER), 0.001f)
-        assertEquals(2.35f * 5.0f, renderer.enemyVisualScale(EnemyCategory.ROCKET_SOLDIER), 0.001f)
-        assertEquals(2.05f * 5.0f, renderer.enemyVisualScale(EnemyCategory.WATCHTOWER_SNIPER), 0.001f)
-        assertEquals(1.95f * 5.0f, renderer.enemyVisualScale(EnemyCategory.AA_TURRET), 0.001f)
-        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.MISSILE_LAUNCHER), 0.001f)
-        assertEquals(1.85f * 5.0f, renderer.enemyVisualScale(EnemyCategory.GROUND_TANK), 0.001f)
+        // All enemies reduced by exact 50%: air multiplier 1.75f -> 0.875f, ground multiplier 5.0f -> 2.5f
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(2.45f * 2.5f, renderer.enemyVisualScale(EnemyCategory.INFANTRY_SOLDIER), 0.001f)
+        assertEquals(2.35f * 2.5f, renderer.enemyVisualScale(EnemyCategory.ROCKET_SOLDIER), 0.001f)
+        assertEquals(2.05f * 2.5f, renderer.enemyVisualScale(EnemyCategory.WATCHTOWER_SNIPER), 0.001f)
+        assertEquals(1.95f * 2.5f, renderer.enemyVisualScale(EnemyCategory.AA_TURRET), 0.001f)
+        assertEquals(1.85f * 2.5f, renderer.enemyVisualScale(EnemyCategory.MISSILE_LAUNCHER), 0.001f)
+        assertEquals(1.85f * 2.5f, renderer.enemyVisualScale(EnemyCategory.GROUND_TANK), 0.001f)
 
-        assertEquals(78f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(74f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(78f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(74f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
         val viewports = listOf(1280 to 720, 2340 to 1080, 2400 to 1080)
         val drawScope = CanvasDrawScope()
@@ -264,10 +263,10 @@ class OrientationAndScaleTest {
             val engine = GameEngine(selectedEmpire = empire, gameMode = mode)
             engine.spawnEmpireBoss()
             val boss = engine.activeBoss!!
-            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
+            assertEquals(2.625f, renderer.bossVisualScale(boss), 0.001f)
             assertTrue(
-                "Boss health bar offset must scale with 5.25x boss silhouette",
-                renderer.bossHealthBarOffset(boss) >= 54f * 5.25f - 0.01f
+                "Boss health bar offset must scale with 2.625x boss silhouette",
+                renderer.bossHealthBarOffset(boss) >= 54f * 2.625f - 0.01f
             )
 
             engine.enemies.clear()
@@ -297,7 +296,7 @@ class OrientationAndScaleTest {
             bitmap.recycle()
         }
 
-        // Verify all EndlessBossType variants also receive exact +50% scale (7.5f) and render cleanly
+        // Verify all EndlessBossType variants also receive exact 50% size reduction (2.625f) and render cleanly
         for (bossType in EndlessBossType.entries) {
             val variantBoss = BossCombatEntity(
                 id = "variant_${bossType.name}",
@@ -308,8 +307,8 @@ class OrientationAndScaleTest {
                 maxHealth = 1000f,
                 endlessBossType = bossType
             )
-            assertEquals(5.25f, renderer.bossVisualScale(variantBoss), 0.001f)
-            assertTrue(renderer.bossHealthBarOffset(variantBoss) >= 56f * 5.25f - 0.01f)
+            assertEquals(2.625f, renderer.bossVisualScale(variantBoss), 0.001f)
+            assertTrue(renderer.bossHealthBarOffset(variantBoss) >= 56f * 2.625f - 0.01f)
 
             val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())
@@ -559,9 +558,9 @@ class OrientationAndScaleTest {
         val drawScope = CanvasDrawScope()
         val density = Density(1f)
 
-        // Ensure scales remain exact after -30% additional size reduction
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        // Ensure scales remain exact after 50% enemy size reduction while player stays 3.0f
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
         assertEquals(1.78f * 3.0f, renderer.playerModelScale(HelicopterClass.SCOUT), 0.001f)
 
         for (empire in EmpireType.entries) {
@@ -603,9 +602,49 @@ class OrientationAndScaleTest {
             )
             engine.spawnEmpireBoss()
             val boss = engine.activeBoss!!
-            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
+            assertEquals(2.625f, renderer.bossVisualScale(boss), 0.001f)
             boss.hitFlashTimer = 0.1f
 
+            val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap.asImageBitmap())
+            drawScope.draw(density, LayoutDirection.Ltr, canvas, Size(1280f, 720f)) {
+                renderer.render(this, engine, size.width, size.height)
+            }
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun groundTurrets_neverSpawnAcrossAllEmpires_andRendererSkipsGroundTurrets() {
+        val renderer = Renderer3D()
+        val drawScope = CanvasDrawScope()
+        val density = Density(1f)
+
+        for (empire in EmpireType.entries) {
+            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
+            repeat(120) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.15f)
+                assertTrue(
+                    "${empire.name} must never spawn AA_TURRET or any ground unit",
+                    engine.enemies.none { it.category == EnemyCategory.AA_TURRET || it.isGroundUnit }
+                )
+            }
+            // Even if an AA_TURRET entity existed in memory, Renderer3D skips it cleanly without crashing
+            engine.enemies.add(
+                EnemyTarget(
+                    id = "legacy_turret_${empire.name}",
+                    empire = empire,
+                    category = EnemyCategory.AA_TURRET,
+                    pos = Vector3D(0f, engine.player.pos.y + 20f, 0.1f),
+                    velocity = Vector3D(0f, 0f, 0f),
+                    health = 100f,
+                    maxHealth = 100f,
+                    scoreValue = 500,
+                    unitName = "AA TURRET",
+                    isGroundUnit = true
+                )
+            )
             val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())
             drawScope.draw(density, LayoutDirection.Ltr, canvas, Size(1280f, 720f)) {

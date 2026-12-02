@@ -480,7 +480,7 @@ export const claimRewardedOutcome = onCall(async (request) => {
   }
 });
 
-export const admobSsvWebhook = onRequest(async (req, res) => {
+export const admobSsvWebhook = onRequest({ invoker: "public" }, async (req, res) => {
   if (req.method !== "GET") {
     res.status(405).json({ error: "Method Not Allowed" });
     return;

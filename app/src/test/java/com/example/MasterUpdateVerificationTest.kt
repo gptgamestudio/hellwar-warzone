@@ -54,16 +54,17 @@ class MasterUpdateVerificationTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun master_scalesReducedByAdditional30Percent_andPlayerScaleAndHitboxesPreserved() {
+    fun master_scalesReducedBy50Percent_andPlayerScaleAndHitboxesPreserved() {
         val renderer = Renderer3D()
-        assertEquals(1.75f, Renderer3D.AIR_ENEMY_SCALE_MULTIPLIER, 0.0001f)
-        assertEquals(5.25f, Renderer3D.BOSS_SCALE_MULTIPLIER, 0.0001f)
+        assertEquals(0.875f, Renderer3D.AIR_ENEMY_SCALE_MULTIPLIER, 0.0001f)
+        assertEquals(2.5f, Renderer3D.ENEMY_SCALE_MULTIPLIER, 0.0001f)
+        assertEquals(2.625f, Renderer3D.BOSS_SCALE_MULTIPLIER, 0.0001f)
         assertEquals(3.0f, Renderer3D.PLAYER_SCALE_MULTIPLIER, 0.0001f)
 
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.0001f)
-        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.0001f)
-        assertEquals(78f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(74f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.0001f)
+        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.0001f)
+        assertEquals(78f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(74f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
         assertEquals(5.8f, engine.enemyHitRadius(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
@@ -145,57 +146,44 @@ class MasterUpdateVerificationTest {
                 assertEquals(5, engine.player.hearts)
                 assertEquals(10, engine.player.hitsRemainingInHeart)
             }
-            // Cross 15s -> Wave 1 (25 enemies)
+            // Cross 15s -> Wave 1 (5 enemies)
             repeat(8) {
                 fakeNowMs += 150L
                 engine.update(0.15f)
             }
             assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-            assertEquals(25, engine.waveTotalEnemies)
+            assertEquals(5, engine.waveTotalEnemies)
             assertTrue(engine.enemies.isNotEmpty())
             assertTrue(engine.enemies.all { !it.isGroundUnit })
 
-            // Defeat Wave 1 (25) -> 12s Combat Cooldown
-            fun clearWave() {
+            val expectedSequence = listOf(5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 5)
+            assertEquals(100, expectedSequence.sum())
+
+            var expectedCumKills = 0
+            for ((idx, expectedWaveCount) in expectedSequence.withIndex()) {
+                val expectedWaveNum = idx + 1
+                assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                assertEquals(expectedWaveNum, engine.currentWave)
+                assertEquals(expectedWaveCount, engine.waveTotalEnemies)
+
                 var safety = 0
-                while (engine.bossEncounterState == BossEncounterState.NORMAL_WAVE && safety < 400) {
+                while (engine.currentWave == expectedWaveNum &&
+                    engine.bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                    safety < 200
+                ) {
                     safety++
+                    assertTrue(engine.enemies.all { !it.isGroundUnit && it.category != EnemyCategory.AA_TURRET })
                     for (e in engine.enemies) e.health = 0f
                     fakeNowMs += 150L
                     engine.player.invulnerableTimer = 1.0f
                     engine.update(0.15f)
                 }
+                expectedCumKills += expectedWaveCount
+                assertEquals(expectedCumKills, engine.endlessCycleKills)
+                assertEquals(expectedCumKills, engine.endlessTotalRegularKills)
             }
-            clearWave()
-            assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-            assertEquals(12.0f, engine.currentPhaseTimerRemainingSec, 0.25f)
-            assertEquals(0, engine.enemies.size)
 
-            // Wait 12s -> Wave 2 (35 enemies)
-            repeat(85) {
-                fakeNowMs += 150L
-                engine.player.invulnerableTimer = 1.0f
-                engine.update(0.15f)
-            }
-            assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-            assertEquals(35, engine.waveTotalEnemies)
-
-            // Defeat Wave 2 (35) -> 15s Combat Cooldown
-            clearWave()
-            assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
-            assertEquals(15.0f, engine.currentPhaseTimerRemainingSec, 0.25f)
-
-            // Wait 15s -> Wave 3 (40 enemies -> total 100)
-            repeat(105) {
-                fakeNowMs += 150L
-                engine.player.invulnerableTimer = 1.0f
-                engine.update(0.15f)
-            }
-            assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-            assertEquals(40, engine.waveTotalEnemies)
-
-            // Defeat Wave 3 -> Boss Phase
-            clearWave()
+            assertEquals(100, engine.endlessCycleKills)
             assertEquals(BossEncounterState.BOSS_INTRO, engine.bossEncounterState)
             repeat(25) {
                 fakeNowMs += 150L
@@ -206,7 +194,7 @@ class MasterUpdateVerificationTest {
             assertTrue(engine.activeBoss != null)
             assertEquals(0, engine.enemies.size)
 
-            // Defeat Boss -> Boss Defeated banner -> 20s Free Exploration -> Cycle #2 Wave 1 (25)
+            // Defeat Boss -> Boss Defeated banner -> 20s Free Exploration -> Cycle #2 Wave 1 (5)
             val boss = engine.activeBoss!!
             boss.shield = 0f
             boss.health = 10f
@@ -226,7 +214,8 @@ class MasterUpdateVerificationTest {
                 engine.update(0.15f)
             }
             assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
-            assertEquals(25, engine.waveTotalEnemies)
+            assertEquals(5, engine.waveTotalEnemies)
+            assertEquals(15, engine.currentWave)
         }
     }
 

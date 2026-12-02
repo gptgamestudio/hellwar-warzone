@@ -336,11 +336,13 @@ class GameEngine(
         const val ENDLESS_CHALLENGE_TARGET = 1_000_000
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
         const val INITIAL_EXPLORATION_DURATION_SEC = 15.0f
-        const val WAVE_1_ENEMY_COUNT = 25
-        const val WAVE_1_COOLDOWN_SEC = 12.0f
-        const val WAVE_2_ENEMY_COUNT = 35
-        const val WAVE_2_COOLDOWN_SEC = 15.0f
-        const val WAVE_3_ENEMY_COUNT = 40
+        const val ENDLESS_WAVES_PER_CYCLE = 14
+        const val WAVE_1_ENEMY_COUNT = 5
+        const val WAVE_1_COOLDOWN_SEC = 0f
+        const val WAVE_2_ENEMY_COUNT = 10
+        const val WAVE_2_COOLDOWN_SEC = 0f
+        const val WAVE_3_ENEMY_COUNT = 5
+        val ENDLESS_WAVE_SEQUENCE = intArrayOf(5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 5)
         const val ENDLESS_EXPLORATION_DURATION_SEC = 20.0f
         private const val BOSS_INTRO_DURATION_SEC = 1.5f
         private const val BOSS_DEFEATED_BANNER_SEC = 2.0f
@@ -380,20 +382,15 @@ class GameEngine(
 
         fun endlessWaveInCycle(wave: Int): Int {
             val safeWave = wave.coerceAtLeast(1)
-            return ((safeWave - 1) % 3) + 1
+            return ((safeWave - 1) % ENDLESS_WAVES_PER_CYCLE) + 1
         }
 
-        fun endlessEnemyCountForWave(wave: Int): Int = when (endlessWaveInCycle(wave)) {
-            1 -> WAVE_1_ENEMY_COUNT
-            2 -> WAVE_2_ENEMY_COUNT
-            else -> WAVE_3_ENEMY_COUNT
+        fun endlessEnemyCountForWave(wave: Int): Int {
+            val idx = endlessWaveInCycle(wave) - 1
+            return ENDLESS_WAVE_SEQUENCE[idx]
         }
 
-        fun endlessCooldownAfterWaveSec(waveInCycle: Int): Float = when (waveInCycle) {
-            1 -> WAVE_1_COOLDOWN_SEC
-            2 -> WAVE_2_COOLDOWN_SEC
-            else -> 0f
-        }
+        fun endlessCooldownAfterWaveSec(@Suppress("UNUSED_PARAMETER") waveInCycle: Int): Float = 0f
 
         fun endlessHpMultiplierForWave(wave: Int): Float {
             val safeWave = wave.coerceAtLeast(1)
@@ -569,7 +566,6 @@ class GameEngine(
             currentWave = 1
             endlessCycleWaveIndex = 1
             wavesCompleted = 0
-            waveTotalEnemies = WAVE_1_ENEMY_COUNT
             waveEnemiesSpawned = 0
             waveEnemiesDefeated = 0
             waveTransitionTimer = 0f
@@ -589,6 +585,11 @@ class GameEngine(
                 initialEndlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
             }
             endlessCycleSpawned = endlessCycleKills
+            waveTotalEnemies = if (endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS) {
+                minOf(WAVE_1_ENEMY_COUNT, (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(1))
+            } else {
+                WAVE_1_ENEMY_COUNT
+            }
             endlessBossesDefeated = if (preserveEndlessCumulative) {
                 maxOf(initialEndlessBossesDefeated, endlessBossesDefeated).coerceAtLeast(0)
             } else {
@@ -854,13 +855,16 @@ class GameEngine(
                 bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE $currentWave IN 15s (${waveTotalEnemies} HOSTILES)"
             }
             BossEncounterState.WAVE_COOLDOWN -> {
-                val prevWaveInCycle = endlessWaveInCycle((currentWave - 1).coerceAtLeast(1))
-                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
-                bossStateTimer = endlessCooldownAfterWaveSec(prevWaveInCycle).coerceAtLeast(WAVE_1_COOLDOWN_SEC)
-                activeEndlessBossType = null
-                val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
-                bossAnnouncementTitle = "COMBAT COOLDOWN"
-                bossAnnouncementSubtitle = "WAVE $currentWave (${waveTotalEnemies} HOSTILES) IN ${secsLeft}s"
+                if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    triggerEndlessBossIntro()
+                } else {
+                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    activeEndlessBossType = null
+                    bossAnnouncementTitle = null
+                    bossAnnouncementSubtitle = null
+                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                }
             }
             BossEncounterState.BOSS_ACTIVE -> {
                 spawnEndlessBigBoss()
@@ -1817,8 +1821,8 @@ class GameEngine(
 
         var spawned = 0
         for (i in 0 until targetCount) {
-            val sx = (baseAnchorX + lateralOffsets[i]).coerceIn(minX + 5f, maxX - 5f)
-            val sy = baseAnchorY + depthOffsets[i]
+            val sx = (baseAnchorX + lateralOffsets[i % lateralOffsets.size]).coerceIn(minX + 5f, maxX - 5f)
+            val sy = baseAnchorY + depthOffsets[i % depthOffsets.size]
             val category = nextMixedEndlessCategory()
             if (spawnSeparatedAirEnemy(category, sx, sy, alerted = true)) {
                 waveEnemiesSpawned++
@@ -2102,7 +2106,7 @@ class GameEngine(
                     waveTransitionTimer = 0f
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
                     if (waveEnemiesDefeated >= waveTotalEnemies && enemies.isEmpty()) {
-                        endlessCycleWaveIndex = 3
+                        endlessCycleWaveIndex = ENDLESS_WAVES_PER_CYCLE
                         completeCurrentEndlessWave()
                     } else {
                         endlessCycleWaveIndex = 1
@@ -3209,56 +3213,31 @@ class GameEngine(
             )
         )
 
-        val completedCycleWave = endlessCycleWaveIndex.coerceIn(1, 3)
+        val completedCycleWave = endlessCycleWaveIndex.coerceIn(1, ENDLESS_WAVES_PER_CYCLE)
+        val nextCycleWave = if (completedCycleWave >= ENDLESS_WAVES_PER_CYCLE) 1 else completedCycleWave + 1
+        val remainingCycleQuota = (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(0)
+        val baseNextWaveCount = endlessEnemyCountForWave(nextCycleWave)
+
+        endlessCycleWaveIndex = nextCycleWave
         currentWave = nextWave
+        waveTotalEnemies = if (remainingCycleQuota > 0) {
+            minOf(baseNextWaveCount, remainingCycleQuota)
+        } else {
+            baseNextWaveCount
+        }
         waveEnemiesSpawned = 0
         waveEnemiesDefeated = 0
         waveTransitionTimer = 0f
         enemySpawnTimer = 0.4f
-
-        when (completedCycleWave) {
-            1 -> {
-                endlessCycleWaveIndex = 2
-                waveTotalEnemies = WAVE_2_ENEMY_COUNT
-                clearEnemyProjectiles()
-                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
-                bossStateTimer = WAVE_1_COOLDOWN_SEC
-                bossAnnouncementTitle = "COMBAT COOLDOWN"
-                bossAnnouncementSubtitle = "WAVE $nextWave (${waveTotalEnemies} HOSTILES) IN 12s"
-                threatAlert = ThreatAlert(
-                    "${currentEmp.name} WAVE $completedWave CLEARED! 12s COOLDOWN BEFORE WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
-                    Color(0xFF00E676),
-                    3.5f
-                )
-            }
-            2 -> {
-                endlessCycleWaveIndex = 3
-                waveTotalEnemies = WAVE_3_ENEMY_COUNT
-                clearEnemyProjectiles()
-                bossEncounterState = BossEncounterState.WAVE_COOLDOWN
-                bossStateTimer = WAVE_2_COOLDOWN_SEC
-                bossAnnouncementTitle = "COMBAT COOLDOWN"
-                bossAnnouncementSubtitle = "WAVE $nextWave (${waveTotalEnemies} HOSTILES) IN 15s"
-                threatAlert = ThreatAlert(
-                    "${currentEmp.name} WAVE $completedWave CLEARED! 15s COOLDOWN BEFORE WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
-                    Color(0xFF00E676),
-                    3.5f
-                )
-            }
-            else -> {
-                endlessCycleWaveIndex = 1
-                waveTotalEnemies = WAVE_1_ENEMY_COUNT
-                bossEncounterState = BossEncounterState.NORMAL_WAVE
-                bossStateTimer = 0f
-                bossAnnouncementTitle = null
-                bossAnnouncementSubtitle = null
-                threatAlert = ThreatAlert(
-                    "${currentEmp.name} WAVE $completedWave CLEARED! INCOMING WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
-                    Color(0xFF00E676),
-                    3.2f
-                )
-            }
-        }
+        bossEncounterState = BossEncounterState.NORMAL_WAVE
+        bossStateTimer = 0f
+        bossAnnouncementTitle = null
+        bossAnnouncementSubtitle = null
+        threatAlert = ThreatAlert(
+            "${currentEmp.name} WAVE $completedWave CLEARED! INCOMING WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
+            Color(0xFF00E676),
+            3.0f
+        )
         audioSystem?.playRadioWaveCleared()
         updateHud()
     }

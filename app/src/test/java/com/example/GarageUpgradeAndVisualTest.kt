@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -359,5 +362,108 @@ class GarageUpgradeAndVisualTest {
         composeRule.waitForIdle()
         assertEquals(1, supplyAdCalls)
         composeRule.onNodeWithText("SUPPLY DROP CREDITED: +1000 CR").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp", sdk = [36])
+    fun garageScreen_narrowPortrait_creditsStaySingleLineUnclipped_andBannerDismisses() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                GarageScreen(
+                    profile = PlayerProfile(
+                        credits = 18_500,
+                        selectedHelicopterClass = HelicopterClass.SCOUT
+                    ),
+                    onProfileUpdated = {},
+                    onBack = {},
+                    onWatchSupplyAd = { onStatus ->
+                        onStatus("CLOUD FUNCTION NOT DEPLOYED (NOT_FOUND) — BACKEND DEPLOYMENT REQUIRED")
+                    },
+                    enablePreviewAnimation = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("MILITARY HANGAR").assertIsDisplayed()
+        composeRule.onNodeWithText("WAR CREDITS").assertIsDisplayed()
+        val creditsNode = composeRule.onNodeWithTag("credits_display")
+        creditsNode.assertIsDisplayed()
+
+        // Verify "18500 CR" fits on a single unclipped line inside the 360dp portrait width
+        val creditsBounds = creditsNode.getUnclippedBoundsInRoot()
+        assertTrue("Credits pill should render on one line (height=${creditsBounds.height})", creditsBounds.height < 28.dp)
+        assertTrue("Credits pill should stay within narrow 360dp viewport (right=${creditsBounds.right})", creditsBounds.right <= 360.dp)
+        assertTrue("Credits pill should sit cleanly to the right of title (left=${creditsBounds.left})", creditsBounds.left > 0.dp)
+
+        // Supply Airdrop strip fits cleanly on narrow portrait
+        composeRule.onNodeWithTag("garage_rewarded_ad_button").assertIsDisplayed()
+        composeRule.onNodeWithText("SUPPLY AIRDROP: +1000 CR").assertIsDisplayed()
+
+        // Trigger status banner and verify dismiss icon removes it
+        composeRule.onNodeWithTag("garage_rewarded_ad_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("garage_transaction_message").assertIsDisplayed()
+        composeRule.onNodeWithTag("dismiss_transaction_message").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("garage_transaction_message").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp", sdk = [36])
+    fun garageScreen_narrowPortrait_largeSevenDigitCreditsStaySingleLine() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                GarageScreen(
+                    profile = PlayerProfile(
+                        credits = 1_000_000,
+                        selectedHelicopterClass = HelicopterClass.SCOUT
+                    ),
+                    onProfileUpdated = {},
+                    onBack = {},
+                    enablePreviewAnimation = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val creditsNode = composeRule.onNodeWithTag("credits_display")
+        creditsNode.assertIsDisplayed()
+        val bounds = creditsNode.getUnclippedBoundsInRoot()
+        assertTrue("7-digit credits must not wrap vertically (height=${bounds.height})", bounds.height < 28.dp)
+        assertTrue("7-digit credits must stay inside 360dp viewport (right=${bounds.right})", bounds.right <= 360.dp)
+    }
+
+    @Test
+    fun renderer3D_hangarShowcaseModeRendersCleanlyWithoutEnemies() {
+        val renderer = Renderer3D()
+        val nativeBitmap = android.graphics.Bitmap.createBitmap(360, 176, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(nativeBitmap.asImageBitmap())
+        val drawScope = CanvasDrawScope()
+        val engine = GameEngine(
+            initialHeloClass = HelicopterClass.SCOUT,
+            initialSkin = HelicopterSkin.TACTICAL_BLACK
+        ).apply {
+            enemies.clear()
+            hazards.clear()
+            allBarracks.clear()
+            bullets.clear()
+            rockets.clear()
+            missiles.clear()
+            particles.clear()
+            enemyHeadquarters = null
+            activeBoss = null
+            camera.y = -22f
+            camera.z = 40f
+        }
+
+        assertTrue(engine.enemies.isEmpty())
+        assertTrue(engine.allBarracks.isEmpty())
+        assertEquals(null, engine.enemyHeadquarters)
+        assertEquals(null, engine.activeBoss)
+
+        drawScope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(360f, 176f)) {
+            renderer.render(this, engine, size.width, size.height)
+        }
     }
 }

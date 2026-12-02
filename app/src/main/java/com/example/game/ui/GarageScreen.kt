@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Radar
@@ -64,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.game.ads.AdMobBannerBar
@@ -123,6 +126,16 @@ fun GarageScreen(
             initialSkin = currentSkin,
             initialUpgrades = currentUpgrades
         ).apply {
+            // Keep Hangar 3D preview focused purely on the showcase airframe (no live combat enemies/HP bars)
+            enemies.clear()
+            hazards.clear()
+            allBarracks.clear()
+            bullets.clear()
+            rockets.clear()
+            missiles.clear()
+            particles.clear()
+            enemyHeadquarters = null
+            activeBoss = null
             camera.y = -22f
             camera.z = 40f
         }
@@ -150,53 +163,62 @@ fun GarageScreen(
             TopAppBar(
                 windowInsets = WindowInsets(0),
                 title = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "MILITARY HANGAR",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            color = AmberWarning
-                        )
-                        // Online Currency Balance
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF151F2C),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MilitaryGold)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "WAR CREDITS: ",
-                                    fontSize = 8.5.sp,
-                                    color = Color(0xFF90A4AE),
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = "${profile.credits} CR",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = MilitaryGold,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.testTag("credits_display")
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "MILITARY HANGAR",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        color = AmberWarning,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("garage_back_button")) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("garage_back_button")
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back to Main Menu",
                             tint = Color.White
                         )
+                    }
+                },
+                actions = {
+                    // Online Currency Balance — stacked non-wrapping pill prevents multi-line clipping
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF151F2C),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MilitaryGold),
+                        modifier = Modifier.padding(end = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = "WAR CREDITS",
+                                fontSize = 7.5.sp,
+                                color = Color(0xFF90A4AE),
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = "${profile.credits} CR",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = MilitaryGold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("credits_display")
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0C121A))
@@ -244,7 +266,8 @@ fun GarageScreen(
                     Surface(
                         color = Color(0xCC000000),
                         shape = RoundedCornerShape(6.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, currentHeloClass.themeColor)
+                        border = androidx.compose.foundation.BorderStroke(1.dp, currentHeloClass.themeColor),
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
                     ) {
                         Text(
                             text = currentHeloClass.title,
@@ -252,6 +275,8 @@ fun GarageScreen(
                             fontWeight = FontWeight.Black,
                             color = currentHeloClass.themeColor,
                             fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
@@ -267,6 +292,8 @@ fun GarageScreen(
                                 fontWeight = FontWeight.Black,
                                 color = Color.Black,
                                 fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -274,13 +301,23 @@ fun GarageScreen(
                 }
 
                 // Skin Indicator Badge
-                Text(
-                    text = "PAINT: ${currentSkin.label.uppercase()}",
-                    fontSize = 9.sp,
-                    color = Color(0xFFCFD8DC),
-                    fontFamily = FontFamily.Monospace,
+                Surface(
+                    color = Color(0xCC0A1017),
+                    shape = RoundedCornerShape(6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, currentSkin.accentColor.copy(alpha = 0.65f)),
                     modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)
-                )
+                ) {
+                    Text(
+                        text = "PAINT: ${currentSkin.label.uppercase()}",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFECEFF1),
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
 
             // Rewarded Video Supply Drop Strip
@@ -302,15 +339,19 @@ fun GarageScreen(
                 border = androidx.compose.foundation.BorderStroke(1.dp, MilitaryGold.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 5.dp)
                     .testTag("garage_rewarded_ad_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
                             imageVector = Icons.Default.CardGiftcard,
                             contentDescription = "Watch Supply Ad",
@@ -324,13 +365,17 @@ fun GarageScreen(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
-                                color = MilitaryGold
+                                color = MilitaryGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isRewardedReady) "Watch short rewarded video ad" else "Fetching rewarded supply video...",
                                 fontSize = 8.5.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF90A4AE)
+                                color = Color(0xFF90A4AE),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -339,7 +384,9 @@ fun GarageScreen(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
-                        color = CyberCyan
+                        color = CyberCyan,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -383,10 +430,13 @@ fun GarageScreen(
                     color = if (messageIsError) Color(0x33FF1744) else Color(0x3300E676),
                     border = androidx.compose.foundation.BorderStroke(1.dp, if (messageIsError) ThreatRed else HealthGreen),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("garage_transaction_message")
                 ) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -401,8 +451,20 @@ fun GarageScreen(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = { transactionMessage = null },
+                            modifier = Modifier.size(48.dp).testTag("dismiss_transaction_message")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss status message",
+                                tint = Color(0xFFB0BEC5),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -624,19 +686,23 @@ private fun FleetSelectionSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = helo.title,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = if (isUnlocked) helo.themeColor else Color(0xFF90A4AE),
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = helo.role,
                                 fontSize = 8.5.sp,
                                 color = Color(0xFF78909C),
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -651,11 +717,11 @@ private fun FleetSelectionSection(
                                 ) {
                                     Icon(Icons.Default.Lock, contentDescription = "Locked", tint = AmberWarning, modifier = Modifier.size(12.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("${helo.unlockCost} CR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AmberWarning, fontFamily = FontFamily.Monospace)
+                                    Text("${helo.unlockCost} CR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AmberWarning, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
                                 }
                             }
                         } else if (isDeployed) {
-                            Text("ACTIVE SORTIE", fontSize = 10.sp, fontWeight = FontWeight.Black, color = HealthGreen, fontFamily = FontFamily.Monospace)
+                            Text("ACTIVE SORTIE", fontSize = 10.sp, fontWeight = FontWeight.Black, color = HealthGreen, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -736,20 +802,22 @@ private fun UpgradesSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("ACTIVE AIRFRAME BENCH", fontSize = 9.sp, color = Color(0xFF90A4AE), fontFamily = FontFamily.Monospace)
-                    Text(heloClass.title, fontSize = 12.sp, fontWeight = FontWeight.Black, color = heloClass.themeColor, fontFamily = FontFamily.Monospace)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("ACTIVE AIRFRAME BENCH", fontSize = 9.sp, color = Color(0xFF90A4AE), fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                    Text(heloClass.title, fontSize = 12.sp, fontWeight = FontWeight.Black, color = heloClass.themeColor, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
                     text = if (isUnlocked) "TIER 5 CEILING" else "LOCKED",
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isUnlocked) MilitaryGold else ThreatRed,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -885,7 +953,10 @@ private fun UpgradeRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier.size(28.dp).background(color.copy(alpha = 0.15f), CircleShape),
                         contentAlignment = Alignment.Center
@@ -894,8 +965,24 @@ private fun UpgradeRow(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
-                        Text(text = title, fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = Color.White, fontFamily = FontFamily.Monospace)
-                        Text(text = "LEVEL $level / 5", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = color, fontFamily = FontFamily.Monospace)
+                        Text(
+                            text = title,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "LEVEL $level / 5",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = color,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -923,7 +1010,16 @@ private fun UpgradeRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (level < 5) {
-                    Text(text = "COST: $cost CR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (canAfford) MilitaryGold else ThreatRed, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = "COST: $cost CR",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canAfford) MilitaryGold else ThreatRed,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     Button(
                         onClick = onUpgrade,
                         enabled = canUpgrade,
@@ -933,7 +1029,7 @@ private fun UpgradeRow(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(48.dp).testTag(testTag)
                     ) {
-                        Text("UPGRADE", fontSize = 9.sp, color = if (canUpgrade) Color.Black else Color(0xFF90A4AE), fontWeight = FontWeight.Bold)
+                        Text("UPGRADE", fontSize = 9.sp, color = if (canUpgrade) Color.Black else Color(0xFF90A4AE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 } else {
                     Text(text = "MAXIMUM UPGRADE ACHIEVED", fontSize = 9.sp, fontWeight = FontWeight.Black, color = HealthGreen, fontFamily = FontFamily.Monospace)
@@ -985,11 +1081,14 @@ private fun SkinsSection(
                     .testTag("skin_${skin.id}")
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         // Color Swatch
                         Box(
                             modifier = Modifier
@@ -1000,13 +1099,13 @@ private fun SkinsSection(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Text(text = skin.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = FontFamily.Monospace)
-                            Text(text = "PBR MATTE SPECULAR", fontSize = 8.sp, color = Color(0xFF78909C), fontFamily = FontFamily.Monospace)
+                            Text(text = skin.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(text = "PBR MATTE SPECULAR", fontSize = 8.sp, color = Color(0xFF78909C), fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
                         }
                     }
 
                     if (isSelected) {
-                        Text("EQUIPPED", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = HealthGreen, fontFamily = FontFamily.Monospace)
+                        Text("EQUIPPED", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = HealthGreen, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
                     } else {
                         Button(
                             onClick = { onSelectSkin(skin) },
@@ -1015,7 +1114,7 @@ private fun SkinsSection(
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("EQUIP", fontSize = 9.sp, color = Color.White)
+                            Text("EQUIP", fontSize = 9.sp, color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
                 }

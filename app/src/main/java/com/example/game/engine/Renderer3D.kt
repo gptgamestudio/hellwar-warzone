@@ -40,14 +40,13 @@ class Renderer3D(
     private var cachedHazeBrush: Brush? = null
     private var cachedGroundDepthBrush: Brush? = null
 
-    private val aaBarrelOffsets = floatArrayOf(-6f, -2f, 2f, 6f)
     private val samWheelFactors = floatArrayOf(-0.35f, 0f, 0.35f)
 
     companion object {
         const val PLAYER_SCALE_MULTIPLIER = 3.0f
-        const val ENEMY_SCALE_MULTIPLIER = 5.0f
-        const val AIR_ENEMY_SCALE_MULTIPLIER = 1.75f // Additional 30% reduction from 2.5f (2.5f * 0.7f = 1.75f)
-        const val BOSS_SCALE_MULTIPLIER = 5.25f // Additional 30% reduction from 7.5f (7.5f * 0.7f = 5.25f)
+        const val ENEMY_SCALE_MULTIPLIER = 2.5f
+        const val AIR_ENEMY_SCALE_MULTIPLIER = 0.875f // Exact 50% size reduction from 1.75f
+        const val BOSS_SCALE_MULTIPLIER = 2.625f // Exact 50% size reduction from 5.25f
     }
 
     internal fun playerBaseScale(heloClass: HelicopterClass): Float = when (heloClass) {
@@ -151,9 +150,10 @@ class Renderer3D(
         // 5. Ground Shadows
         drawShadows(scope, camera, engine, width, height)
 
-        // 4. Ground-level Enemies (Tanks, Turrets, Missile Launchers) - zero-allocation pass
+        // 4. Ground-level Enemies (excluding ground AA turrets) - zero-allocation pass
         for (enemy in engine.enemies) {
             if (enemy.isGroundUnit &&
+                enemy.category != EnemyCategory.AA_TURRET &&
                 enemy.pos.y in minVisY..maxVisY &&
                 enemy.pos.x in minVisX..maxVisX
             ) {
@@ -505,8 +505,6 @@ class Renderer3D(
         val bankColor: Color
         val riverMainColor: Color
         val riverHighlightColor: Color
-        val roadBaseColor: Color
-        val roadCenterColor: Color
 
         when (empire) {
             EmpireType.DRAGON -> {
@@ -516,8 +514,6 @@ class Renderer3D(
                 bankColor = Color(0xFF1B1311)             // Obsidian lava banks
                 riverMainColor = Color(0xFFD84315)        // Molten magma flow
                 riverHighlightColor = Color(0xFFFFB74D)   // Superheated lava core
-                roadBaseColor = Color(0xFF241C19)         // Basalt warpath
-                roadCenterColor = Color(0xFF8D5B4C)
             }
             EmpireType.ALIEN -> {
                 baseTerrainColor = Color(0xFF1A313A)      // Dark xenomorphic alloy terrain
@@ -526,8 +522,6 @@ class Renderer3D(
                 bankColor = Color(0xFF122129)             // Dark alloy shoreline
                 riverMainColor = Color(0xFF007C91)        // Ionized plasma channel
                 riverHighlightColor = Color(0xFF4DD0E1)   // Bio-luminescent pulse
-                roadBaseColor = Color(0xFF263238)         // Metallic alien causeway
-                roadCenterColor = Color(0xFF00E5FF)
             }
             EmpireType.ORC -> {
                 baseTerrainColor = Color(0xFF4F462F)      // Scorched sulfur mudland
@@ -536,8 +530,6 @@ class Renderer3D(
                 bankColor = Color(0xFF443626)             // Muddy refinery trench
                 riverMainColor = Color(0xFF3C4A22)        // Toxic acid/sludge canal
                 riverHighlightColor = Color(0xFF8BC34A)   // Chemical sheen
-                roadBaseColor = Color(0xFF3B332A)         // Tracked convoy road
-                roadCenterColor = Color(0xFF8C735B)
             }
             EmpireType.HUMAN -> {
                 baseTerrainColor = Color(0xFF3E5B3A)      // Tactical coastal olive woodland
@@ -546,8 +538,6 @@ class Renderer3D(
                 bankColor = Color(0xFF8A7A62)             // Weathered coastal gravel bank
                 riverMainColor = Color(0xFF1C4E6B)        // Deep naval ocean channel
                 riverHighlightColor = Color(0xFF4FA2C4)   // Sunlit sea crest
-                roadBaseColor = Color(0xFF323940)         // Military asphalt / tarmac
-                roadCenterColor = Color(0xFFD9AE48)       // Tactical runway / convoy stripe
             }
         }
 
@@ -675,43 +665,7 @@ class Renderer3D(
             ry += riverStep
         }
 
-        // 3. Themed Supply Road / Convoy Highway / Airbase Tarmac (subdued so aerial combat stands out)
-        val roadStep = 12f
-        var dy = startY
-        while (dy <= endY - roadStep) {
-            val nextDY = dy + roadStep
-            val dx1 = cos(dy * 0.04f) * 36f + 16f
-            val dx2 = cos(nextDY * 0.04f) * 36f + 16f
-            val roadHalfW = 6.0f
-
-            val rL1 = camera.project(Vector3D(dx1 - roadHalfW, dy, 0.02f), width, height)
-            val rR1 = camera.project(Vector3D(dx1 + roadHalfW, dy, 0.02f), width, height)
-            val rL2 = camera.project(Vector3D(dx2 - roadHalfW, nextDY, 0.02f), width, height)
-            val rR2 = camera.project(Vector3D(dx2 + roadHalfW, nextDY, 0.02f), width, height)
-
-            if (rL1 != null && rR1 != null && rL2 != null && rR2 != null) {
-                val roadQuad = tmpPath.apply {
-                    reset()
-                    moveTo(rL1.screenPos.x, rL1.screenPos.y)
-                    lineTo(rR1.screenPos.x, rR1.screenPos.y)
-                    lineTo(rR2.screenPos.x, rR2.screenPos.y)
-                    lineTo(rL2.screenPos.x, rL2.screenPos.y)
-                    close()
-                }
-                scope.drawPath(roadQuad, roadBaseColor.copy(alpha = 0.70f), style = Fill)
-
-                // Dashed military convoy / runway centerline every alternate road segment
-                if (((dy / roadStep).toInt() and 1) == 0) {
-                    val m1 = (rL1.screenPos + rR1.screenPos) / 2f
-                    val m2 = (rL2.screenPos + rR2.screenPos) / 2f
-                    scope.drawLine(roadCenterColor.copy(alpha = 0.55f), m1, m2, 2.2f, StrokeCap.Round)
-                }
-            }
-
-            dy += roadStep
-        }
-
-        // 4. Subtle terrain elevation / tactical sector lines for 3D motion & depth
+        // 3. Subtle terrain elevation / tactical sector lines for 3D motion & depth
         val contourStep = 24f
         var cyLine = (camera.y / contourStep).toInt() * contourStep + contourStep
         while (cyLine <= camera.y + 130f) {
@@ -1192,6 +1146,7 @@ class Renderer3D(
         val minVisY = camera.y - 18f
         val maxVisY = camera.y + 165f
         for (enemy in engine.enemies) {
+            if (enemy.category == EnemyCategory.AA_TURRET) continue
             if (enemy.pos.y !in minVisY..maxVisY) continue
             val isAir = !enemy.isGroundUnit
             val eScale = enemyVisualScale(enemy.category)
@@ -1569,6 +1524,7 @@ class Renderer3D(
      * Renders 3D models for all 8 Enemy Types with enlarged proportional scale and high combat visibility
      */
     private fun drawEnemy3D(scope: DrawScope, camera: Camera3D, enemy: EnemyTarget, width: Float, height: Float) {
+        if (enemy.category == EnemyCategory.AA_TURRET) return
         val proj = camera.project(enemy.pos, width, height) ?: return
         val s = proj.scale
         val unitScale = s / 20f
@@ -1597,7 +1553,7 @@ class Renderer3D(
                         close()
                     }
                     scope.drawPath(fusePath, enemy.empire.primaryColor, style = Fill)
-                    scope.drawPath(fusePath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(2f)))
+                    scope.drawPath(fusePath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(1.4f)))
                     scope.drawOval(Color(0xFFFFD54F), Offset(cx - w * 0.2f, cy + h * 0.1f), Size(w * 0.4f, h * 0.25f))
                     val rR = 50f * es
                     val rAngle = enemy.rotorAngle
@@ -1605,7 +1561,7 @@ class Renderer3D(
                         Color(0xFFF1F5F9),
                         Offset(cx + cos(rAngle) * rR, cy + sin(rAngle) * rR * 0.65f),
                         Offset(cx - cos(rAngle) * rR, cy - sin(rAngle) * rR * 0.65f),
-                        (4f * eScale).coerceAtLeast(2.5f),
+                        (4f * eScale).coerceAtLeast(1.8f),
                         StrokeCap.Round
                     )
                 }
@@ -1634,7 +1590,7 @@ class Renderer3D(
                         close()
                     }
                     scope.drawPath(jetPath, enemy.empire.primaryColor, style = Fill)
-                    scope.drawPath(jetPath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(2f)))
+                    scope.drawPath(jetPath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(1.4f)))
                     scope.drawOval(Color(0xFF93C5FD), Offset(cx - span * 0.10f, cy + len * 0.12f), Size(span * 0.20f, len * 0.22f))
                 }
             }
@@ -1666,28 +1622,7 @@ class Renderer3D(
                 scope.drawCircle(Color(0xFFF2EFE9), 5f * es, Offset(cx, cy))
             }
 
-            EnemyCategory.AA_TURRET -> {
-                // Ground Fortified AA Flak Bunker with aiming quad barrels
-                val r = 28f * es
-                scope.drawCircle(Color(0xFF8C8275), r, Offset(cx, cy))
-                scope.drawCircle(Color(0xFF5D544A), r, Offset(cx, cy), style = Stroke(3f * eScale))
-                scope.drawCircle(Color(0xFF4B5548), r * 0.65f, Offset(cx, cy))
-
-                val tAngle = enemy.turretAngle
-                val dirX = sin(tAngle)
-                val dirY = cos(tAngle)
-                val perpX = cos(tAngle)
-                val perpY = sin(tAngle)
-                val bLen = 28f * es
-                for (offsetPx in aaBarrelOffsets) {
-                    val scaledOff = offsetPx * es
-                    val bx = cx + perpX * scaledOff
-                    val by = cy + perpY * scaledOff
-                    val ex = bx + dirX * bLen
-                    val ey = by - dirY * bLen
-                    scope.drawLine(Color(0xFF333B36), Offset(bx, by), Offset(ex, ey), (4f * es).coerceAtLeast(2f), StrokeCap.Square)
-                }
-            }
+            EnemyCategory.AA_TURRET -> Unit
 
             EnemyCategory.MISSILE_LAUNCHER -> {
                 // Mobile SAM Launcher Truck
@@ -1821,7 +1756,7 @@ class Renderer3D(
                 // Fallback vector silhouette if Renderer3D is constructed without Android Resources
                 val fallbackR = 62f * unit
                 scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.88f), fallbackR, Offset(cx, cy))
-                scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f)))
+                scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f)))
             }
 
             // Live Empire-Specific Combat Telegraphs, Weak Points, Subsystems & Shields
@@ -1833,7 +1768,7 @@ class Renderer3D(
                             val wpRadius = wp.radius * unit * 2.1f
                             val pulse = (sin(boss.animationPhase * 6f) * 0.5f + 0.5f)
                             scope.drawCircle(Color(0x88FFD600), wpRadius * (0.85f + pulse * 0.4f), wpPos)
-                            scope.drawCircle(Color(0xFFFF1744), wpRadius * 1.25f, wpPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(2.5f)))
+                            scope.drawCircle(Color(0xFFFF1744), wpRadius * 1.25f, wpPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(1.6f)))
                         }
                     }
                     if (boss.currentAttackMode == BossAttackMode.FIRE_BREATH) {
@@ -1846,7 +1781,7 @@ class Renderer3D(
                             close()
                         }
                         scope.drawPath(breathPath, Color(0xFFFF3D00).copy(alpha = 0.55f), style = Fill)
-                        scope.drawPath(breathPath, Color(0xFFFFEA00).copy(alpha = 0.85f), style = Stroke((3f * bScale * 0.45f).coerceAtLeast(3f)))
+                        scope.drawPath(breathPath, Color(0xFFFFEA00).copy(alpha = 0.85f), style = Stroke((3f * bScale * 0.45f).coerceAtLeast(1.8f)))
                         scope.drawCircle(Color(0xFFFFD600), 15f * unit, mouth)
                     }
                 }
@@ -1865,10 +1800,10 @@ class Renderer3D(
                             val subR = 9.5f * unit
                             if (sub.isDestroyed) {
                                 scope.drawCircle(Color(0xCC212121), subR, subPos)
-                                scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, subPos, style = Stroke((2f * bScale * 0.45f).coerceAtLeast(2f)))
+                                scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, subPos, style = Stroke((2f * bScale * 0.45f).coerceAtLeast(1.5f)))
                             } else {
                                 scope.drawCircle(Color(0xBB00E5FF), subR, subPos)
-                                scope.drawCircle(Color(0xFFE040FB), subR * 1.35f, subPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(2.5f)))
+                                scope.drawCircle(Color(0xFFE040FB), subR * 1.35f, subPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(1.6f)))
                             }
                         }
                     }
@@ -1878,7 +1813,7 @@ class Renderer3D(
                             Color(0xFF00E5FF).copy(alpha = shieldAlpha),
                             Offset(cx - r * 1.18f, cy - r * 0.82f),
                             Size(r * 2.36f, r * 1.64f),
-                            style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3.5f))
+                            style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f))
                         )
                     }
                 }
@@ -1891,7 +1826,7 @@ class Renderer3D(
                             val pulse = sin(boss.animationPhase * 6f) * 0.5f + 0.5f
                             scope.drawCircle(Color(0x99FF3D00), wpR * (0.85f + pulse * 0.3f), wpPos)
                             scope.drawCircle(Color(0xFFFFD600), wpR * 0.48f, wpPos)
-                            scope.drawCircle(Color.White, wpR * 1.25f, wpPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(2.5f)))
+                            scope.drawCircle(Color.White, wpR * 1.25f, wpPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(1.6f)))
                         }
                     }
                 }
@@ -1903,10 +1838,10 @@ class Renderer3D(
                             val subR = 8f * unit
                             if (sub.isDestroyed) {
                                 scope.drawCircle(Color(0xCC263238), subR, subPos)
-                                scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, subPos, style = Stroke((2f * bScale * 0.45f).coerceAtLeast(2f)))
+                                scope.drawCircle(Color(0xFFFF1744), subR * 1.2f, subPos, style = Stroke((2f * bScale * 0.45f).coerceAtLeast(1.5f)))
                             } else {
                                 scope.drawCircle(Color(0xCCF59E0B), subR, subPos)
-                                scope.drawCircle(Color(0xFF38BDF8), subR * 1.3f, subPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(2.5f)))
+                                scope.drawCircle(Color(0xFF38BDF8), subR * 1.3f, subPos, style = Stroke((2.5f * bScale * 0.45f).coerceAtLeast(1.6f)))
                             }
                         }
                     }
@@ -1918,7 +1853,7 @@ class Renderer3D(
                             Offset(cx - w * 0.62f, cy - h * 0.58f),
                             Size(w * 1.24f, h * 1.16f),
                             androidx.compose.ui.geometry.CornerRadius(14f * bScale * 0.45f),
-                            style = Stroke((3f * bScale * 0.45f).coerceAtLeast(3f))
+                            style = Stroke((3f * bScale * 0.45f).coerceAtLeast(1.8f))
                         )
                     }
                 }
@@ -1931,7 +1866,7 @@ class Renderer3D(
                 Color(0x6600E5FF),
                 Offset(cx - 72f * unit, cy - 32f * unit),
                 Size(144f * unit, 64f * unit),
-                style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(3f))
+                style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f))
             )
         }
         if (boss.hitFlashTimer > 0f) {
@@ -1939,7 +1874,7 @@ class Renderer3D(
                 Color(0x77FFFFFF),
                 58f * unit,
                 Offset(cx, cy),
-                style = Stroke((4f * bScale * 0.45f).coerceAtLeast(3.5f))
+                style = Stroke((4f * bScale * 0.45f).coerceAtLeast(2.0f))
             )
         }
 
@@ -2007,20 +1942,20 @@ class Renderer3D(
                 color = rotorColor,
                 topLeft = Offset(cx - rR, hubY - rR * 0.55f),
                 size = Size(rR * 2f, rR * 1.1f),
-                style = Stroke((2.2f * es).coerceAtLeast(1.8f))
+                style = Stroke((2.2f * es).coerceAtLeast(1.2f))
             )
             scope.drawLine(
                 color = bladeHighlight,
                 start = Offset(cx + cos(rAngle) * rR, hubY + sin(rAngle) * rR * 0.55f),
                 end = Offset(cx - cos(rAngle) * rR, hubY - sin(rAngle) * rR * 0.55f),
-                strokeWidth = (3.0f * es).coerceAtLeast(2.2f),
+                strokeWidth = (3.0f * es).coerceAtLeast(1.4f),
                 cap = StrokeCap.Round
             )
             scope.drawLine(
                 color = bladeHighlight.copy(alpha = 0.55f),
                 start = Offset(cx - sin(rAngle) * rR * 0.85f, hubY + cos(rAngle) * rR * 0.48f),
                 end = Offset(cx + sin(rAngle) * rR * 0.85f, hubY - cos(rAngle) * rR * 0.48f),
-                strokeWidth = (2.2f * es).coerceAtLeast(1.8f),
+                strokeWidth = (2.2f * es).coerceAtLeast(1.2f),
                 cap = StrokeCap.Round
             )
         }
@@ -2140,14 +2075,14 @@ class Renderer3D(
                         Color(0xBBF8FAFC),
                         Offset(cx - rotorOffX, rotorY),
                         Offset(cx - rotorOffX + cos(aL) * rotorR, rotorY + sin(aL) * rotorR * 0.8f),
-                        (2.8f * bScale * 0.45f).coerceAtLeast(2.4f),
+                        (2.8f * bScale * 0.45f).coerceAtLeast(1.5f),
                         StrokeCap.Round
                     )
                     scope.drawLine(
                         Color(0xBBF8FAFC),
                         Offset(cx + rotorOffX, rotorY),
                         Offset(cx + rotorOffX + cos(aR) * rotorR, rotorY + sin(aR) * rotorR * 0.8f),
-                        (2.8f * bScale * 0.45f).coerceAtLeast(2.4f),
+                        (2.8f * bScale * 0.45f).coerceAtLeast(1.5f),
                         StrokeCap.Round
                     )
                 }
@@ -2178,7 +2113,7 @@ class Renderer3D(
             )
         }
 
-        val strokeUnit = (bScale * 0.45f).coerceAtLeast(2.2f)
+        val strokeUnit = (bScale * 0.45f).coerceAtLeast(1.5f)
         val sprite = spriteAtlas?.getEndlessBossSprite(bossType, boss.empire)
         if (sprite != null) {
             drawCartoonBossSprite(

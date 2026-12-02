@@ -592,10 +592,10 @@ class CloudAuthorityRepository private constructor(
             adContinueUsedToday = usedToday,
             adContinueRemaining = remaining,
             adContinueWindowStartMs = windowStart,
-            quarantineNotice = if (qStatus == "PENDING_REVIEW") {
-                "Your legacy helicopters & upgrades were safely preserved while cloud balance reconciliation is under review."
-            } else {
-                _state.value.quarantineNotice
+            quarantineNotice = when (qStatus) {
+                "PENDING_REVIEW" -> "Your legacy helicopters & upgrades were safely preserved while cloud balance reconciliation is under review."
+                "RESOLVED", "NONE" -> null
+                else -> _state.value.quarantineNotice
             }
         )
     }

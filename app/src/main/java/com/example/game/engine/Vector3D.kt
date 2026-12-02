@@ -28,9 +28,9 @@ class Camera3D(
     var targetLeadY: Float = 8f
 ) {
     companion object {
-        const val DEFAULT_FOLLOW_Y = -15.5f
-        const val DEFAULT_FOLLOW_Z = 29.2f
-        const val FOLLOW_HEIGHT_OFFSET = 19.7f
+        const val DEFAULT_FOLLOW_Y = -20.0f
+        const val DEFAULT_FOLLOW_Z = 30.2f
+        const val FOLLOW_HEIGHT_OFFSET = 20.7f
     }
 
     var screenShake: Float = 0f
@@ -93,8 +93,8 @@ class Camera3D(
         val relY = world.y - y + shakeOffsetY
         val relZ = world.z - z
 
-        // 38-degree camera pitch angle opens the upper sky for aerial dogfighting while keeping ground depth clean
-        val pitchRad = Math.toRadians(38.0).toFloat()
+        // 46-degree camera pitch angle frames the player lower on screen and opens upper battlefield visibility
+        val pitchRad = Math.toRadians(46.0).toFloat()
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
 
@@ -105,13 +105,13 @@ class Camera3D(
         if (!depth.isFinite() || !height.isFinite() || depth <= 1.0f) return null // Behind camera plane
 
         // Responsive FOV proportional to screen height so landscape & portrait maintain horizon & helicopter scale
-        val fov = (screenHeight * 0.265f).coerceIn(120.0f, 560.0f)
+        val fov = (screenHeight * 0.313f).coerceIn(120.0f, 560.0f)
         val scale = fov / depth
         if (!scale.isFinite()) return null
 
         val projX = (screenWidth / 2f) + (relX * scale)
-        // Position player helicopter cleanly in lower-center combat zone (clear of upper HUD and lower-left joystick)
-        val projY = (screenHeight * 0.59f) - (height * scale)
+        // Lower player helicopter on screen so upper combat zone and enemies stay unobstructed
+        val projY = (screenHeight * 0.715f) - (height * scale)
         if (!projX.isFinite() || !projY.isFinite()) return null
 
         return ProjectedPoint(
