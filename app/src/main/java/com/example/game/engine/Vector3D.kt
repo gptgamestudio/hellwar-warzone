@@ -31,11 +31,44 @@ class Camera3D(
         const val DEFAULT_FOLLOW_Y = -20.0f
         const val DEFAULT_FOLLOW_Z = 30.2f
         const val FOLLOW_HEIGHT_OFFSET = 20.7f
+        const val DEFAULT_ZOOM = 1.0f
+        const val MIN_ZOOM = 0.55f
+        const val MAX_ZOOM = 1.65f
+        const val ZOOM_STEP = 0.15f
     }
 
+    var zoom: Float = DEFAULT_ZOOM
+    var targetZoom: Float = DEFAULT_ZOOM
     var screenShake: Float = 0f
     private var shakeOffsetX: Float = 0f
     private var shakeOffsetY: Float = 0f
+
+    fun setZoomImmediate(value: Float) {
+        val clamped = if (value.isFinite()) value.coerceIn(MIN_ZOOM, MAX_ZOOM) else DEFAULT_ZOOM
+        zoom = clamped
+        targetZoom = clamped
+    }
+
+    fun zoomIn(step: Float = ZOOM_STEP): Float {
+        val safeStep = if (step.isFinite() && step > 0f) step else ZOOM_STEP
+        val next = (targetZoom + safeStep).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        targetZoom = next
+        zoom = next
+        return zoom
+    }
+
+    fun zoomOut(step: Float = ZOOM_STEP): Float {
+        val safeStep = if (step.isFinite() && step > 0f) step else ZOOM_STEP
+        val next = (targetZoom - safeStep).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        targetZoom = next
+        zoom = next
+        return zoom
+    }
+
+    fun resetZoom() {
+        zoom = DEFAULT_ZOOM
+        targetZoom = DEFAULT_ZOOM
+    }
 
     fun updateFollow(
         targetX: Float,
@@ -60,10 +93,12 @@ class Camera3D(
         val smoothX = 1f - kotlin.math.exp(-7.5f * safeDelta)
         val smoothY = 1f - kotlin.math.exp(-8.0f * safeDelta)
         val smoothZ = 1f - kotlin.math.exp(-4.8f * safeDelta)
+        val smoothZoom = 1f - kotlin.math.exp(-10.0f * safeDelta)
 
         x += (targetCamX - x) * smoothX
         y += (targetCamY - y) * smoothY
         z = (z + (targetCamZ - z) * smoothZ).coerceIn(20.0f, 36.0f)
+        zoom = (zoom + (targetZoom - zoom) * smoothZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
 
         if (screenShake > 0.02f) {
             shakeOffsetX = (Math.random().toFloat() - 0.5f) * screenShake
@@ -104,8 +139,10 @@ class Camera3D(
 
         if (!depth.isFinite() || !height.isFinite() || depth <= 1.0f) return null // Behind camera plane
 
-        // Responsive FOV proportional to screen height so landscape & portrait maintain horizon & helicopter scale
-        val fov = (screenHeight * 0.313f).coerceIn(120.0f, 560.0f)
+        // Responsive FOV proportional to screen height and camera zoom so all battlefield visuals scale together
+        val safeZoom = if (zoom.isFinite()) zoom.coerceIn(MIN_ZOOM, MAX_ZOOM) else DEFAULT_ZOOM
+        val baseFov = (screenHeight * 0.313f).coerceIn(120.0f, 560.0f)
+        val fov = baseFov * safeZoom
         val scale = fov / depth
         if (!scale.isFinite()) return null
 

@@ -121,7 +121,8 @@ data class GameHudState(
     val bossEncounterState: BossEncounterState = BossEncounterState.NORMAL_WAVE,
     val activeEndlessBossType: EndlessBossType? = null,
     val bossAnnouncementTitle: String? = null,
-    val bossAnnouncementSubtitle: String? = null
+    val bossAnnouncementSubtitle: String? = null,
+    val cameraZoom: Float = Camera3D.DEFAULT_ZOOM
 )
 
 class GameEngine(
@@ -218,6 +219,7 @@ class GameEngine(
     // Wave and spawner timers
     private var enemySpawnTimer: Float = 1.0f
     private var gameTime: Float = 0f
+    private var squadronPhaseClock: Float = 0f
     private var hudSyncTimer: Float = 0f
     private var bossFireBreathCooldown: Float = 0f
     var bossSpawned: Boolean = false
@@ -227,6 +229,16 @@ class GameEngine(
     private var missileRechargeTimer: Float = 0f
     private var mgCooldownTimer: Float = 0f
     private var muzzleFlashTimer: Float = 0f
+
+    fun zoomIn() {
+        camera.zoomIn()
+        updateHud()
+    }
+
+    fun zoomOut() {
+        camera.zoomOut()
+        updateHud()
+    }
 
     // Endless Survival Wave State
     var currentWave: Int = 1
@@ -351,6 +363,10 @@ class GameEngine(
         const val MIN_AIRCRAFT_SEPARATION = 12.5f
         const val MIN_BOSS_AIRCRAFT_SEPARATION = 17.5f
         const val MIN_PLAYER_AIRCRAFT_STANDOFF = 14.0f
+        const val FORMATION_SLOT_COUNT = 5
+        // 5-unit formation offsets: 0,1 = Far-Left Wing, 2,3 = Far-Right Wing, 4 = Center Lead
+        val FORMATION_SLOT_OFFSETS_X = floatArrayOf(-34.0f, -23.0f, 34.0f, 23.0f, 0.0f)
+        val FORMATION_SLOT_OFFSETS_Y = floatArrayOf(4.0f, 16.0f, 4.0f, 16.0f, 0.0f)
 
         val AIR_ONLY_ENEMY_CATEGORIES: List<EnemyCategory> = listOf(
             EnemyCategory.ATTACK_HELICOPTER,
@@ -544,6 +560,7 @@ class GameEngine(
         camera.x = 0f
         camera.y = Camera3D.DEFAULT_FOLLOW_Y
         camera.z = Camera3D.DEFAULT_FOLLOW_Z
+        camera.resetZoom()
         camera.screenShake = 0f
         audioSystem?.resetRadioState()
 
@@ -552,6 +569,7 @@ class GameEngine(
         creditsEarned = 0
         missionProgress = 0f
         gameTime = 0f
+        squadronPhaseClock = 0f
         hudSyncTimer = 0f
         bossFireBreathCooldown = 0f
         hqGuardSpawnTimer = 0f
@@ -863,7 +881,7 @@ class GameEngine(
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 }
             }
             BossEncounterState.BOSS_ACTIVE -> {
@@ -906,7 +924,7 @@ class GameEngine(
                     activeEndlessBossType = null
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 }
             }
         }
@@ -914,6 +932,7 @@ class GameEngine(
         camera.x = player.pos.x
         camera.y = player.pos.y + Camera3D.DEFAULT_FOLLOW_Y
         camera.z = Camera3D.DEFAULT_FOLLOW_Z
+        camera.resetZoom()
         threatAlert = ThreatAlert(
             "RESUMED ${selectedEmpire.name} WAVE $currentWave // $endlessTotalRegularKills / $EMPIRE_ENDLESS_CHALLENGE_TARGET",
             Color(0xFF00E676),
@@ -955,12 +974,16 @@ class GameEngine(
                 return
             }
             if (bossEncounterState == BossEncounterState.NORMAL_WAVE) {
-                spawnEndlessWaveGroup(maxGroupSize = 2)
+                spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
             }
         } else {
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, -11.5f, 28f)
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, 11.5f, 32f)
-            spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, 0f, 44f)
+            // Standard 5-ship enemy tactical formation: 2 far-left, 2 far-right, 1 center
+            val anchorY = 30f
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[0], anchorY + FORMATION_SLOT_OFFSETS_Y[0], alerted = true, formationSlot = 0)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[1], anchorY + FORMATION_SLOT_OFFSETS_Y[1], alerted = true, formationSlot = 1)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[2], anchorY + FORMATION_SLOT_OFFSETS_Y[2], alerted = true, formationSlot = 2)
+            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[3], anchorY + FORMATION_SLOT_OFFSETS_Y[3], alerted = true, formationSlot = 3)
+            spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, FORMATION_SLOT_OFFSETS_X[4], anchorY + 12f, alerted = true, formationSlot = 4)
             audioSystem?.playRadioEnemyDetection()
         }
     }
@@ -973,6 +996,7 @@ class GameEngine(
 
     private fun updateStep(safeDelta: Float) {
         gameTime += safeDelta
+        squadronPhaseClock += safeDelta
         missionProgress = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             (waveEnemiesDefeated.toFloat() / waveTotalEnemies.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
         } else {
@@ -1252,12 +1276,26 @@ class GameEngine(
         player.invulnerableTimer = kotlin.math.max(player.invulnerableTimer, 1.2f)
 
         bullets.removeAll { !it.isPlayer && (it.pos - player.pos).length() < 28f }
-        missiles.removeAll { it.isEnemy && (it.pos - player.pos).length() < 32f }
+        rockets.removeAll {
+            val intercepted = it.isEnemy && (it.pos - player.pos).length() < 32f
+            if (intercepted) {
+                createExplosion(it.pos, Color(0xFF00E5FF), count = 8, speed = 7f)
+            }
+            intercepted
+        }
+        missiles.removeAll {
+            val intercepted = it.isEnemy && (it.pos - player.pos).length() < 32f
+            if (intercepted) {
+                createExplosion(it.pos, Color(0xFF00E5FF), count = 8, speed = 7f)
+            }
+            intercepted
+        }
 
         // Disrupt nearby aerial threats
         for (enemy in enemies) {
             if ((enemy.pos - player.pos).length() < 26f) {
                 enemy.attackTimer = -1.5f
+                enemy.rocketAttackTimer = (enemy.rocketAttackTimer - 1.5f).coerceAtLeast(0f)
                 enemy.hitFlashTimer = 0.2f
             }
         }
@@ -1366,7 +1404,7 @@ class GameEngine(
 
     /**
      * Manual Unlimited Multiple Rocket Launcher (MRL): Fires strictly on manual press with zero
-     * cooldown blocking and zero ammunition depletion.
+     * cooldown blocking and zero ammunition depletion. Launches 4 homing rockets distributed across live threats.
      */
     fun launchRocketBarrage() {
         if (isPaused || isGameOver || isVictory) return
@@ -1376,15 +1414,42 @@ class GameEngine(
         camera.screenShake = 2.0f
         audioSystem?.playRocketLaunch()
 
+        // Acquire priority homing targets (active boss, locked target, and nearest forward aerial threats)
+        val homingTargets = mutableListOf<String>()
+        activeBoss?.let { homingTargets.add(it.id) }
+        player.lockedTargetId?.let { lockedId ->
+            if (!homingTargets.contains(lockedId) && enemies.any { it.id == lockedId }) {
+                homingTargets.add(lockedId)
+            }
+        }
+        val nearestForwardEnemies = enemies
+            .filter { it.pos.y >= player.pos.y - 6f }
+            .sortedBy { (it.pos - player.pos).length() }
+        for (enemy in nearestForwardEnemies) {
+            if (!homingTargets.contains(enemy.id)) {
+                homingTargets.add(enemy.id)
+            }
+        }
+
         val spreads = listOf(-3.0f, -1.0f, 1.0f, 3.0f)
-        for (spread in spreads) {
+        for ((idx, spread) in spreads.withIndex()) {
             val podOffset = Vector3D(player.pos.x + (spread * 0.9f), player.pos.y + 2.8f, player.pos.z - 0.2f)
+            val assignedTargetId = if (homingTargets.isNotEmpty()) {
+                homingTargets[idx % homingTargets.size]
+            } else {
+                null
+            }
             val rocket = RocketCluster(
                 id = UUID.randomUUID().toString(),
                 pos = podOffset,
                 velocity = Vector3D(spread * 1.5f, 26.0f, 0f),
                 damage = player.rocketDamage,
-                splashRadius = 4.5f
+                splashRadius = 4.5f,
+                life = 3.0f,
+                targetId = assignedTargetId,
+                isEnemy = false,
+                homingTurnRate = 5.6f,
+                maxSpeed = 46f
             )
             addRocket(rocket)
             createExplosion(podOffset, Color(0xFFFFD600), count = 4, speed = 3f)
@@ -1440,7 +1505,7 @@ class GameEngine(
                 enemySpawnTimer -= delta
                 if (enemySpawnTimer <= 0f) {
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.35f)).coerceAtLeast(0.30f)
-                    spawnEndlessWaveGroup(maxGroupSize = 3)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 }
             }
         } else {
@@ -1460,6 +1525,8 @@ class GameEngine(
             val enemy = it.next()
             enemy.strafePhase += delta
             if (enemy.hitFlashTimer > 0f) enemy.hitFlashTimer = (enemy.hitFlashTimer - delta).coerceAtLeast(0f)
+            if (enemy.dodgeTimer > 0f) enemy.dodgeTimer = (enemy.dodgeTimer - delta).coerceAtLeast(0f)
+            if (enemy.evadeCooldownTimer > 0f) enemy.evadeCooldownTimer = (enemy.evadeCooldownTimer - delta).coerceAtLeast(0f)
 
             val dx = player.pos.x - enemy.pos.x
             val dy = player.pos.y - enemy.pos.y
@@ -1468,6 +1535,31 @@ class GameEngine(
             // Trigger alertness as soon as player approaches territory
             if (!enemy.isAlerted && distToPlayer < 58f) {
                 enemy.isAlerted = true
+            }
+
+            // Airborne Evasive Movement: jink perpendicularly away from approaching player rockets or missiles
+            if (!enemy.isGroundUnit) {
+                var incomingThreatX: Float? = null
+                for (r in rockets) {
+                    if (!r.isEnemy && r.pos.y < enemy.pos.y + 4f && (r.pos - enemy.pos).length() < 19f) {
+                        incomingThreatX = r.pos.x
+                        break
+                    }
+                }
+                if (incomingThreatX == null) {
+                    for (m in missiles) {
+                        if (!m.isEnemy && m.pos.y < enemy.pos.y + 4f && (m.pos - enemy.pos).length() < 21f) {
+                            incomingThreatX = m.pos.x
+                            break
+                        }
+                    }
+                }
+                if (incomingThreatX != null && enemy.dodgeTimer <= 0f && enemy.evadeCooldownTimer <= 0f) {
+                    enemy.dodgeTimer = 0.55f
+                    enemy.evadeCooldownTimer = 2.6f
+                    enemy.evadeDir = if (incomingThreatX >= enemy.pos.x) -1f else 1f
+                    createExplosion(enemy.pos, Color(0xFF00E5FF), count = 4, speed = 4f)
+                }
             }
 
             // Predictive lead aim scales with difficulty
@@ -1480,68 +1572,158 @@ class GameEngine(
             val aimToPlayer = (predictedTarget - enemy.pos).normalized()
             val alertBoost = if (enemy.isAlerted) speedScale else 1.0f
 
+            // Coordinated squadron repositioning: cycle flanking pinch & depth rotation
+            val slot = if (enemy.formationSlot in 0 until FORMATION_SLOT_COUNT) {
+                enemy.formationSlot
+            } else {
+                aircraftSlotIndex(enemy) % FORMATION_SLOT_COUNT
+            }
+            enemy.repositionTimer += delta
+            val repositionPeriod = 2.4f + (slot % 3) * 0.45f
+            if (enemy.repositionTimer >= repositionPeriod) {
+                enemy.repositionTimer = 0f
+                val phaseStep = ((squadronPhaseClock * 0.8f).toInt() + slot) % 3
+                enemy.repositionOffsetX = when (slot) {
+                    0 -> if (phaseStep == 0) 4.0f else if (phaseStep == 1) -4.0f else 0f
+                    1 -> if (phaseStep == 0) 3.0f else if (phaseStep == 1) -3.0f else 0f
+                    2 -> if (phaseStep == 0) -4.0f else if (phaseStep == 1) 4.0f else 0f
+                    3 -> if (phaseStep == 0) -3.0f else if (phaseStep == 1) 3.0f else 0f
+                    else -> if (phaseStep == 0) -5.0f else if (phaseStep == 1) 5.0f else 0f
+                }
+                enemy.repositionOffsetY = when (slot) {
+                    0, 2 -> if (phaseStep == 1) 3.0f else if (phaseStep == 2) -2.0f else 0f
+                    1, 3 -> if (phaseStep == 0) -1.0f else 4.0f
+                    else -> if (phaseStep == 2) -3.0f else 5.0f
+                }
+            }
+            val squadronAttackBoost = if (sin(squadronPhaseClock * 2.1f + slot * 0.75f) > -0.2f) 1.0f else 0.65f
+
             when (enemy.category) {
                 EnemyCategory.ATTACK_HELICOPTER -> {
                     enemy.rotorAngle = (enemy.rotorAngle + 35.0f * delta) % (kotlin.math.PI.toFloat() * 2f)
                     enemy.turretAngle = atan2(dx, dy)
-                    val slotIdx = aircraftSlotIndex(enemy)
-                    val tier = slotIdx / 2
-                    val side = if (slotIdx % 2 == 0) -1f else 1f
-                    val laneOffsetX = side * (12.0f + (tier % 2) * 12.0f)
-                    val rowOffsetY = tier * 7.0f
+                    val tier = aircraftSlotIndex(enemy) / FORMATION_SLOT_COUNT
+                    val baseLaneOffsetX = when (slot) {
+                        0 -> -32.0f
+                        1 -> -19.0f
+                        2 -> 32.0f
+                        3 -> 19.0f
+                        else -> 0.0f
+                    }
+                    val baseRowOffsetY = when (slot) {
+                        0, 2 -> 0f
+                        1, 3 -> 13f
+                        else -> 4f
+                    } + tier * 8.0f
                     computeAircraftSeparation(enemy)
 
-                    val desiredY = player.pos.y + 21.0f + rowOffsetY
+                    val pinchWave = sin(squadronPhaseClock * 1.15f + slot * 0.6f) * 2.4f
+                    val desiredY = player.pos.y + 21.0f + baseRowOffsetY + enemy.repositionOffsetY
                     val yDiff = desiredY - enemy.pos.y
-                    val targetVy = ((yDiff * 1.45f) + sepOutY).coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
-                    val turnWave = sin(enemy.strafePhase * 1.4f) * 3.2f
-                    val desiredX = (player.pos.x + laneOffsetX + turnWave).coerceIn(minX + 5f, maxX - 5f)
-                    val targetVx = (((desiredX - enemy.pos.x) * 1.85f) + sepOutX).coerceIn(-7.5f * alertBoost, 7.5f * alertBoost)
-                    val steer = 1f - kotlin.math.exp(-6.0f * delta)
+                    val targetVy = ((yDiff * 1.35f) + (sepOutY * 1.35f)).coerceIn(-10.0f * alertBoost, 10.0f * alertBoost)
+                    val turnWave = sin(enemy.strafePhase * 1.4f) * 2.0f
+                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 16.5f else 0f
+                    val desiredX = (player.pos.x + baseLaneOffsetX + enemy.repositionOffsetX + pinchWave + turnWave)
+                        .coerceIn(minX + 5f, maxX - 5f)
+                    val targetVx = (((desiredX - enemy.pos.x) * 1.55f) + evadeBurstX + (sepOutX * 1.35f))
+                        .coerceIn(-13.5f * alertBoost, 13.5f * alertBoost)
+                    val steer = 1f - kotlin.math.exp(-6.5f * delta)
                     enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
                     enemy.velocity.y += (targetVy - enemy.velocity.y) * steer
 
+                    val desiredZ = (9.5f + (if (enemy.dodgeTimer > 0f) enemy.evadeDir * 1.3f else sin(enemy.strafePhase * 1.5f + slot) * 0.45f))
+                        .coerceIn(8.4f, 12.6f)
+                    enemy.pos.z += (desiredZ - enemy.pos.z) * (1f - kotlin.math.exp(-5.0f * delta))
                     enemy.pos.y += enemy.velocity.y * delta
                     enemy.pos.x = (enemy.pos.x + enemy.velocity.x * delta).coerceIn(minX + 4f, maxX - 4f)
 
-                    enemy.attackTimer += delta
-                    if (!peacefulPhase && enemy.attackTimer >= 1.4f * fireRateScale && distToPlayer < 48f && enemy.pos.y > player.pos.y - 6f) {
+                    enemy.attackTimer += delta * squadronAttackBoost
+                    enemy.rocketAttackTimer += delta
+                    if (!peacefulPhase && enemy.attackTimer >= 1.35f * fireRateScale && distToPlayer < 48f && enemy.pos.y > player.pos.y - 6f) {
                         enemy.attackTimer = 0f
-                        addBullet(TracerBullet(enemy.pos.copy(z = enemy.pos.z - 0.2f), aimToPlayer * (28.0f * speedScale), damage = 12f * dmgMult, isPlayer = false))
-                        if (diff > 0.35f || Math.random() < 0.4) {
-                            addBullet(TracerBullet(Vector3D(enemy.pos.x - 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
-                            addBullet(TracerBullet(Vector3D(enemy.pos.x + 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
+                        addBullet(obtainBullet(enemy.pos.copy(z = enemy.pos.z - 0.2f), aimToPlayer * (28.0f * speedScale), damage = 12f * dmgMult, isPlayer = false))
+                        if (diff > 0.35f || slot == 4 || Math.random() < 0.4) {
+                            addBullet(obtainBullet(Vector3D(enemy.pos.x - 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
+                            addBullet(obtainBullet(Vector3D(enemy.pos.x + 0.9f, enemy.pos.y, enemy.pos.z), aimToPlayer * 26.0f, damage = 14f * dmgMult, isPlayer = false))
                         }
+                        audioSystem?.playRadioIncomingAttack()
+                    }
+                    // Coordinated Enemy Homing Rocket launch
+                    if (!peacefulPhase && enemy.rocketAttackTimer >= 3.6f * fireRateScale && distToPlayer in 12f..52f && enemy.pos.y > player.pos.y + 5f) {
+                        enemy.rocketAttackTimer = 0f
+                        val flankSign = if (enemy.pos.x <= player.pos.x) -1f else 1f
+                        addRocket(
+                            RocketCluster(
+                                id = UUID.randomUUID().toString(),
+                                pos = enemy.pos.copy(z = enemy.pos.z - 0.3f),
+                                velocity = Vector3D(flankSign * 4.5f, -19.0f, 0f),
+                                damage = 20f * dmgMult,
+                                splashRadius = 3.2f,
+                                life = 3.1f,
+                                targetId = "PLAYER",
+                                isEnemy = true,
+                                homingTurnRate = 4.0f,
+                                maxSpeed = 33f * speedScale
+                            )
+                        )
+                        createExplosion(enemy.pos.copy(z = enemy.pos.z - 0.3f), Color(0xFFFF1744), count = 4, speed = 4f)
                         audioSystem?.playRadioIncomingAttack()
                     }
                 }
 
                 EnemyCategory.FIGHTER_AIRCRAFT -> {
                     val fighterIdx = aircraftSlotIndex(enemy)
-                    val fSide = if (fighterIdx % 2 == 0) -1f else 1f
-                    val fTier = (fighterIdx / 2) % 3
-                    val laneOffsetX = fSide * (11.0f + fTier * 11.0f)
+                    val laneOffsetX = when (slot) {
+                        0 -> -28.0f
+                        1 -> -16.0f
+                        2 -> 28.0f
+                        3 -> 16.0f
+                        else -> 0.0f
+                    }
                     computeAircraftSeparation(enemy)
 
-                    val laneTargetX = (player.pos.x + laneOffsetX + cos(enemy.strafePhase * 2.0f + fighterIdx * 0.8f) * 3.0f)
+                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 15.0f else 0f
+                    val sweepArcX = cos(enemy.strafePhase * 2.1f + slot * 0.9f) * 5.2f
+                    val laneTargetX = (player.pos.x + laneOffsetX + enemy.repositionOffsetX * 0.6f + sweepArcX)
                         .coerceIn(minX + 5f, maxX - 5f)
-                    val targetVx = if (enemy.pos.y > player.pos.y + 10f) {
-                        (((laneTargetX - enemy.pos.x) * 1.4f) + sepOutX).coerceIn(-12f, 12f)
+                    val targetVx = if (enemy.pos.y > player.pos.y + 8f) {
+                        (((laneTargetX - enemy.pos.x) * 1.45f) + evadeBurstX + sepOutX).coerceIn(-14f, 14f)
                     } else {
-                        (cos(enemy.strafePhase * 2.4f + fighterIdx * 0.8f) * 3.2f + sepOutX).coerceIn(-12f, 12f)
+                        (cos(enemy.strafePhase * 2.4f + fighterIdx * 0.8f) * 3.8f + evadeBurstX + sepOutX).coerceIn(-14f, 14f)
                     }
-                    val steer = 1f - kotlin.math.exp(-5.0f * delta)
+                    val steer = 1f - kotlin.math.exp(-5.5f * delta)
                     enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
 
+                    val desiredZ = (9.5f + (if (enemy.dodgeTimer > 0f) enemy.evadeDir * 1.5f else sin(enemy.strafePhase * 2.2f + slot) * 0.5f))
+                        .coerceIn(8.4f, 13.0f)
+                    enemy.pos.z += (desiredZ - enemy.pos.z) * (1f - kotlin.math.exp(-5.0f * delta))
                     enemy.pos.y += (enemy.velocity.y * speedScale + sepOutY.coerceIn(-4.5f, 4.5f)) * delta
                     enemy.pos.x = (enemy.pos.x + enemy.velocity.x * delta).coerceIn(minX + 3f, maxX - 3f)
                     enemy.turretAngle = atan2(dx, dy)
 
-                    enemy.attackTimer += delta
-                    if (!peacefulPhase && enemy.attackTimer >= 0.28f * fireRateScale && distToPlayer < 52f && enemy.pos.y > player.pos.y) {
+                    enemy.attackTimer += delta * squadronAttackBoost
+                    enemy.rocketAttackTimer += delta
+                    if (!peacefulPhase && enemy.attackTimer >= 0.30f * fireRateScale && distToPlayer < 52f && enemy.pos.y > player.pos.y) {
                         enemy.attackTimer = 0f
-                        addBullet(TracerBullet(enemy.pos.copy(), Vector3D(aimToPlayer.x * 12f, -42.0f, 0f), damage = 15f * dmgMult, isPlayer = false))
+                        addBullet(obtainBullet(enemy.pos.copy(), Vector3D(aimToPlayer.x * 12f, -42.0f, 0f), damage = 15f * dmgMult, isPlayer = false))
                         audioSystem?.playRadioIncomingAttack()
+                    }
+                    if (!peacefulPhase && enemy.rocketAttackTimer >= 2.8f * fireRateScale && distToPlayer in 16f..54f && enemy.pos.y > player.pos.y + 8f) {
+                        enemy.rocketAttackTimer = 0f
+                        addRocket(
+                            RocketCluster(
+                                id = UUID.randomUUID().toString(),
+                                pos = enemy.pos.copy(z = enemy.pos.z - 0.25f),
+                                velocity = Vector3D(aimToPlayer.x * 8f, -24.0f, 0f),
+                                damage = 22f * dmgMult,
+                                splashRadius = 3.2f,
+                                life = 2.9f,
+                                targetId = "PLAYER",
+                                isEnemy = true,
+                                homingTurnRate = 4.2f,
+                                maxSpeed = 36f * speedScale
+                            )
+                        )
                     }
                 }
 
@@ -1728,7 +1910,33 @@ class GameEngine(
         sepOutY = sy.coerceIn(-8.5f, 9.5f)
     }
 
-    private fun spawnSeparatedAirEnemy(category: EnemyCategory, rawX: Float, rawY: Float, alerted: Boolean): Boolean {
+    private fun nextBalancedFormationSlot(): Int {
+        var bestSlot = 0
+        var bestCount = Int.MAX_VALUE
+        for (slot in 0 until FORMATION_SLOT_COUNT) {
+            val count = enemies.count { enemy ->
+                val effectiveSlot = if (enemy.formationSlot in 0 until FORMATION_SLOT_COUNT) {
+                    enemy.formationSlot
+                } else {
+                    aircraftSlotIndex(enemy) % FORMATION_SLOT_COUNT
+                }
+                effectiveSlot == slot
+            }
+            if (count < bestCount) {
+                bestCount = count
+                bestSlot = slot
+            }
+        }
+        return bestSlot
+    }
+
+    private fun spawnSeparatedAirEnemy(
+        category: EnemyCategory,
+        rawX: Float,
+        rawY: Float,
+        alerted: Boolean,
+        formationSlot: Int = -1
+    ): Boolean {
         val candidateOffsets = floatArrayOf(0f, -12f, 12f, -24f, 24f, -36f, 36f)
         val candidateYOffsets = floatArrayOf(0f, 6f, 6f, 10f, 10f, 14f, 14f)
         var bestX = rawX.coerceIn(minX + 5f, maxX - 5f)
@@ -1768,7 +1976,8 @@ class GameEngine(
                 bestY = cy
             }
         }
-        return spawnEnemy(category, bestX, bestY, alerted = alerted)
+        val assignedSlot = if (formationSlot in 0 until FORMATION_SLOT_COUNT) formationSlot else nextBalancedFormationSlot()
+        return spawnEnemy(category, bestX, bestY, alerted = alerted, formationSlot = assignedSlot)
     }
 
     private fun nextMixedEndlessCategory(): EnemyCategory {
@@ -1781,7 +1990,7 @@ class GameEngine(
         return endlessCategoryDeck.removeFirst()
     }
 
-    private fun spawnEndlessWaveGroup(maxGroupSize: Int = 3): Int {
+    private fun spawnEndlessWaveGroup(maxGroupSize: Int = FORMATION_SLOT_COUNT): Int {
         if (gameMode != GameMode.ENDLESS_SURVIVAL ||
             bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
@@ -1805,26 +2014,16 @@ class GameEngine(
         )
         if (targetCount <= 0) return 0
 
-        val baseAnchorX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 16f))
-            .coerceIn(minX + 26f, maxX - 26f)
-        val baseAnchorY = player.pos.y + 33f + (Math.random().toFloat() * 5f)
-        val lateralOffsets = when (targetCount) {
-            1 -> floatArrayOf(0f)
-            2 -> floatArrayOf(-14f, 14f)
-            else -> floatArrayOf(0f, -15f, 15f)
-        }
-        val depthOffsets = when (targetCount) {
-            1 -> floatArrayOf(0f)
-            2 -> floatArrayOf(0f, 5f)
-            else -> floatArrayOf(0f, 7f, 7f)
-        }
+        val baseAnchorX = player.pos.x.coerceIn(minX + 42f, maxX - 42f)
+        val baseAnchorY = player.pos.y + 33f + (Math.random().toFloat() * 4f)
 
         var spawned = 0
         for (i in 0 until targetCount) {
-            val sx = (baseAnchorX + lateralOffsets[i % lateralOffsets.size]).coerceIn(minX + 5f, maxX - 5f)
-            val sy = baseAnchorY + depthOffsets[i % depthOffsets.size]
+            val slot = if (targetCount >= FORMATION_SLOT_COUNT) i % FORMATION_SLOT_COUNT else nextBalancedFormationSlot()
+            val sx = (baseAnchorX + FORMATION_SLOT_OFFSETS_X[slot]).coerceIn(minX + 5f, maxX - 5f)
+            val sy = baseAnchorY + FORMATION_SLOT_OFFSETS_Y[slot]
             val category = nextMixedEndlessCategory()
-            if (spawnSeparatedAirEnemy(category, sx, sy, alerted = true)) {
+            if (spawnSeparatedAirEnemy(category, sx, sy, alerted = true, formationSlot = slot)) {
                 waveEnemiesSpawned++
                 endlessCycleSpawned++
                 spawned++
@@ -1841,14 +2040,21 @@ class GameEngine(
     }
 
     private fun spawnProgressiveEnemy() {
-        val spawnX = (player.pos.x + ((Math.random().toFloat() - 0.5f) * 44f)).coerceIn(minX + 4f, maxX - 4f)
-        val spawnY = (player.pos.y + 34.0f + (Math.random().toFloat() * 10f)).coerceAtMost(maxY - 20f)
+        val slot = nextBalancedFormationSlot()
+        val spawnX = (player.pos.x + FORMATION_SLOT_OFFSETS_X[slot]).coerceIn(minX + 4f, maxX - 4f)
+        val spawnY = (player.pos.y + 34.0f + FORMATION_SLOT_OFFSETS_Y[slot]).coerceAtMost(maxY - 20f)
 
         val category = AIR_ONLY_ENEMY_CATEGORIES.random()
-        spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true)
+        spawnSeparatedAirEnemy(category, spawnX, spawnY, alerted = true, formationSlot = slot)
     }
 
-    private fun spawnEnemy(category: EnemyCategory, x: Float, y: Float, alerted: Boolean = false): Boolean {
+    private fun spawnEnemy(
+        category: EnemyCategory,
+        x: Float,
+        y: Float,
+        alerted: Boolean = false,
+        formationSlot: Int = -1
+    ): Boolean {
         if (category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT) {
             return false
         }
@@ -1881,6 +2087,7 @@ class GameEngine(
         val id = UUID.randomUUID().toString()
         val maxHp = category.baseHp * hpMultiplier
         val unitName = "${selectedEmpire.name} ${category.label}"
+        val resolvedSlot = if (formationSlot in 0 until FORMATION_SLOT_COUNT) formationSlot else nextBalancedFormationSlot()
         val pooled = enemyPool.removeFirstOrNull()
         val enemy = if (pooled != null) {
             pooled.reset(
@@ -1897,7 +2104,8 @@ class GameEngine(
                 scoreValue = category.scoreVal,
                 unitName = unitName,
                 isGroundUnit = isGround,
-                isAlerted = alerted
+                isAlerted = alerted,
+                formationSlot = resolvedSlot
             )
             pooled
         } else {
@@ -1912,7 +2120,8 @@ class GameEngine(
                 scoreValue = category.scoreVal,
                 unitName = unitName,
                 isGroundUnit = isGround,
-                isAlerted = alerted
+                isAlerted = alerted,
+                formationSlot = resolvedSlot
             )
         }
         enemies.add(enemy)
@@ -2039,7 +2248,7 @@ class GameEngine(
                     bossAnnouncementSubtitle = null
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
                     audioSystem?.playRadioWaveTransition()
-                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementTitle = "INITIAL EXPLORATION"
@@ -2056,7 +2265,7 @@ class GameEngine(
                     bossAnnouncementSubtitle = null
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
                     audioSystem?.playRadioWaveTransition()
-                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementTitle = "COMBAT COOLDOWN"
@@ -2117,7 +2326,7 @@ class GameEngine(
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    spawnEndlessWaveGroup(maxGroupSize = 2)
+                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementTitle = "FREE EXPLORATION"
@@ -2458,6 +2667,21 @@ class GameEngine(
                                     for (i in -2..2) {
                                         addBullet(obtainBullet(boss.pos.copy(), Vector3D(aim.x + i * 0.15f, aim.y * 0.8f, 0f) * 22f, damage = 20f, isPlayer = false, isFlakBurst = true, isBossAttack = true))
                                     }
+                                    addRocket(
+                                        RocketCluster(
+                                            id = UUID.randomUUID().toString(),
+                                            pos = boss.pos.copy(z = 9.5f),
+                                            velocity = Vector3D(0f, -18f, 0f),
+                                            damage = 28f,
+                                            splashRadius = 3.5f,
+                                            life = 3.2f,
+                                            targetId = "PLAYER",
+                                            isEnemy = true,
+                                            isBossAttack = true,
+                                            homingTurnRate = 4.2f,
+                                            maxSpeed = 35f
+                                        )
+                                    )
                                 } else {
                                     boss.currentAttackMode = BossAttackMode.SUMMON_REINFORCEMENTS
                                     spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x - 16f, boss.pos.y + 8f, alerted = true)
@@ -2499,10 +2723,10 @@ class GameEngine(
                                 if (roll < 0.5 || gameMode == GameMode.ENDLESS_SURVIVAL) {
                                     boss.currentAttackMode = BossAttackMode.MISSILE_SALVO
                                     if (leftMissileAlive) {
-                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-2f, -16f, 0f), "PLAYER", 35f, isEnemy = true, isBossAttack = true))
+                                        addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.2f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
                                     }
                                     if (rightMissileAlive) {
-                                        addMissile(GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(2f, -16f, 0f), "PLAYER", 35f, isEnemy = true, isBossAttack = true))
+                                        addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.2f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
                                     }
                                     if (gameMode == GameMode.ENDLESS_SURVIVAL && gatlingAlive) {
                                         addBullet(obtainBullet(boss.pos.copy(y = boss.pos.y - 2.5f), aim * 36f, damage = 16f, isPlayer = false, isBossAttack = true))
@@ -2638,6 +2862,7 @@ class GameEngine(
                 ebIt.remove()
             }
         }
+        rockets.removeAll { it.isEnemy }
         missiles.removeAll { it.isEnemy }
     }
 
@@ -2819,7 +3044,7 @@ class GameEngine(
             }
         }
 
-        // Rockets (Multiple Rocket Launcher)
+        // Homing Rockets (Player MRL & Enemy Homing Rockets) with turn-limited guidance and realistic overshoot miss behavior
         val rIt = rockets.iterator()
         while (rIt.hasNext()) {
             val r = rIt.next()
@@ -2827,20 +3052,78 @@ class GameEngine(
             r.smokeTrail.add(r.pos.copy())
             if (r.smokeTrail.size > 6) r.smokeTrail.removeAt(0)
 
-            r.velocity.y += 45.0f * delta
+            val targetPos: Vector3D? = if (r.isEnemy) {
+                if (player.flareActiveTimer > 0f) {
+                    r.targetId = null
+                    null
+                } else {
+                    player.pos
+                }
+            } else {
+                val bossTarget = activeBoss?.let { if (r.targetId == null || r.targetId == it.id) it.pos + it.chargeOffset else null }
+                val lockedEnemy = r.targetId?.let { tid -> enemies.find { it.id == tid }?.pos }
+                if (bossTarget != null) {
+                    bossTarget
+                } else if (lockedEnemy != null) {
+                    lockedEnemy
+                } else {
+                    val nearest = enemies
+                        .filter { it.pos.y >= r.pos.y - 6f }
+                        .minByOrNull { (it.pos - r.pos).length() }
+                    r.targetId = nearest?.id
+                    nearest?.pos
+                }
+            }
+
+            if (targetPos != null) {
+                val deltaVec = targetPos - r.pos
+                val dist = deltaVec.length()
+                val toTarget = if (dist > 0.001f) deltaVec * (1f / dist) else Vector3D(0f, if (r.isEnemy) -1f else 1f, 0f)
+                val currentDir = r.velocity.normalized()
+                val forwardDot = currentDir.x * toTarget.x + currentDir.y * toTarget.y + currentDir.z * toTarget.z
+                // Overshoot check: if rocket has flown past an evading target and is receding, release homing lock so evasion works fairly
+                if (forwardDot < -0.15f && dist > 4.2f) {
+                    r.targetId = null
+                    val speed = (r.velocity.length() + 28.0f * delta).coerceAtMost(r.maxSpeed)
+                    r.velocity = currentDir * speed
+                } else {
+                    val turnAmount = (r.homingTurnRate * delta).coerceAtMost(0.85f)
+                    val newDir = Vector3D(
+                        currentDir.x + (toTarget.x - currentDir.x) * turnAmount,
+                        currentDir.y + (toTarget.y - currentDir.y) * turnAmount,
+                        currentDir.z + (toTarget.z - currentDir.z) * turnAmount
+                    ).normalized()
+                    val speed = (r.velocity.length() + 34.0f * delta).coerceAtMost(r.maxSpeed)
+                    r.velocity = newDir * speed
+                }
+            } else {
+                val dir = r.velocity.normalized()
+                val fallbackDir = if (dir.length() > 0.01f) dir else Vector3D(0f, if (r.isEnemy) -1f else 1f, 0f)
+                val speed = (r.velocity.length() + 30.0f * delta).coerceAtMost(r.maxSpeed)
+                r.velocity = fallbackDir * speed
+            }
+
             r.pos.x += r.velocity.x * delta
             r.pos.y += r.velocity.y * delta
             r.pos.z += r.velocity.z * delta
 
-            if (r.life <= 0f || r.pos.y > maxProjY) {
+            val outOfCorridor = r.pos.y < minProjY - 15f ||
+                r.pos.y > maxProjY + 20f ||
+                kotlin.math.abs(r.pos.x - player.pos.x) > 95f
+            if (r.life <= 0f || outOfCorridor) {
                 if (r.life <= 0f) {
-                    createExplosion(r.pos, Color(0xFFFF6D00), count = 12, speed = 8f)
+                    val expColor = when {
+                        r.isBossAttack -> Color(0xFFD500F9)
+                        r.isEnemy -> Color(0xFFFF1744)
+                        else -> Color(0xFFFF6D00)
+                    }
+                    createExplosion(r.pos, expColor, count = 12, speed = 8f)
                 }
                 rIt.remove()
             }
         }
 
-        // Missiles with target tracking
+        // Missiles with target tracking, flare defeat, and overshoot miss physics
         val mIt = missiles.iterator()
         while (mIt.hasNext()) {
             val m = mIt.next()
@@ -2849,25 +3132,41 @@ class GameEngine(
             if (m.smokeTrail.size > 8) m.smokeTrail.removeAt(0)
 
             val targetPos = if (m.isEnemy) {
-                player.pos
+                if (player.flareActiveTimer > 0f) {
+                    m.targetId = null
+                    null
+                } else {
+                    player.pos
+                }
             } else {
-                activeBoss?.pos ?: enemies.find { it.id == m.targetId }?.pos
+                activeBoss?.let { it.pos + it.chargeOffset } ?: enemies.find { it.id == m.targetId }?.pos
             }
 
             if (targetPos != null) {
-                val toTarget = (targetPos - m.pos).normalized()
+                val deltaVec = targetPos - m.pos
+                val dist = deltaVec.length()
+                val toTarget = if (dist > 0.001f) deltaVec * (1f / dist) else Vector3D(0f, if (m.isEnemy) -1f else 1f, 0f)
                 val currentDir = m.velocity.normalized()
-                val turnRate = (6.0f * delta).coerceAtMost(1.0f)
-                val newDir = Vector3D(
-                    currentDir.x + (toTarget.x - currentDir.x) * turnRate,
-                    currentDir.y + (toTarget.y - currentDir.y) * turnRate,
-                    currentDir.z + (toTarget.z - currentDir.z) * turnRate
-                ).normalized()
-                val speed = (m.velocity.length() + 38f * delta).coerceAtMost(62f)
-                m.velocity = newDir * speed
+                val forwardDot = currentDir.x * toTarget.x + currentDir.y * toTarget.y + currentDir.z * toTarget.z
+                if (forwardDot < -0.20f && dist > 5.0f) {
+                    m.targetId = null
+                    val speed = (m.velocity.length() + 26f * delta).coerceAtMost(58f)
+                    m.velocity = currentDir * speed
+                } else {
+                    val turnRate = (6.0f * delta).coerceAtMost(1.0f)
+                    val newDir = Vector3D(
+                        currentDir.x + (toTarget.x - currentDir.x) * turnRate,
+                        currentDir.y + (toTarget.y - currentDir.y) * turnRate,
+                        currentDir.z + (toTarget.z - currentDir.z) * turnRate
+                    ).normalized()
+                    val speed = (m.velocity.length() + 38f * delta).coerceAtMost(62f)
+                    m.velocity = newDir * speed
+                }
             } else {
+                val dir = m.velocity.normalized()
+                val fallbackDir = if (dir.length() > 0.01f) dir else Vector3D(0f, if (m.isEnemy) -1f else 1f, 0f)
                 val speed = (m.velocity.length() + 25f * delta).coerceAtMost(55f)
-                m.velocity.y = if (m.isEnemy) -speed else speed
+                m.velocity = fallbackDir * speed
             }
 
             m.pos.x += m.velocity.x * delta
@@ -2876,7 +3175,8 @@ class GameEngine(
 
             if (m.life <= 0f || m.pos.y < minProjY - 15f || m.pos.y > maxProjY + 25f) {
                 if (m.life <= 0f) {
-                    createExplosion(m.pos, Color(0xFFFF3D00), count = 16, speed = 9f)
+                    val expColor = if (m.isBossAttack) Color(0xFFD500F9) else Color(0xFFFF3D00)
+                    createExplosion(m.pos, expColor, count = 16, speed = 9f)
                 }
                 mIt.remove()
             }
@@ -2964,62 +3264,76 @@ class GameEngine(
             }
         }
 
-        // 2. Rockets (MRL) vs Enemies & Boss
+        // 2. Homing Rockets (Player MRL vs Enemies/Boss & Enemy/Boss Rockets vs Player)
         val rIt = rockets.iterator()
         while (rIt.hasNext()) {
             val r = rIt.next()
             var exploded = false
 
-            // Boss check (2 hits per rocket, explosive armor mitigation prevents instant boss melts)
-            if (applyDamageToBoss(r.damage * 0.72f, r.pos, discreteHits = 2)) {
-                exploded = true
-            }
-
-            if (!exploded) {
-                // Barracks splash check (8 hits per rocket)
-                for (barracks in allBarracks) {
-                    if (!barracks.isDestroyed && (r.pos - barracks.pos).length() < r.splashRadius + 2.0f) {
-                        damageBarracks(barracks, 8f)
-                        exploded = true
-                        break
-                    }
+            if (!r.isEnemy) {
+                // Player rocket vs Boss check (2 hits per rocket, explosive armor mitigation prevents instant boss melts)
+                if (applyDamageToBoss(r.damage * 0.72f, r.pos, discreteHits = 2)) {
+                    exploded = true
                 }
-            }
 
-            if (!exploded) {
-                // HQ splash check (12 hits per rocket)
-                enemyHeadquarters?.let { hq ->
-                    if (hq.isUnlocked && hq.isBossDefeated && !hq.isDestroyed && (r.pos - hq.pos).length() < r.splashRadius + 5.0f) {
-                        if (hq.takeHitDamage(12)) destroyHeadquarters()
-                        exploded = true
-                    }
-                }
-            }
-
-            if (!exploded) {
-                for (enemy in enemies) {
-                    val directDist = maxOf(r.splashRadius, enemyHitRadius(enemy.category) + 1.5f)
-                    if ((r.pos - enemy.pos).length() < directDist) {
-                        enemy.health -= r.damage
-                        enemy.isAlerted = true
-                        enemy.hitFlashTimer = 0.18f
-                        exploded = true
-                        for (other in enemies) {
-                            if (other.id != enemy.id && (other.pos - r.pos).length() < r.splashRadius + 3.5f) {
-                                other.health -= r.damage * 0.6f
-                                other.isAlerted = true
-                            }
+                if (!exploded) {
+                    // Barracks splash check (8 hits per rocket)
+                    for (barracks in allBarracks) {
+                        if (!barracks.isDestroyed && (r.pos - barracks.pos).length() < r.splashRadius + 2.0f) {
+                            damageBarracks(barracks, 8f)
+                            exploded = true
+                            break
                         }
-                        break
                     }
                 }
-            }
 
-            if (exploded) {
-                createExplosion(r.pos, Color(0xFFFF6D00), count = 16, speed = 10f)
-                audioSystem?.playExplosion()
-                camera.screenShake = 2.2f
-                rIt.remove()
+                if (!exploded) {
+                    // HQ splash check (12 hits per rocket)
+                    enemyHeadquarters?.let { hq ->
+                        if (hq.isUnlocked && hq.isBossDefeated && !hq.isDestroyed && (r.pos - hq.pos).length() < r.splashRadius + 5.0f) {
+                            if (hq.takeHitDamage(12)) destroyHeadquarters()
+                            exploded = true
+                        }
+                    }
+                }
+
+                if (!exploded) {
+                    for (enemy in enemies) {
+                        val directDist = maxOf(r.splashRadius, enemyHitRadius(enemy.category) + 1.5f)
+                        if ((r.pos - enemy.pos).length() < directDist) {
+                            enemy.health -= r.damage
+                            enemy.isAlerted = true
+                            enemy.hitFlashTimer = 0.18f
+                            exploded = true
+                            for (other in enemies) {
+                                if (other.id != enemy.id && (other.pos - r.pos).length() < r.splashRadius + 3.5f) {
+                                    other.health -= r.damage * 0.6f
+                                    other.isAlerted = true
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+
+                if (exploded) {
+                    createExplosion(r.pos, Color(0xFFFF6D00), count = 16, speed = 10f)
+                    audioSystem?.playExplosion()
+                    camera.screenShake = 2.2f
+                    rIt.remove()
+                }
+            } else {
+                if (isEndlessPeacefulPhase()) {
+                    createExplosion(r.pos, Color(0xFF00E5FF), count = 6, speed = 5f)
+                    rIt.remove()
+                } else if ((r.pos - player.pos).length() < 2.9f) {
+                    applyPlayerIncomingDamage(rawDamage = r.damage, hitWeight = 1)
+                    val expColor = if (r.isBossAttack) Color(0xFFD500F9) else Color(0xFFFF1744)
+                    createExplosion(r.pos, expColor, count = 18, speed = 10f)
+                    audioSystem?.playExplosion()
+                    camera.screenShake = 2.8f
+                    rIt.remove()
+                }
             }
         }
 
@@ -3548,7 +3862,8 @@ class GameEngine(
             bossEncounterState = bossEncounterState,
             activeEndlessBossType = activeEndlessBossType,
             bossAnnouncementTitle = bossAnnouncementTitle,
-            bossAnnouncementSubtitle = bossAnnouncementSubtitle
+            bossAnnouncementSubtitle = bossAnnouncementSubtitle,
+            cameraZoom = camera.zoom
         )
     }
 

@@ -194,15 +194,32 @@ class EndlessBossChallengeTest {
         }
         assertEquals(BossEncounterState.INITIAL_EXPLORATION, engine.bossEncounterState)
 
-        // Advance final 0.1s -> reaches 15.0s -> transitions to Wave 1 (25 total) with small organized burst
+        // Advance final 0.1s -> reaches 15.0s -> transitions to Wave 1 (5 total) in 5-ship (2-2-1) formation
         engine.update(0.10f)
         assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
         val initialCount = engine.enemies.size
-        assertTrue("Initial burst must stay small (was $initialCount)", initialCount in 1..3)
-        assertTrue("Must never spawn 25 or 100 enemies at once", initialCount < 10)
+        assertTrue("Initial Wave 1 burst must stay compact (was $initialCount)", initialCount in 1..5)
+        assertTrue("Must never spawn 10+ or 100 enemies at once", initialCount < 10)
 
-        val counts = mutableListOf(initialCount)
+        // Advance to Wave 2 (10 enemies total with maxActive = 8) across the 0.4s wave transition delay to verify 5 -> 8 growth
+        for (e in engine.enemies) e.health = 0f
+        engine.player.invulnerableTimer = 1.0f
+        engine.update(0.10f)
+        var wave2WaitGuard = 0
+        while (engine.enemies.isEmpty() && wave2WaitGuard < 20) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+            wave2WaitGuard++
+        }
+        assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+        assertEquals(2, engine.currentWave)
+        assertEquals(10, engine.waveTotalEnemies)
+        val wave2InitialCount = engine.enemies.size
+        assertTrue("Wave 2 initial formation must stay compact (was $wave2InitialCount)", wave2InitialCount in 1..5)
+
+        val counts = mutableListOf(wave2InitialCount)
         repeat(8) {
+            engine.player.invulnerableTimer = 1.0f
             engine.update(0.35f)
             counts.add(engine.enemies.size)
             assertTrue(
@@ -211,7 +228,7 @@ class EndlessBossChallengeTest {
                     engine.enemies.size <= engine.endlessMaxActiveEnemies
             )
         }
-        assertTrue("Sequential timer should spawn additional enemies over time", counts.max() > initialCount)
+        assertTrue("Sequential timer should spawn additional enemies over time (counts=$counts)", counts.max() > wave2InitialCount)
     }
 
     @Test
@@ -532,16 +549,20 @@ class EndlessBossChallengeTest {
         engine.player.isAutoFiring = true
 
         // Run 2 full 100-kill + boss cycles (200 regular kills + 2 boss fights)
+        var maxObservedEnemyPoolSize = 0
         for (cycle in 1..2) {
             advanceRegularKillsTo(engine, cycle * 100)
+            maxObservedEnemyPoolSize = maxOf(maxObservedEnemyPoolSize, engine.enemyPoolSize)
             stepUntilBossActive(engine)
             defeatActiveBossAndResumeNextCycle(engine)
         }
 
         assertTrue("Bullets must stay bounded (${engine.bullets.size})", engine.bullets.size <= GameEngine.MAX_BULLETS)
+        assertTrue("Rockets must stay bounded (${engine.rockets.size})", engine.rockets.size <= GameEngine.MAX_ROCKETS)
+        assertTrue("Missiles must stay bounded (${engine.missiles.size})", engine.missiles.size <= GameEngine.MAX_MISSILES)
         assertTrue("Particles must stay bounded (${engine.particles.size})", engine.particles.size <= GameEngine.MAX_PARTICLES)
         assertTrue("Active enemies must stay bounded (${engine.enemies.size})", engine.enemies.size <= engine.endlessMaxActiveEnemies)
-        assertTrue("Enemy pool should recycle defeated enemies", engine.enemyPoolSize > 0)
+        assertTrue("Enemy pool should recycle defeated enemies (maxObserved=$maxObservedEnemyPoolSize)", maxObservedEnemyPoolSize > 0)
         assertTrue("Particle pool should recycle expired explosion particles", engine.particlePoolSize > 0)
     }
 
@@ -834,12 +855,12 @@ class EndlessBossChallengeTest {
             assertEquals(initialShield, engine.player.shield, 0.01f)
             assertEquals(initialHearts, engine.player.hearts)
 
-            // Step final 0.10s -> 15.0s elapsed -> enters Wave 1 (5 enemies)
+            // Step final 0.10s -> 15.0s elapsed -> enters Wave 1 (5 enemies in 2-2-1 formation)
             engine.update(0.10f)
             assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
             assertEquals(1, engine.currentWave)
             assertEquals(5, engine.waveTotalEnemies)
-            assertTrue("$empire Wave 1 must spawn organized initial aircraft group", engine.enemies.size in 1..3)
+            assertTrue("$empire Wave 1 must spawn 5-ship initial aircraft formation", engine.enemies.size in 1..5)
 
             val cycleSequence = listOf(5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 5)
             assertEquals(100, cycleSequence.sum())

@@ -319,7 +319,12 @@ data class RocketCluster(
     val damage: Float = 42f,
     val splashRadius: Float = 4.5f,
     var life: Float = 2.8f,
-    val smokeTrail: MutableList<Vector3D> = mutableListOf()
+    val smokeTrail: MutableList<Vector3D> = mutableListOf(),
+    var targetId: String? = null,
+    val isEnemy: Boolean = false,
+    val isBossAttack: Boolean = false,
+    val homingTurnRate: Float = 5.4f,
+    val maxSpeed: Float = 44f
 )
 
 data class GuidedMissile(
@@ -351,7 +356,14 @@ data class EnemyTarget(
     var rotorAngle: Float = 0f,
     var isAlerted: Boolean = false,
     var hitFlashTimer: Float = 0f,
-    var dodgeTimer: Float = 0f
+    var dodgeTimer: Float = 0f,
+    var formationSlot: Int = -1,
+    var evadeDir: Float = 1f,
+    var evadeCooldownTimer: Float = 0f,
+    var repositionTimer: Float = 0f,
+    var repositionOffsetX: Float = 0f,
+    var repositionOffsetY: Float = 0f,
+    var rocketAttackTimer: Float = 0f
 ) {
     fun reset(
         id: String,
@@ -367,7 +379,8 @@ data class EnemyTarget(
         scoreValue: Int,
         unitName: String,
         isGroundUnit: Boolean,
-        isAlerted: Boolean
+        isAlerted: Boolean,
+        formationSlot: Int = -1
     ) {
         this.id = id
         this.empire = empire
@@ -390,6 +403,13 @@ data class EnemyTarget(
         this.isAlerted = isAlerted
         this.hitFlashTimer = 0f
         this.dodgeTimer = 0f
+        this.formationSlot = formationSlot
+        this.evadeDir = 1f
+        this.evadeCooldownTimer = 0f
+        this.repositionTimer = 0f
+        this.repositionOffsetX = 0f
+        this.repositionOffsetY = 0f
+        this.rocketAttackTimer = 0f
     }
 }
 

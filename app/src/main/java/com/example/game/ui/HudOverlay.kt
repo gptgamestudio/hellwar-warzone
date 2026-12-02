@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -213,18 +217,52 @@ fun HudOverlay(
             )
         }
 
+        // PERMANENT LEFT-SIDE ZOOM OUT & RIGHT-SIDE ZOOM IN BUTTONS (fixed HUD controls)
+        val controlsEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory
+        val zoomBottomClearance = joystickSize + if (compactVertical) 18.dp else 24.dp
+        TacticalZoomControlButton(
+            label = stringResource(com.example.R.string.hud_zoom_out),
+            contentDesc = stringResource(com.example.R.string.hud_zoom_out_desc),
+            icon = Icons.Default.ZoomOut,
+            isEnabled = controlsEnabled,
+            isAtLimit = hudState.cameraZoom <= com.example.game.engine.Camera3D.MIN_ZOOM + 0.005f,
+            onClick = {
+                pulseHaptic()
+                engine.zoomOut()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, bottom = zoomBottomClearance)
+                .testTag("zoom_out_button")
+        )
+
+        TacticalZoomControlButton(
+            label = stringResource(com.example.R.string.hud_zoom_in),
+            contentDesc = stringResource(com.example.R.string.hud_zoom_in_desc),
+            icon = Icons.Default.ZoomIn,
+            isEnabled = controlsEnabled,
+            isAtLimit = hudState.cameraZoom >= com.example.game.engine.Camera3D.MAX_ZOOM - 0.005f,
+            onClick = {
+                pulseHaptic()
+                engine.zoomIn()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = zoomBottomClearance)
+                .testTag("zoom_in_button")
+        )
+
         // LOWER-LEFT: Single Compact Circular 360-Degree Virtual Joystick
         VirtualCircularJoystick(
             engine = engine,
             sizeDp = joystickSize,
-            isEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory,
+            isEnabled = controlsEnabled,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, bottom = if (compactVertical) 10.dp else 14.dp)
         )
 
         // LOWER-RIGHT: Side-by-Side Circular Weapon Controls (Normal Bullet Fire Left, Manual Unlimited Rocket Right)
-        val controlsEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -316,6 +354,62 @@ fun HudOverlay(
                 onClaimSupplyBonus = onClaimDebriefAdBonus,
                 onRestart = onRestartSortie,
                 onReturnToHangar = onReturnToMenu
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalZoomControlButton(
+    label: String,
+    contentDesc: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isEnabled: Boolean,
+    isAtLimit: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = when {
+        !isEnabled -> Color(0x44287D9C)
+        isAtLimit -> AmberWarning.copy(alpha = 0.7f)
+        else -> CyberCyan.copy(alpha = 0.85f)
+    }
+    val tintColor = when {
+        !isEnabled -> Color(0x66FFFFFF)
+        isAtLimit -> AmberWarning.copy(alpha = 0.85f)
+        else -> Color.White
+    }
+    Surface(
+        onClick = onClick,
+        enabled = isEnabled,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xCC0D1B2A),
+        border = androidx.compose.foundation.BorderStroke(1.2.dp, borderColor),
+        modifier = modifier
+            .size(width = 60.dp, height = 48.dp)
+            .semantics { contentDescription = contentDesc }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tintColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                color = tintColor,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

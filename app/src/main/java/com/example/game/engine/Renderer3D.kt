@@ -117,10 +117,12 @@ class Renderer3D(
         height: Float
     ) {
         val camera = engine.camera
-        val minVisY = camera.y - 22f
-        val maxVisY = camera.y + 165f
-        val minVisX = camera.x - 220f
-        val maxVisX = camera.x + 220f
+        val safeZoom = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
+        val invZoom = (1f / safeZoom).coerceAtLeast(1f)
+        val minVisY = camera.y - (22f * invZoom).coerceAtMost(28f)
+        val maxVisY = camera.y + 165f * invZoom
+        val minVisX = camera.x - 220f * invZoom
+        val maxVisX = camera.x + 220f * invZoom
 
         val rawHorizonY = camera.project(Vector3D(camera.x, camera.y + 240f, 0f), width, height)?.screenPos?.y
             ?: (height * 0.43f)
@@ -179,16 +181,16 @@ class Renderer3D(
         // 7. Player Helicopter
         drawPlayerHelicopter3D(scope, camera, engine.player, width, height)
 
-        // 8. Multiple Rocket Launcher (MRL) Rockets
+        // 8. Homing Rockets (Player MRL & Enemy Homing Rockets)
         for (rocket in engine.rockets) {
-            if (rocket.pos.y in (minVisY - 30f)..(maxVisY + 30f)) {
+            if (rocket.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
                 drawRocket3D(scope, camera, rocket, width, height)
             }
         }
 
         // 9. Guided Missiles
         for (missile in engine.missiles) {
-            if (missile.pos.y in (minVisY - 30f)..(maxVisY + 30f)) {
+            if (missile.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
                 drawMissile3D(scope, camera, missile, width, height)
             }
         }
@@ -494,8 +496,9 @@ class Renderer3D(
         height: Float,
         empire: EmpireType
     ) {
+        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
         val startY = (camera.y / 15f).toInt() * 15f - 20f
-        val endY = startY + 135f
+        val endY = startY + 135f * invZoom
         val safeNearY = camera.y - 22f
         val safeFarY = camera.y + 240f
 
@@ -548,10 +551,11 @@ class Renderer3D(
             topLeft = Offset(0f, groundFillTop),
             size = Size(width, (height - groundFillTop).coerceAtLeast(1f))
         )
-        val horizL = camera.project(Vector3D(camera.x - 420f, safeFarY, 0f), width, height)
-        val horizR = camera.project(Vector3D(camera.x + 420f, safeFarY, 0f), width, height)
-        val nearL = camera.project(Vector3D(camera.x - 420f, safeNearY, 0f), width, height)
-        val nearR = camera.project(Vector3D(camera.x + 420f, safeNearY, 0f), width, height)
+        val terrainSpanX = 420f * invZoom
+        val horizL = camera.project(Vector3D(camera.x - terrainSpanX, safeFarY, 0f), width, height)
+        val horizR = camera.project(Vector3D(camera.x + terrainSpanX, safeFarY, 0f), width, height)
+        val nearL = camera.project(Vector3D(camera.x - terrainSpanX, safeNearY, 0f), width, height)
+        val nearR = camera.project(Vector3D(camera.x + terrainSpanX, safeNearY, 0f), width, height)
 
         if (horizL != null && horizR != null && nearL != null && nearR != null) {
             val terrainPath = tmpPath.apply {
@@ -567,8 +571,9 @@ class Renderer3D(
 
         // 1b. Deterministic Ground Patches kept forward toward mid-field so lower combat area stays clean
         val cellSize = 18
-        val startCellX = ((camera.x - 110f) / cellSize).toInt()
-        val endCellX = ((camera.x + 110f) / cellSize).toInt()
+        val patchSpanX = 110f * invZoom
+        val startCellX = ((camera.x - patchSpanX) / cellSize).toInt()
+        val endCellX = ((camera.x + patchSpanX) / cellSize).toInt()
         val startCellY = ((camera.y + 4f) / cellSize).toInt()
         val endCellY = (endY / cellSize).toInt()
 
@@ -668,9 +673,10 @@ class Renderer3D(
         // 3. Subtle terrain elevation / tactical sector lines for 3D motion & depth
         val contourStep = 24f
         var cyLine = (camera.y / contourStep).toInt() * contourStep + contourStep
-        while (cyLine <= camera.y + 130f) {
-            val lProj = camera.project(Vector3D(camera.x - 160f, cyLine, 0.008f), width, height)
-            val rProj = camera.project(Vector3D(camera.x + 160f, cyLine, 0.008f), width, height)
+        val contourSpanX = 160f * invZoom
+        while (cyLine <= camera.y + 130f * invZoom) {
+            val lProj = camera.project(Vector3D(camera.x - contourSpanX, cyLine, 0.008f), width, height)
+            val rProj = camera.project(Vector3D(camera.x + contourSpanX, cyLine, 0.008f), width, height)
             if (lProj != null && rProj != null) {
                 scope.drawLine(
                     color = Color.Black.copy(alpha = 0.07f),
@@ -695,10 +701,11 @@ class Renderer3D(
 
     private fun drawStructures(scope: DrawScope, camera: Camera3D, structures: List<TerrainStructure>, width: Float, height: Float) {
         // Keep decorative ground props ahead of the immediate lower HUD / rotor foreground
+        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
         val minVisY = camera.y + 8f
-        val maxVisY = camera.y + 180f
-        val minVisX = camera.x - 240f
-        val maxVisX = camera.x + 240f
+        val maxVisY = camera.y + 180f * invZoom
+        val minVisX = camera.x - 240f * invZoom
+        val maxVisX = camera.x + 240f * invZoom
 
         for (struct in structures) {
             if (struct.type == StructureType.BARRACKS_FORT || struct.type == StructureType.HEADQUARTERS_FORT) continue
@@ -827,10 +834,11 @@ class Renderer3D(
     }
 
     private fun drawBarracks3D(scope: DrawScope, camera: Camera3D, barracksList: List<EnemyBarracks>, width: Float, height: Float) {
-        val minVisY = camera.y - 24f
-        val maxVisY = camera.y + 180f
-        val minVisX = camera.x - 165f
-        val maxVisX = camera.x + 165f
+        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
+        val minVisY = camera.y - (24f * invZoom).coerceAtMost(28f)
+        val maxVisY = camera.y + 180f * invZoom
+        val minVisX = camera.x - 165f * invZoom
+        val maxVisX = camera.x + 165f * invZoom
 
         for (barracks in barracksList) {
             if (barracks.pos.y < minVisY || barracks.pos.y > maxVisY || barracks.pos.x < minVisX || barracks.pos.x > maxVisX) continue
@@ -1057,10 +1065,11 @@ class Renderer3D(
     }
 
     private fun drawHazards(scope: DrawScope, camera: Camera3D, hazards: List<EnvironmentHazard>, width: Float, height: Float) {
+        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
         val minVisY = camera.y + 4f
-        val maxVisY = camera.y + 165f
-        val minVisX = camera.x - 135f
-        val maxVisX = camera.x + 135f
+        val maxVisY = camera.y + 165f * invZoom
+        val minVisX = camera.x - 135f * invZoom
+        val maxVisX = camera.x + 135f * invZoom
 
         for (hazard in hazards) {
             if (hazard.pos.y < minVisY || hazard.pos.y > maxVisY || hazard.pos.x < minVisX || hazard.pos.x > maxVisX) continue
@@ -1143,8 +1152,9 @@ class Renderer3D(
             )
         }
 
-        val minVisY = camera.y - 18f
-        val maxVisY = camera.y + 165f
+        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
+        val minVisY = camera.y - (18f * invZoom).coerceAtMost(24f)
+        val maxVisY = camera.y + 165f * invZoom
         for (enemy in engine.enemies) {
             if (enemy.category == EnemyCategory.AA_TURRET) continue
             if (enemy.pos.y !in minVisY..maxVisY) continue
@@ -1697,14 +1707,23 @@ class Renderer3D(
             }
         }
 
-        // Hit Flash / Alert Indicator & Damage Smoke Wisps
+        // Evasive Maneuver & Hit Flash Feedback
+        if (enemy.dodgeTimer > 0f && !enemy.isGroundUnit) {
+            scope.drawOval(
+                Color(0x6600E5FF),
+                Offset(cx - 26f * es, cy - 14f * es),
+                Size(52f * es, 28f * es),
+                style = Stroke((2.2f * eScale).coerceAtLeast(1.2f))
+            )
+        }
         if (enemy.hitFlashTimer > 0f) {
             scope.drawCircle(Color(0x88FFFFFF), 24f * es, Offset(cx, cy), style = Stroke(3f * eScale))
         }
 
-        // High-Contrast Threat Health Bar & Identity Indicator (offset scaled per 5x sprite & clamped in viewport)
-        val barW = (54f * unitScale * (1f + (eScale - 1f) * 0.16f)).coerceIn(42f, 168f)
-        val barH = 6f
+        // High-Contrast Threat Health Bar & Identity Indicator scaled proportionally with camera zoom
+        val zoomFactor = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
+        val barW = (54f * unitScale * (1f + (eScale - 1f) * 0.16f)).coerceIn(24f, 240f)
+        val barH = (6f * zoomFactor).coerceIn(3f, 10f)
         val barY = (cy - enemyHealthBarOffset(enemy.category) * unitScale).coerceAtLeast(8f)
         val hpPct = (enemy.health / enemy.maxHealth).coerceIn(0f, 1f)
 
@@ -1714,7 +1733,7 @@ class Renderer3D(
 
         if (enemy.isAlerted) {
             // Hostile alert diamond marker beside enemy health bar
-            scope.drawCircle(Color(0xFFFF1744), 3.5f, Offset(cx - barW / 2 - 7f, barY + barH / 2))
+            scope.drawCircle(Color(0xFFFF1744), (3.5f * zoomFactor).coerceIn(2f, 6f), Offset(cx - barW / 2 - 7f * zoomFactor, barY + barH / 2))
         }
 
         // Health Bar Background & Border
@@ -1878,9 +1897,10 @@ class Renderer3D(
             )
         }
 
-        // World-Space Big Boss Health & Shield Bar aligned above enlarged 7.5x hull
-        val barW = (84f * unitScale * (1f + (bScale - 1f) * 0.14f)).coerceIn(96f, 240f)
-        val barH = 7f
+        // World-Space Big Boss Health & Shield Bar scaled proportionally with camera zoom
+        val bossZoom = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
+        val barW = (84f * unitScale * (1f + (bScale - 1f) * 0.14f)).coerceIn(52f, 360f)
+        val barH = (7f * bossZoom).coerceIn(4f, 12f)
         val barY = (cy - bossHealthBarOffset(boss) * unitScale).coerceAtLeast(10f)
         val hpPct = (boss.health / boss.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
         val barColor = if (hpPct > 0.35f) boss.empire.primaryColor else Color(0xFFFF1744)
@@ -1891,9 +1911,10 @@ class Renderer3D(
 
         if (boss.maxShield > 0f && boss.shield > 0f) {
             val shieldPct = (boss.shield / boss.maxShield).coerceIn(0f, 1f)
-            val shieldY = barY + barH + 3f
-            scope.drawRect(Color(0xCC000000), Offset(cx - barW / 2 - 1f, shieldY - 1f), Size(barW + 2f, 4f + 2f))
-            scope.drawRect(Color(0xFF00E5FF), Offset(cx - barW / 2, shieldY), Size(barW * shieldPct, 4f))
+            val shieldY = barY + barH + 3f * bossZoom
+            val shieldH = (4f * bossZoom).coerceIn(2.5f, 7f)
+            scope.drawRect(Color(0xCC000000), Offset(cx - barW / 2 - 1f, shieldY - 1f), Size(barW + 2f, shieldH + 2f))
+            scope.drawRect(Color(0xFF00E5FF), Offset(cx - barW / 2, shieldY), Size(barW * shieldPct, shieldH))
         }
     }
 
@@ -2180,31 +2201,77 @@ class Renderer3D(
     private fun drawRocket3D(scope: DrawScope, camera: Camera3D, rocket: RocketCluster, width: Float, height: Float) {
         val proj = camera.project(rocket.pos, width, height) ?: return
         val s = proj.scale
+        val unitScale = s / 20f
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
-        // Golden exhaust & crisp trail
+        val bodyColor: Color
+        val glowColor: Color
+        val coreColor: Color
+        val thrusterColor: Color
+        when {
+            rocket.isBossAttack -> {
+                bodyColor = Color(0xFFD500F9)
+                glowColor = Color(0x66AA00FF)
+                coreColor = Color(0xFFF3E5F5)
+                thrusterColor = Color(0xFFE040FB)
+            }
+            rocket.isEnemy -> {
+                bodyColor = Color(0xFFFF1744)
+                glowColor = Color(0x55FF1744)
+                coreColor = Color(0xFFFFCDD2)
+                thrusterColor = Color(0xFFFF5252)
+            }
+            else -> {
+                bodyColor = Color(0xFFFFD600)
+                glowColor = Color(0x55FFD600)
+                coreColor = Color(0xFFFFF59D)
+                thrusterColor = Color(0xFFFFAB00)
+            }
+        }
+
+        // Exhaust trail scaled with projected scale
         for (i in 0 until rocket.smokeTrail.size - 1) {
             val p1 = camera.project(rocket.smokeTrail[i], width, height)
             val p2 = camera.project(rocket.smokeTrail[i + 1], width, height)
             if (p1 != null && p2 != null) {
                 val alpha = (i.toFloat() / rocket.smokeTrail.size.coerceAtLeast(1)) * 0.65f + 0.15f
-                scope.drawLine(Color(0xFFFFD600).copy(alpha = alpha), p1.screenPos, p2.screenPos, 3.6f, StrokeCap.Round)
+                val trailStroke = (3.6f * (p1.scale / 20f)).coerceIn(1.5f, 8.0f)
+                scope.drawLine(bodyColor.copy(alpha = alpha), p1.screenPos, p2.screenPos, trailStroke, StrokeCap.Round)
             }
         }
 
-        // Golden yellow heavy rocket body + subtle outer glow
-        val rw = 4.2f * (s / 20f)
-        val rh = 11.5f * (s / 20f)
-        scope.drawCircle(Color(0x55FFD600), rw * 2.1f, Offset(cx, cy))
-        scope.drawRoundRect(Color(0xFFFFD600), Offset(cx - rw / 2, cy - rh / 2), Size(rw, rh), androidx.compose.ui.geometry.CornerRadius(2f))
-        scope.drawRoundRect(Color(0xFFFFF59D), Offset(cx - rw * 0.25f, cy - rh * 0.42f), Size(rw * 0.5f, rh * 0.72f), androidx.compose.ui.geometry.CornerRadius(1f))
-        scope.drawCircle(Color(0xFFFFAB00), rw * 1.15f, Offset(cx, cy + rh * 0.45f))
+        // Align rocket orientation dynamically along homing flight velocity
+        val velDir = rocket.velocity.normalized()
+        val aheadProj = camera.project(
+            Vector3D(rocket.pos.x + velDir.x * 2f, rocket.pos.y + velDir.y * 2f, rocket.pos.z + velDir.z * 2f),
+            width,
+            height
+        )
+        val angleDeg = if (aheadProj != null) {
+            val dx = aheadProj.screenPos.x - cx
+            val dy = aheadProj.screenPos.y - cy
+            (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f)
+        } else {
+            if (rocket.isEnemy) 180f else 0f
+        }
+
+        val rw = 4.2f * unitScale
+        val rh = 11.5f * unitScale
+        scope.withTransform({
+            rotate(degrees = angleDeg, pivot = Offset(cx, cy))
+        }) {
+            scope.drawCircle(glowColor, rw * 2.1f, Offset(cx, cy))
+            scope.drawRoundRect(bodyColor, Offset(cx - rw / 2, cy - rh / 2), Size(rw, rh), androidx.compose.ui.geometry.CornerRadius(2f * unitScale))
+            scope.drawRoundRect(coreColor, Offset(cx - rw * 0.25f, cy - rh * 0.42f), Size(rw * 0.5f, rh * 0.72f), androidx.compose.ui.geometry.CornerRadius(1f * unitScale))
+            scope.drawCircle(thrusterColor, rw * 1.15f, Offset(cx, cy + rh * 0.45f))
+        }
     }
 
     private fun drawMissile3D(scope: DrawScope, camera: Camera3D, missile: GuidedMissile, width: Float, height: Float) {
         val proj = camera.project(missile.pos, width, height) ?: return
         val s = proj.scale
+        val unitScale = s / 20f
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
@@ -2238,64 +2305,66 @@ class Renderer3D(
             val p2 = camera.project(missile.smokeTrail[i + 1], width, height)
             if (p1 != null && p2 != null) {
                 val alpha = (i.toFloat() / missile.smokeTrail.size.coerceAtLeast(1)) * 0.72f
-                scope.drawLine(bodyColor.copy(alpha = alpha), p1.screenPos, p2.screenPos, (p1.scale * 0.22f).coerceIn(2.2f, 7.5f), StrokeCap.Round)
+                scope.drawLine(bodyColor.copy(alpha = alpha), p1.screenPos, p2.screenPos, (p1.scale * 0.22f).coerceIn(1.8f, 8.5f), StrokeCap.Round)
             }
         }
 
-        val mw = 5.0f * (s / 20f)
-        val mh = 15f * (s / 20f)
+        val mw = 5.0f * unitScale
+        val mh = 15f * unitScale
         scope.drawCircle(glowColor, mw * 2.2f, Offset(cx, cy))
-        scope.drawRoundRect(bodyColor, Offset(cx - mw / 2, cy - mh / 2), Size(mw, mh), androidx.compose.ui.geometry.CornerRadius(2.5f))
+        scope.drawRoundRect(bodyColor, Offset(cx - mw / 2, cy - mh / 2), Size(mw, mh), androidx.compose.ui.geometry.CornerRadius(2.5f * unitScale))
         scope.drawCircle(coreColor, mw * 0.75f, Offset(cx, cy))
     }
 
     private fun drawBullet3D(scope: DrawScope, camera: Camera3D, bullet: TracerBullet, width: Float, height: Float) {
         val proj = camera.project(bullet.pos, width, height) ?: return
         val s = proj.scale
+        val unitScale = s / 20f
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
-        val tracerLen = if (bullet.isPlayerPlasma) 24f * (s / 20f) else 17f * (s / 20f)
+        val tracerLen = if (bullet.isPlayerPlasma) 24f * unitScale else 17f * unitScale
         val mainColor: Color
         val glowColor: Color
         val coreColor: Color
-        val thickness: Float
+        val baseThickness: Float
         when {
             bullet.isPlayer -> {
                 // Player bullets: Electric cyan with subtle outer glow
                 mainColor = Color(0xFF00E5FF)
                 glowColor = Color(0x5500E5FF)
                 coreColor = Color(0xFFE0F7FA)
-                thickness = if (bullet.isPlayerPlasma) 6.5f else 4.2f
+                baseThickness = if (bullet.isPlayerPlasma) 6.5f else 4.2f
             }
             bullet.isBossAttack -> {
                 // Big Boss energy attacks: Violet / purple with outer glow
                 mainColor = Color(0xFFD500F9)
                 glowColor = Color(0x55AA00FF)
                 coreColor = Color(0xFFF3E5F5)
-                thickness = if (bullet.isTankShell || bullet.isFlakBurst) 6.4f else 5.0f
+                baseThickness = if (bullet.isTankShell || bullet.isFlakBurst) 6.4f else 5.0f
             }
             bullet.isTankShell -> {
                 // Heavy weapon projectile: Golden yellow
                 mainColor = Color(0xFFFFD600)
                 glowColor = Color(0x55FFD600)
                 coreColor = Color(0xFFFFFDE7)
-                thickness = 6.0f
+                baseThickness = 6.0f
             }
             else -> {
                 // Enemy bullets: Bright red with subtle outer glow
                 mainColor = Color(0xFFFF1744)
                 glowColor = Color(0x55FF1744)
                 coreColor = Color(0xFFFFCDD2)
-                thickness = if (bullet.isFlakBurst) 5.2f else 4.2f
+                baseThickness = if (bullet.isFlakBurst) 5.2f else 4.2f
             }
         }
+        val thickness = (baseThickness * unitScale.coerceIn(0.45f, 2.2f)).coerceAtLeast(1.8f)
 
         val start = Offset(cx, cy - tracerLen * 0.5f)
         val end = Offset(cx, cy + tracerLen * 0.5f)
         scope.drawLine(glowColor, start, end, thickness * 2.2f, StrokeCap.Round)
         scope.drawLine(mainColor, start, end, thickness, StrokeCap.Round)
-        scope.drawLine(coreColor, Offset(cx, cy - tracerLen * 0.28f), Offset(cx, cy + tracerLen * 0.28f), (thickness * 0.48f).coerceAtLeast(1.8f), StrokeCap.Round)
+        scope.drawLine(coreColor, Offset(cx, cy - tracerLen * 0.28f), Offset(cx, cy + tracerLen * 0.28f), (thickness * 0.48f).coerceAtLeast(1.4f), StrokeCap.Round)
     }
 
     private fun drawParticle(scope: DrawScope, camera: Camera3D, particle: VisualParticle, width: Float, height: Float) {
