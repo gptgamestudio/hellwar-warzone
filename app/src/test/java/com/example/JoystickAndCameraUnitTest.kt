@@ -72,13 +72,13 @@ class JoystickAndCameraUnitTest {
 
         val phonePlayerRatio = phonePlayer.screenPos.y / 1080f
         val hdPlayerRatio = hdPlayer.screenPos.y / 720f
-        assertTrue("Phone landscape player Y ratio out of bounds (lowered): $phonePlayerRatio", phonePlayerRatio in 0.69f..0.75f)
-        assertTrue("720p landscape player Y ratio out of bounds (lowered): $hdPlayerRatio", hdPlayerRatio in 0.69f..0.75f)
+        assertTrue("Phone landscape player Y ratio out of bounds (lowered): $phonePlayerRatio", phonePlayerRatio in 0.74f..0.78f)
+        assertTrue("720p landscape player Y ratio out of bounds (lowered): $hdPlayerRatio", hdPlayerRatio in 0.74f..0.78f)
 
         val phoneHorizonRatio = phoneHorizon!!.screenPos.y / 1080f
         val hdHorizonRatio = hdHorizon!!.screenPos.y / 720f
-        assertTrue("Phone landscape horizon ratio out of bounds: $phoneHorizonRatio", phoneHorizonRatio in 0.42f..0.50f)
-        assertTrue("720p landscape horizon ratio out of bounds: $hdHorizonRatio", hdHorizonRatio in 0.42f..0.50f)
+        assertTrue("Phone landscape horizon ratio out of bounds: $phoneHorizonRatio", phoneHorizonRatio in 0.42f..0.52f)
+        assertTrue("720p landscape horizon ratio out of bounds: $hdHorizonRatio", hdHorizonRatio in 0.42f..0.52f)
     }
 
     @Test
@@ -128,7 +128,7 @@ class JoystickAndCameraUnitTest {
             )
         }
         assertTrue("Camera Z should rise smoothly to follow higher altitude", camera.z > initialZ + 1.5f)
-        assertTrue("Camera Z must remain clamped within safe ceiling", camera.z <= 34.5f)
+        assertTrue("Camera Z must remain clamped within safe ceiling", camera.z <= 51.0f)
         assertTrue("Camera Z must remain finite", camera.z.isFinite())
 
         // Return to resting altitude 9.5f

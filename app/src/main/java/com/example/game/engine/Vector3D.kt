@@ -28,9 +28,9 @@ class Camera3D(
     var targetLeadY: Float = 8f
 ) {
     companion object {
-        const val DEFAULT_FOLLOW_Y = -20.0f
-        const val DEFAULT_FOLLOW_Z = 30.2f
-        const val FOLLOW_HEIGHT_OFFSET = 20.7f
+        const val DEFAULT_FOLLOW_Y = -24.5f
+        const val DEFAULT_FOLLOW_Z = 45.0f
+        const val FOLLOW_HEIGHT_OFFSET = 35.5f
         const val DEFAULT_ZOOM = 1.0f
         const val MIN_ZOOM = 0.55f
         const val MAX_ZOOM = 1.65f
@@ -88,7 +88,7 @@ class Camera3D(
         val speedZoomZ = (kotlin.math.abs(velY) * 0.03f).coerceIn(0f, 1.0f)
         val targetCamX = targetX + leadX
         val targetCamY = targetY + DEFAULT_FOLLOW_Y + leadY
-        val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(24.0f, 34.4f)
+        val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(36.0f, 51.0f)
 
         val smoothX = 1f - kotlin.math.exp(-7.5f * safeDelta)
         val smoothY = 1f - kotlin.math.exp(-8.0f * safeDelta)
@@ -97,7 +97,7 @@ class Camera3D(
 
         x += (targetCamX - x) * smoothX
         y += (targetCamY - y) * smoothY
-        z = (z + (targetCamZ - z) * smoothZ).coerceIn(20.0f, 36.0f)
+        z = (z + (targetCamZ - z) * smoothZ).coerceIn(32.0f, 52.0f)
         zoom = (zoom + (targetZoom - zoom) * smoothZoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
 
         if (screenShake > 0.02f) {
@@ -128,8 +128,8 @@ class Camera3D(
         val relY = world.y - y + shakeOffsetY
         val relZ = world.z - z
 
-        // 46-degree camera pitch angle frames the player lower on screen and opens upper battlefield visibility
-        val pitchRad = Math.toRadians(46.0).toFloat()
+        // 54-degree camera pitch angle frames player noticeably lower while preserving full upper combat arena
+        val pitchRad = Math.toRadians(54.0).toFloat()
         val cosP = cos(pitchRad)
         val sinP = sin(pitchRad)
 
@@ -147,8 +147,8 @@ class Camera3D(
         if (!scale.isFinite()) return null
 
         val projX = (screenWidth / 2f) + (relX * scale)
-        // Lower player helicopter on screen so upper combat zone and enemies stay unobstructed
-        val projY = (screenHeight * 0.715f) - (height * scale)
+        // Position player helicopter noticeably lower on screen so center battle area and enemies stay clear
+        val projY = (screenHeight * 0.752f) - (height * scale)
         if (!projX.isFinite() || !projY.isFinite()) return null
 
         return ProjectedPoint(

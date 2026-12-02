@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -112,7 +113,13 @@ fun HudOverlay(
     onAutoDeployNextStage: ((EmpireType) -> Unit)? = null,
     hapticsEnabled: Boolean = true,
     soundAndMusicEnabled: Boolean = true,
-    onToggleSoundAndMusic: ((Boolean) -> Unit)? = null
+    onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
+    sfxEnabled: Boolean = true,
+    onToggleSfx: ((Boolean) -> Unit)? = null,
+    musicEnabled: Boolean = true,
+    onToggleMusic: ((Boolean) -> Unit)? = null,
+    radioEnabled: Boolean = true,
+    onToggleRadio: ((Boolean) -> Unit)? = null
 ) {
     var showPauseDialog by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -297,6 +304,12 @@ fun HudOverlay(
                 currentWave = hudState.currentWave,
                 soundAndMusicEnabled = soundAndMusicEnabled,
                 onToggleSoundAndMusic = onToggleSoundAndMusic,
+                sfxEnabled = sfxEnabled,
+                onToggleSfx = onToggleSfx,
+                musicEnabled = musicEnabled,
+                onToggleMusic = onToggleMusic,
+                radioEnabled = radioEnabled,
+                onToggleRadio = onToggleRadio,
                 onResume = {
                     showPauseDialog = false
                     engine.isPaused = false
@@ -1103,6 +1116,12 @@ private fun TacticalPauseDialog(
     currentWave: Int = 1,
     soundAndMusicEnabled: Boolean = true,
     onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
+    sfxEnabled: Boolean = true,
+    onToggleSfx: ((Boolean) -> Unit)? = null,
+    musicEnabled: Boolean = true,
+    onToggleMusic: ((Boolean) -> Unit)? = null,
+    radioEnabled: Boolean = true,
+    onToggleRadio: ((Boolean) -> Unit)? = null,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onQuit: () -> Unit
@@ -1175,6 +1194,35 @@ private fun TacticalPauseDialog(
                             modifier = Modifier.testTag("pause_global_audio_toggle")
                         )
                     }
+                    if (onToggleSfx != null && onToggleMusic != null && onToggleRadio != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PauseAudioChannelChip(
+                                label = "MUSIC",
+                                active = musicEnabled && soundAndMusicEnabled,
+                                enabled = soundAndMusicEnabled,
+                                onClick = { onToggleMusic(!musicEnabled) },
+                                modifier = Modifier.weight(1f).testTag("pause_music_toggle")
+                            )
+                            PauseAudioChannelChip(
+                                label = "SFX",
+                                active = sfxEnabled && soundAndMusicEnabled,
+                                enabled = soundAndMusicEnabled,
+                                onClick = { onToggleSfx(!sfxEnabled) },
+                                modifier = Modifier.weight(1f).testTag("pause_sfx_toggle")
+                            )
+                            PauseAudioChannelChip(
+                                label = "RADIO",
+                                active = radioEnabled && soundAndMusicEnabled,
+                                enabled = soundAndMusicEnabled,
+                                onClick = { onToggleRadio(!radioEnabled) },
+                                modifier = Modifier.weight(1f).testTag("pause_radio_toggle")
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -1204,6 +1252,50 @@ private fun TacticalPauseDialog(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PauseAudioChannelChip(
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) Color(0xFF1A3248) else Color(0xFF141D28),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = if (active) CyberCyan else Color(0xFF37474F)
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+                color = if (!enabled) Color(0xFF607D8B) else if (active) Color.White else Color(0xFF90A4AE)
+            )
+            Text(
+                text = if (active) "ON" else "OFF",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = if (!enabled) Color(0xFF546E7A) else if (active) HealthGreen else ThreatRed
+            )
         }
     }
 }

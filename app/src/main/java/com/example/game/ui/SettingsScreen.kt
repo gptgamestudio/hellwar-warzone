@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.HeadsetMic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +38,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -44,6 +47,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -193,6 +197,39 @@ fun SettingsScreen(
                     icon = Icons.Filled.MusicNote,
                     testTag = "setting_music_toggle",
                     onCheckedChange = { settingsManager.setMusicEnabled(it) }
+                )
+                SettingToggleItem(
+                    title = stringResource(R.string.settings_radio_title),
+                    subtitle = stringResource(R.string.settings_radio_subtitle),
+                    checked = settings.isRadioActive,
+                    enabled = settings.soundAndMusicEnabled,
+                    icon = Icons.Filled.HeadsetMic,
+                    testTag = "setting_radio_toggle",
+                    onCheckedChange = { settingsManager.setRadioEnabled(it) }
+                )
+                SettingVolumeSliderItem(
+                    title = stringResource(R.string.settings_music_volume_title),
+                    value = settings.musicVolume,
+                    enabled = settings.isMusicActive,
+                    accentColor = CyberCyan,
+                    testTag = "setting_music_volume_slider",
+                    onValueChange = { settingsManager.setMusicVolume(it) }
+                )
+                SettingVolumeSliderItem(
+                    title = stringResource(R.string.settings_sfx_volume_title),
+                    value = settings.sfxVolume,
+                    enabled = settings.isSfxActive,
+                    accentColor = AmberWarning,
+                    testTag = "setting_sfx_volume_slider",
+                    onValueChange = { settingsManager.setSfxVolume(it) }
+                )
+                SettingVolumeSliderItem(
+                    title = stringResource(R.string.settings_radio_volume_title),
+                    value = settings.radioVolume,
+                    enabled = settings.isRadioActive,
+                    accentColor = HealthGreen,
+                    testTag = "setting_radio_volume_slider",
+                    onValueChange = { settingsManager.setRadioVolume(it) }
                 )
                 SettingToggleItem(
                     title = "WEAPON RECOIL HAPTICS",
@@ -451,6 +488,67 @@ private fun SettingToggleItem(
                 checkedTrackColor = AmberWarning.copy(alpha = 0.4f)
             ),
             modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun SettingVolumeSliderItem(
+    title: String,
+    value: Float,
+    enabled: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onValueChange: (Float) -> Unit
+) {
+    val contentAlpha = if (enabled) 1f else 0.52f
+    val pct = (value.coerceIn(0f, 1f) * 100f).roundToInt()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0F1722), RoundedCornerShape(10.dp))
+            .border(
+                width = 1.dp,
+                color = if (enabled) accentColor.copy(alpha = 0.42f) else Color(0xFF263238),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = contentAlpha),
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = "$pct%",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Black,
+                color = accentColor.copy(alpha = contentAlpha),
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.testTag("${testTag}_value")
+            )
+        }
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onValueChange,
+            enabled = enabled,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = Color(0xFF263238)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag(testTag)
         )
     }
 }

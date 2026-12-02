@@ -2,6 +2,7 @@ package com.example.game.engine
 
 import androidx.compose.ui.graphics.Color
 import com.example.game.audio.CombatAudioSystem
+import com.example.game.audio.MusicPhase
 import com.example.game.model.EmpireType
 import com.example.game.network.BarracksDestructionResult
 import com.example.game.network.WarNetCampaignService
@@ -660,6 +661,7 @@ class GameEngine(
 
         // Spawn initial combat squadron
         spawnInitialSquadron()
+        syncMusicContext()
         audioSystem?.playRadioMissionStart()
         updateHud()
     }
@@ -752,6 +754,7 @@ class GameEngine(
             Color(0xFF00E676),
             3.5f
         )
+        syncMusicContext()
         updateHud()
     }
 
@@ -938,6 +941,7 @@ class GameEngine(
             Color(0xFF00E676),
             3.5f
         )
+        syncMusicContext()
         updateHud()
     }
 
@@ -2231,6 +2235,7 @@ class GameEngine(
         )
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
+        syncMusicContext()
         threatAlert = ThreatAlert("HQ DANGER ZONE: ${spec.campaignName} EMERGED!", Color(0xFFFF1744), 6.0f)
         camera.screenShake = 5.0f
         createExplosion(spawnPos, selectedEmpire.primaryColor, count = 24, speed = 10f)
@@ -2247,6 +2252,7 @@ class GameEngine(
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
+                    syncMusicContext()
                     audioSystem?.playRadioWaveTransition()
                     spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
@@ -2264,6 +2270,7 @@ class GameEngine(
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
+                    syncMusicContext()
                     audioSystem?.playRadioWaveTransition()
                     spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
@@ -2282,12 +2289,14 @@ class GameEngine(
                     bossEncounterState = BossEncounterState.BOSS_ACTIVE
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
+                    syncMusicContext()
                 }
             }
             BossEncounterState.BOSS_ACTIVE -> {
                 if (activeBoss == null) {
                     bossEncounterState = BossEncounterState.BOSS_DEFEATED
                     bossStateTimer = BOSS_DEFEATED_BANNER_SEC
+                    syncMusicContext()
                 }
             }
             BossEncounterState.BOSS_DEFEATED -> {
@@ -2301,6 +2310,7 @@ class GameEngine(
                     bossAnnouncementTitle = "FREE EXPLORATION"
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementSubtitle = "NEXT CYCLE #${endlessBossesDefeated + 1} IN ${secsLeft}s • 100 HOSTILES"
+                    syncMusicContext()
                     audioSystem?.playRadioNextCycle()
                 }
             }
@@ -2326,6 +2336,7 @@ class GameEngine(
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
+                    syncMusicContext()
                     spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
@@ -2353,6 +2364,7 @@ class GameEngine(
         bossAnnouncementTitle = "BIG BOSS APPROACHING"
         bossAnnouncementSubtitle = themedBossName
 
+        syncMusicContext()
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
         threatAlert = ThreatAlert(
@@ -2396,6 +2408,7 @@ class GameEngine(
             endlessBossType = null,
             bossTier = tier
         )
+        syncMusicContext()
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
         camera.screenShake = 4.5f
@@ -2904,6 +2917,7 @@ class GameEngine(
                 )
             )
 
+            syncMusicContext()
             audioSystem?.playRadioBigBossDefeated()
             threatAlert = ThreatAlert(
                 "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 20s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
@@ -2917,6 +2931,7 @@ class GameEngine(
         triggerBossDestruction(boss, scoreAwarded = 25000, grantCampaignRewards = true)
         activeBoss = null
         enemyHeadquarters?.isBossDefeated = true
+        syncMusicContext()
         audioSystem?.playRadioBigBossDefeated()
         threatAlert = ThreatAlert(
             "BOSS DEFEATED! DESTROY MAIN HEADQUARTERS CITADEL (1,000 HITS)!",
@@ -3553,6 +3568,7 @@ class GameEngine(
             3.0f
         )
         audioSystem?.playRadioWaveCleared()
+        syncMusicContext()
         updateHud()
     }
 
@@ -3574,6 +3590,7 @@ class GameEngine(
             newEmpire.primaryColor,
             4.5f
         )
+        syncMusicContext()
         updateHud()
     }
 
@@ -3714,6 +3731,7 @@ class GameEngine(
         createExplosion(hq.pos, Color(0xFFFF1744), count = 60, speed = 18f)
         createExplosion(hq.pos + Vector3D(4f, 4f, 2f), Color(0xFFFF9100), count = 40, speed = 15f)
         createExplosion(hq.pos + Vector3D(-4f, -4f, 2f), Color(0xFFFFD600), count = 40, speed = 15f)
+        syncMusicContext()
         audioSystem?.playExplosion()
         audioSystem?.playMissionComplete()
         camera.screenShake = 5.0f
@@ -3867,6 +3885,25 @@ class GameEngine(
         )
     }
 
+    fun currentMusicPhase(): MusicPhase {
+        return when {
+            isVictory || bossEncounterState == BossEncounterState.BOSS_DEFEATED -> MusicPhase.VICTORY_CUE
+            activeBoss != null ||
+                bossEncounterState == BossEncounterState.BOSS_INTRO ||
+                bossEncounterState == BossEncounterState.BOSS_ACTIVE -> MusicPhase.BOSS_BATTLE
+            gameMode == GameMode.ENDLESS_SURVIVAL && (
+                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                    bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
+                    bossEncounterState == BossEncounterState.NEXT_WAVE
+                ) -> MusicPhase.EXPLORATION
+            else -> MusicPhase.REGULAR_COMBAT
+        }
+    }
+
+    fun syncMusicContext() {
+        audioSystem?.setMusicContext(selectedEmpire, currentMusicPhase())
+    }
+
     fun transitionToEmpire(newEmpire: EmpireType) {
         selectedEmpire = newEmpire
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
@@ -3884,6 +3921,7 @@ class GameEngine(
         furthestGeneratedY = player.pos.y
         initOpenWorldObjectives()
         generateEnvironmentChunk(furthestGeneratedY)
+        syncMusicContext()
         updateHud()
     }
 

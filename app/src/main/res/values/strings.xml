@@ -10,6 +10,11 @@
     <string name="settings_sfx_subtitle">30mm Vulcan, missile launch &amp; explosion SFX</string>
     <string name="settings_music_title">TACTICAL MUSIC</string>
     <string name="settings_music_subtitle">Looping combat soundtrack during missions</string>
+    <string name="settings_radio_title">MILITARY RADIO VOICE</string>
+    <string name="settings_radio_subtitle">Command radio announcements, chimes &amp; static</string>
+    <string name="settings_sfx_volume_title">SOUND EFFECTS VOLUME</string>
+    <string name="settings_music_volume_title">MUSIC VOLUME</string>
+    <string name="settings_radio_volume_title">RADIO VOICE VOLUME</string>
     <string name="hud_zoom_out">ZOOM OUT</string>
     <string name="hud_zoom_in">ZOOM IN</string>
     <string name="hud_zoom_out_desc">Zoom out battlefield camera</string>

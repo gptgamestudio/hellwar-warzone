@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
@@ -116,6 +117,7 @@ class Renderer3D(
         width: Float,
         height: Float
     ) {
+        if (width <= 0f || height <= 0f) return
         val camera = engine.camera
         val safeZoom = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
         val invZoom = (1f / safeZoom).coerceAtLeast(1f)
@@ -125,92 +127,95 @@ class Renderer3D(
         val maxVisX = camera.x + 220f * invZoom
 
         val rawHorizonY = camera.project(Vector3D(camera.x, camera.y + 240f, 0f), width, height)?.screenPos?.y
-            ?: (height * 0.43f)
-        val horizonY = rawHorizonY.coerceIn(height * 0.24f, height * 0.58f)
+            ?: (height * 0.46f)
+        val horizonY = rawHorizonY.coerceIn(height * 0.22f, height * 0.64f)
 
-        // 1. Cheerful Cartoon-Anime Sky / Atmosphere & Parallax Horizon
-        val skyVariation = ((engine.currentWave - 1).coerceAtLeast(0) + engine.endlessBossesDefeated) % 4
-        drawAtmosphere(scope, camera, engine.player.pos.z, horizonY, width, height, engine.selectedEmpire, skyVariation)
+        // Strictly contain all battlefield rendering within exact viewport bounds (zero edge protrusion)
+        scope.clipRect(left = 0f, top = 0f, right = width, bottom = height) {
+            // 1. Cheerful Cartoon-Anime Sky / Atmosphere & Parallax Horizon
+            val skyVariation = ((engine.currentWave - 1).coerceAtLeast(0) + engine.endlessBossesDefeated) % 4
+            drawAtmosphere(scope, camera, engine.player.pos.z, horizonY, width, height, engine.selectedEmpire, skyVariation)
 
-        // 2. 3D Scrolling Battlefield Ground & Terrain Landscape
-        drawGroundTerrain(scope, camera, horizonY, width, height, engine.selectedEmpire)
+            // 2. 3D Scrolling Battlefield Ground & Clean Terrain Landscape (roads/paths removed)
+            drawGroundTerrain(scope, camera, horizonY, width, height, engine.selectedEmpire)
 
-        // 3. 3D Terrain Structures & Installations
-        drawStructures(scope, camera, engine.structures, width, height)
+            // 3. 3D Terrain Structures & Installations
+            drawStructures(scope, camera, engine.structures, width, height)
 
-        // 3b. 50 Enemy Barracks Objectives in 3D
-        drawBarracks3D(scope, camera, engine.allBarracks, width, height)
+            // 3b. 50 Enemy Barracks Objectives in 3D
+            drawBarracks3D(scope, camera, engine.allBarracks, width, height)
 
-        // 3c. Enemy Headquarters in 3D
-        engine.enemyHeadquarters?.let { hq ->
-            drawHeadquarters3D(scope, camera, hq, width, height)
-        }
-
-        // 4. Environmental Hazards (Lava Geysers, Plasma Lightning, Smog Pits, EMP Grid)
-        drawHazards(scope, camera, engine.hazards, width, height)
-
-        // 5. Ground Shadows
-        drawShadows(scope, camera, engine, width, height)
-
-        // 4. Ground-level Enemies (excluding ground AA turrets) - zero-allocation pass
-        for (enemy in engine.enemies) {
-            if (enemy.isGroundUnit &&
-                enemy.category != EnemyCategory.AA_TURRET &&
-                enemy.pos.y in minVisY..maxVisY &&
-                enemy.pos.x in minVisX..maxVisX
-            ) {
-                drawEnemy3D(scope, camera, enemy, width, height)
+            // 3c. Enemy Headquarters in 3D
+            engine.enemyHeadquarters?.let { hq ->
+                drawHeadquarters3D(scope, camera, hq, width, height)
             }
-        }
 
-        // 5. Aerial Enemies (Attack Helicopters, Fighters) - zero-allocation pass
-        for (enemy in engine.enemies) {
-            if (!enemy.isGroundUnit &&
-                enemy.pos.y in minVisY..maxVisY &&
-                enemy.pos.x in minVisX..maxVisX
-            ) {
-                drawEnemy3D(scope, camera, enemy, width, height)
+            // 4. Environmental Hazards (Artillery Craters, Plasma Lightning, Smog Pits, EMP Grid)
+            drawHazards(scope, camera, engine.hazards, width, height)
+
+            // 5. Ground Shadows
+            drawShadows(scope, camera, engine, width, height)
+
+            // 4. Ground-level Enemies (excluding ground AA turrets) - zero-allocation pass
+            for (enemy in engine.enemies) {
+                if (enemy.isGroundUnit &&
+                    enemy.category != EnemyCategory.AA_TURRET &&
+                    enemy.pos.y in minVisY..maxVisY &&
+                    enemy.pos.x in minVisX..maxVisX
+                ) {
+                    drawEnemy3D(scope, camera, enemy, width, height)
+                }
             }
-        }
 
-        // 6. Boss Entity in 3D
-        engine.activeBoss?.let { boss ->
-            drawBoss3D(scope, camera, boss, width, height)
-        }
-
-        // 7. Player Helicopter
-        drawPlayerHelicopter3D(scope, camera, engine.player, width, height)
-
-        // 8. Homing Rockets (Player MRL & Enemy Homing Rockets)
-        for (rocket in engine.rockets) {
-            if (rocket.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
-                drawRocket3D(scope, camera, rocket, width, height)
+            // 5. Aerial Enemies (Attack Helicopters, Fighters) - zero-allocation pass
+            for (enemy in engine.enemies) {
+                if (!enemy.isGroundUnit &&
+                    enemy.pos.y in minVisY..maxVisY &&
+                    enemy.pos.x in minVisX..maxVisX
+                ) {
+                    drawEnemy3D(scope, camera, enemy, width, height)
+                }
             }
-        }
 
-        // 9. Guided Missiles
-        for (missile in engine.missiles) {
-            if (missile.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
-                drawMissile3D(scope, camera, missile, width, height)
+            // 6. Boss Entity in 3D
+            engine.activeBoss?.let { boss ->
+                drawBoss3D(scope, camera, boss, width, height)
             }
-        }
 
-        // 10. Bullets & Tracers
-        for (bullet in engine.bullets) {
-            if (bullet.pos.y in minVisY..maxVisY && bullet.pos.x in minVisX..maxVisX) {
-                drawBullet3D(scope, camera, bullet, width, height)
+            // 7. Player Helicopter
+            drawPlayerHelicopter3D(scope, camera, engine.player, width, height)
+
+            // 8. Homing Rockets (Player MRL & Enemy Homing Rockets)
+            for (rocket in engine.rockets) {
+                if (rocket.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
+                    drawRocket3D(scope, camera, rocket, width, height)
+                }
             }
-        }
 
-        // 11. Particles & Explosions
-        for (particle in engine.particles) {
-            if (particle.pos.y in minVisY..maxVisY && particle.pos.x in minVisX..maxVisX) {
-                drawParticle(scope, camera, particle, width, height)
+            // 9. Guided Missiles
+            for (missile in engine.missiles) {
+                if (missile.pos.y in (minVisY - 30f * invZoom)..(maxVisY + 30f * invZoom)) {
+                    drawMissile3D(scope, camera, missile, width, height)
+                }
             }
-        }
 
-        // 12. 3D Target-Lock Reticle
-        drawTargetLockReticle(scope, camera, engine, width, height)
+            // 10. Bullets & Tracers
+            for (bullet in engine.bullets) {
+                if (bullet.pos.y in minVisY..maxVisY && bullet.pos.x in minVisX..maxVisX) {
+                    drawBullet3D(scope, camera, bullet, width, height)
+                }
+            }
+
+            // 11. Particles & Explosions
+            for (particle in engine.particles) {
+                if (particle.pos.y in minVisY..maxVisY && particle.pos.x in minVisX..maxVisX) {
+                    drawParticle(scope, camera, particle, width, height)
+                }
+            }
+
+            // 12. 3D Target-Lock Reticle
+            drawTargetLockReticle(scope, camera, engine, width, height)
+        }
     }
 
     private fun drawAtmosphere(
@@ -497,84 +502,49 @@ class Renderer3D(
         empire: EmpireType
     ) {
         val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
-        val startY = (camera.y / 15f).toInt() * 15f - 20f
-        val endY = startY + 135f * invZoom
-        val safeNearY = camera.y - 22f
-        val safeFarY = camera.y + 240f
+        val endY = camera.y + 145f * invZoom
 
         val baseTerrainColor: Color
         val soilPatchOuter: Color
         val soilPatchInner: Color
-        val bankColor: Color
-        val riverMainColor: Color
-        val riverHighlightColor: Color
 
         when (empire) {
             EmpireType.DRAGON -> {
                 baseTerrainColor = Color(0xFF2B201C)      // Deep volcanic basalt & ash
                 soilPatchOuter = Color(0xFF47291E)        // Baked cinder crust
                 soilPatchInner = Color(0xFF6E2712)        // Smoldering ember soil
-                bankColor = Color(0xFF1B1311)             // Obsidian lava banks
-                riverMainColor = Color(0xFFD84315)        // Molten magma flow
-                riverHighlightColor = Color(0xFFFFB74D)   // Superheated lava core
             }
             EmpireType.ALIEN -> {
                 baseTerrainColor = Color(0xFF1A313A)      // Dark xenomorphic alloy terrain
                 soilPatchOuter = Color(0xFF282046)        // Crystal moss crust
                 soilPatchInner = Color(0xFF392B63)        // Bio-luminous spore bed
-                bankColor = Color(0xFF122129)             // Dark alloy shoreline
-                riverMainColor = Color(0xFF007C91)        // Ionized plasma channel
-                riverHighlightColor = Color(0xFF4DD0E1)   // Bio-luminescent pulse
             }
             EmpireType.ORC -> {
                 baseTerrainColor = Color(0xFF4F462F)      // Scorched sulfur mudland
                 soilPatchOuter = Color(0xFF3E3221)        // Diesel-soaked scrap dirt
                 soilPatchInner = Color(0xFF2D2317)        // Churning mud trench
-                bankColor = Color(0xFF443626)             // Muddy refinery trench
-                riverMainColor = Color(0xFF3C4A22)        // Toxic acid/sludge canal
-                riverHighlightColor = Color(0xFF8BC34A)   // Chemical sheen
             }
             EmpireType.HUMAN -> {
                 baseTerrainColor = Color(0xFF3E5B3A)      // Tactical coastal olive woodland
                 soilPatchOuter = Color(0xFF5D4B37)        // Natural earth & mud patches
                 soilPatchInner = Color(0xFF4C3C2B)        // Rich forest loam
-                bankColor = Color(0xFF8A7A62)             // Weathered coastal gravel bank
-                riverMainColor = Color(0xFF1C4E6B)        // Deep naval ocean channel
-                riverHighlightColor = Color(0xFF4FA2C4)   // Sunlit sea crest
             }
         }
 
-        // 1. Open-world ground plane anchored dynamically to the projected horizon
+        // 1. Clean viewport-bound ground plane anchored dynamically to the projected horizon (no off-screen polygons)
         val groundFillTop = (horizonY - 2f).coerceAtLeast(0f)
         scope.drawRect(
             color = baseTerrainColor,
             topLeft = Offset(0f, groundFillTop),
             size = Size(width, (height - groundFillTop).coerceAtLeast(1f))
         )
-        val terrainSpanX = 420f * invZoom
-        val horizL = camera.project(Vector3D(camera.x - terrainSpanX, safeFarY, 0f), width, height)
-        val horizR = camera.project(Vector3D(camera.x + terrainSpanX, safeFarY, 0f), width, height)
-        val nearL = camera.project(Vector3D(camera.x - terrainSpanX, safeNearY, 0f), width, height)
-        val nearR = camera.project(Vector3D(camera.x + terrainSpanX, safeNearY, 0f), width, height)
 
-        if (horizL != null && horizR != null && nearL != null && nearR != null) {
-            val terrainPath = tmpPath.apply {
-                reset()
-                moveTo(horizL.screenPos.x, horizL.screenPos.y)
-                lineTo(horizR.screenPos.x, horizR.screenPos.y)
-                lineTo(nearR.screenPos.x, nearR.screenPos.y)
-                lineTo(nearL.screenPos.x, nearL.screenPos.y)
-                close()
-            }
-            scope.drawPath(terrainPath, baseTerrainColor, style = Fill)
-        }
-
-        // 1b. Deterministic Ground Patches kept forward toward mid-field so lower combat area stays clean
-        val cellSize = 18
-        val patchSpanX = 110f * invZoom
+        // 2. Soft organic natural terrain contours (zero hard rectangular blocks, zero roads/paths)
+        val cellSize = 20
+        val patchSpanX = 92f * invZoom
         val startCellX = ((camera.x - patchSpanX) / cellSize).toInt()
         val endCellX = ((camera.x + patchSpanX) / cellSize).toInt()
-        val startCellY = ((camera.y + 4f) / cellSize).toInt()
+        val startCellY = ((camera.y + 6f) / cellSize).toInt()
         val endCellY = (endY / cellSize).toInt()
 
         for (gx in startCellX..endCellX) {
@@ -583,112 +553,45 @@ class Renderer3D(
                 if ((hash and 3) == 1 || (hash and 3) == 2) {
                     val patchX = gx * cellSize + ((hash ushr 3) % 9 - 4).toFloat()
                     val patchY = gy * cellSize + ((hash ushr 7) % 9 - 4).toFloat()
-                    val patchW = 6.0f + ((hash ushr 11) and 3) * 1.8f
-                    val patchH = 4.2f + ((hash ushr 13) and 3) * 1.5f
+                    val patchW = 5.5f + ((hash ushr 11) and 3) * 1.4f
+                    val center = camera.project(Vector3D(patchX, patchY, 0.002f), width, height) ?: continue
+                    val rx = (patchW * (center.scale / 18f)).coerceIn(2f, width * 0.14f)
+                    if (center.screenPos.x + rx < 0f || center.screenPos.x - rx > width) continue
+                    if (center.screenPos.y < groundFillTop || center.screenPos.y > height) continue
 
-                    val pL1 = camera.project(Vector3D(patchX - patchW, patchY - patchH, 0.002f), width, height)
-                    val pR1 = camera.project(Vector3D(patchX + patchW, patchY - patchH, 0.002f), width, height)
-                    val pL2 = camera.project(Vector3D(patchX - patchW * 0.85f, patchY + patchH, 0.002f), width, height)
-                    val pR2 = camera.project(Vector3D(patchX + patchW * 0.85f, patchY + patchH, 0.002f), width, height)
-
-                    if (pL1 != null && pR1 != null && pL2 != null && pR2 != null) {
-                        val earthQuad = tmpPath.apply {
-                            reset()
-                            moveTo(pL1.screenPos.x, pL1.screenPos.y)
-                            lineTo(pR1.screenPos.x, pR1.screenPos.y)
-                            lineTo(pR2.screenPos.x, pR2.screenPos.y)
-                            lineTo(pL2.screenPos.x, pL2.screenPos.y)
-                            close()
-                        }
-                        scope.drawPath(earthQuad, soilPatchOuter.copy(alpha = 0.36f), style = Fill)
-
-                        if ((hash and 7) < 3) {
-                            val center = camera.project(Vector3D(patchX, patchY, 0.004f), width, height)
-                            if (center != null) {
-                                val rPx = patchW * (center.scale / 18f) * 1.0f
-                                scope.drawOval(
-                                    soilPatchInner.copy(alpha = 0.34f),
-                                    Offset(center.screenPos.x - rPx, center.screenPos.y - rPx * 0.45f),
-                                    Size(rPx * 2f, rPx * 0.9f)
-                                )
-                            }
-                        }
+                    scope.drawOval(
+                        color = soilPatchOuter.copy(alpha = 0.24f),
+                        topLeft = Offset(center.screenPos.x - rx, center.screenPos.y - rx * 0.42f),
+                        size = Size(rx * 2f, rx * 0.84f)
+                    )
+                    if ((hash and 7) < 3) {
+                        scope.drawOval(
+                            color = soilPatchInner.copy(alpha = 0.22f),
+                            topLeft = Offset(center.screenPos.x - rx * 0.62f, center.screenPos.y - rx * 0.25f),
+                            size = Size(rx * 1.24f, rx * 0.50f)
+                        )
                     }
                 }
             }
         }
 
-        // 2. Themed Empire Waterway (Magma River / Ion Channel / Sludge Canal / Naval Channel)
-        val riverStep = 10f
-        var ry = startY
-        while (ry <= endY - riverStep) {
-            val nextY = ry + riverStep
-            val rx1 = sin(ry * 0.045f) * 32f - 6f
-            val rx2 = sin(nextY * 0.045f) * 32f - 6f
-
-            val bankHalfW = 18f
-            val waterHalfW = 13f
-
-            val bL1 = camera.project(Vector3D(rx1 - bankHalfW, ry, 0.005f), width, height)
-            val bR1 = camera.project(Vector3D(rx1 + bankHalfW, ry, 0.005f), width, height)
-            val bL2 = camera.project(Vector3D(rx2 - bankHalfW, nextY, 0.005f), width, height)
-            val bR2 = camera.project(Vector3D(rx2 + bankHalfW, nextY, 0.005f), width, height)
-
-            if (bL1 != null && bR1 != null && bL2 != null && bR2 != null) {
-                val bankQuad = tmpPath.apply {
-                    reset()
-                    moveTo(bL1.screenPos.x, bL1.screenPos.y)
-                    lineTo(bR1.screenPos.x, bR1.screenPos.y)
-                    lineTo(bR2.screenPos.x, bR2.screenPos.y)
-                    lineTo(bL2.screenPos.x, bL2.screenPos.y)
-                    close()
-                }
-                scope.drawPath(bankQuad, bankColor.copy(alpha = 0.78f), style = Fill)
-            }
-
-            val wL1 = camera.project(Vector3D(rx1 - waterHalfW, ry, 0.015f), width, height)
-            val wR1 = camera.project(Vector3D(rx1 + waterHalfW, ry, 0.015f), width, height)
-            val wL2 = camera.project(Vector3D(rx2 - waterHalfW, nextY, 0.015f), width, height)
-            val wR2 = camera.project(Vector3D(rx2 + waterHalfW, nextY, 0.015f), width, height)
-
-            if (wL1 != null && wR1 != null && wL2 != null && wR2 != null) {
-                val waterQuad = tmpPath.apply {
-                    reset()
-                    moveTo(wL1.screenPos.x, wL1.screenPos.y)
-                    lineTo(wR1.screenPos.x, wR1.screenPos.y)
-                    lineTo(wR2.screenPos.x, wR2.screenPos.y)
-                    lineTo(wL2.screenPos.x, wL2.screenPos.y)
-                    close()
-                }
-                scope.drawPath(waterQuad, riverMainColor.copy(alpha = 0.78f), style = Fill)
-
-                val m1 = (wL1.screenPos + wR1.screenPos) / 2f
-                val m2 = (wL2.screenPos + wR2.screenPos) / 2f
-                scope.drawLine(riverHighlightColor.copy(alpha = 0.45f), m1, m2, (wL1.screenPos - wR1.screenPos).getDistance() * 0.30f, StrokeCap.Round)
-            }
-
-            ry += riverStep
-        }
-
-        // 3. Subtle terrain elevation / tactical sector lines for 3D motion & depth
-        val contourStep = 24f
+        // 3. Subtle horizontal motion depth lines clipped to viewport width
+        val contourStep = 26f
         var cyLine = (camera.y / contourStep).toInt() * contourStep + contourStep
-        val contourSpanX = 160f * invZoom
-        while (cyLine <= camera.y + 130f * invZoom) {
-            val lProj = camera.project(Vector3D(camera.x - contourSpanX, cyLine, 0.008f), width, height)
-            val rProj = camera.project(Vector3D(camera.x + contourSpanX, cyLine, 0.008f), width, height)
-            if (lProj != null && rProj != null) {
+        while (cyLine <= camera.y + 135f * invZoom) {
+            val cProj = camera.project(Vector3D(camera.x, cyLine, 0.008f), width, height)
+            if (cProj != null && cProj.screenPos.y >= groundFillTop && cProj.screenPos.y <= height) {
                 scope.drawLine(
-                    color = Color.Black.copy(alpha = 0.07f),
-                    start = lProj.screenPos,
-                    end = rProj.screenPos,
-                    strokeWidth = 1.2f
+                    color = Color.Black.copy(alpha = 0.055f),
+                    start = Offset(0f, cProj.screenPos.y),
+                    end = Offset(width, cProj.screenPos.y),
+                    strokeWidth = 1.1f
                 )
             }
             cyLine += contourStep
         }
 
-        // 5. Perspective horizon haze / near-ground vignette overlay
+        // 4. Perspective horizon haze / near-ground depth overlay
         cachedGroundDepthBrush?.let { depthBrush ->
             val depthTop = (horizonY - height * 0.06f).coerceAtLeast(0f)
             scope.drawRect(

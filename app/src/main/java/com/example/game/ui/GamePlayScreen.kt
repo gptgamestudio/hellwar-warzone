@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -81,11 +82,22 @@ fun GamePlayScreen(
     LaunchedEffect(
         tacticalSettings.isSfxActive,
         tacticalSettings.isMusicActive,
+        tacticalSettings.isRadioActive,
+        tacticalSettings.sfxVolume,
+        tacticalSettings.musicVolume,
+        tacticalSettings.radioVolume,
         isFullScreenAdShowing
     ) {
         audioSystem.setAudioEnabled(
             sfxEnabled = tacticalSettings.isSfxActive && !isFullScreenAdShowing,
-            musicEnabled = tacticalSettings.isMusicActive && !isFullScreenAdShowing
+            musicEnabled = tacticalSettings.isMusicActive && !isFullScreenAdShowing,
+            radioEnabled = tacticalSettings.isRadioActive && !isFullScreenAdShowing
+        )
+        audioSystem.setVolumes(
+            sfx = tacticalSettings.sfxVolume,
+            music = tacticalSettings.musicVolume,
+            radio = tacticalSettings.radioVolume,
+            ambience = tacticalSettings.sfxVolume
         )
     }
 
@@ -323,9 +335,12 @@ fun GamePlayScreen(
         hudState.isGameOver,
         hudState.isVictory,
         tacticalSettings.isMusicActive,
-        tacticalSettings.isSfxActive
+        tacticalSettings.isSfxActive,
+        tacticalSettings.musicVolume,
+        tacticalSettings.sfxVolume
     ) {
         engine.isPaused = isPaused || isFullScreenAdShowing || isExitingBattle
+        engine.syncMusicContext()
         val canPlayBattleAudio = !isPaused &&
             !isFullScreenAdShowing &&
             !isExitingBattle &&
@@ -564,12 +579,13 @@ fun GamePlayScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
                 .background(Color(0xFF0E1621))
                 .onSizeChanged { viewportSize = it }
         ) {
             if (isLandscapeViewportStable) {
                 // 3D Canvas Rendering (reads frameTick so every simulation step triggers a crisp redraw)
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     @Suppress("UNUSED_VARIABLE")
                     val currentTick = frameTick
                     if (size.width > size.height && size.width > 0f && size.height > 0f) {
@@ -674,6 +690,18 @@ fun GamePlayScreen(
                 soundAndMusicEnabled = tacticalSettings.soundAndMusicEnabled,
                 onToggleSoundAndMusic = { enabled ->
                     settingsManager.setSoundAndMusicEnabled(enabled)
+                },
+                sfxEnabled = tacticalSettings.isSfxActive,
+                onToggleSfx = { enabled ->
+                    settingsManager.setSfxEnabled(enabled)
+                },
+                musicEnabled = tacticalSettings.isMusicActive,
+                onToggleMusic = { enabled ->
+                    settingsManager.setMusicEnabled(enabled)
+                },
+                radioEnabled = tacticalSettings.isRadioActive,
+                onToggleRadio = { enabled ->
+                    settingsManager.setRadioEnabled(enabled)
                 }
             )
             }
