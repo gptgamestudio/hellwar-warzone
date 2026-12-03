@@ -147,8 +147,8 @@ class Camera3D(
         if (!scale.isFinite()) return null
 
         val projX = (screenWidth / 2f) + (relX * scale)
-        // Position player helicopter noticeably lower on screen so center battle area and enemies stay clear
-        val projY = (screenHeight * 0.752f) - (height * scale)
+        // Position player helicopter cleanly lower on screen so center battle area, enemies, and Big Boss stay clear above it
+        val projY = (screenHeight * 0.768f) - (height * scale)
         if (!projX.isFinite() || !projY.isFinite()) return null
 
         return ProjectedPoint(
