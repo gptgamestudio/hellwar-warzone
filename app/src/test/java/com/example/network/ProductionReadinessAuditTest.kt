@@ -145,18 +145,34 @@ class ProductionReadinessAuditTest : FirestoreEmulatorTestBase() {
 
         val firstSlowStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val allowFirstSlowFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val secondStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val allowSecondFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val thirdStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val allowThirdFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
         val probeCalls = java.util.concurrent.atomic.AtomicInteger(0)
 
         val monitor = NetworkMonitor(
             context = context,
             pingProbe = {
-                val callNum = probeCalls.incrementAndGet()
-                if (callNum == 1) {
-                    firstSlowStarted.complete(Unit)
-                    allowFirstSlowFinish.await()
-                    null // Slow stale probe fails; must never overwrite newer generation
-                } else {
-                    19L
+                when (probeCalls.incrementAndGet()) {
+                    1 -> {
+                        firstSlowStarted.complete(Unit)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            allowFirstSlowFinish.await()
+                        }
+                        null // Slow stale probe fails; must never overwrite newer generation
+                    }
+                    2 -> {
+                        secondStarted.complete(Unit)
+                        allowSecondFinish.await()
+                        19L
+                    }
+                    3 -> {
+                        thirdStarted.complete(Unit)
+                        allowThirdFinish.await()
+                        19L
+                    }
+                    else -> 19L
                 }
             }
         )
@@ -167,7 +183,9 @@ class ProductionReadinessAuditTest : FirestoreEmulatorTestBase() {
 
             // Trigger a superseding verification while the first is still blocked
             monitor.triggerConnectionVerification()
+            withTimeout(2000L) { secondStarted.await() }
             assertEquals(OnlineStatus.Authenticating, monitor.status.value)
+            allowSecondFinish.complete(Unit)
 
             // Let the stale first probe finish with null after the second succeeds with 19ms
             val connected = awaitStatus(monitor) { it is OnlineStatus.Connected } as OnlineStatus.Connected
@@ -193,11 +211,16 @@ class ProductionReadinessAuditTest : FirestoreEmulatorTestBase() {
                 }
                 shadowCm.setNetworkCapabilities(net, validated)
                 monitor.triggerConnectionVerification()
+                withTimeout(2000L) { thirdStarted.await() }
                 assertEquals(OnlineStatus.Authenticating, monitor.status.value)
+                allowThirdFinish.complete(Unit)
                 val reconnected = awaitStatus(monitor) { it is OnlineStatus.Connected } as OnlineStatus.Connected
                 assertEquals(19L, reconnected.latencyMs)
             }
         } finally {
+            allowFirstSlowFinish.complete(Unit)
+            allowSecondFinish.complete(Unit)
+            allowThirdFinish.complete(Unit)
             monitor.cleanup()
         }
     }

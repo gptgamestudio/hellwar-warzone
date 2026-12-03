@@ -905,7 +905,7 @@
 
           if (apkAsset && apkAsset.browser_download_url && apkAsset.size > 0) {
             var mb = (apkAsset.size / (1024 * 1024)).toFixed(2) + " MB";
-            var pubDate = (release.published_at || "").slice(0, 10) || "Verified";
+            var pubDate = (apkAsset.updated_at || release.published_at || "").slice(0, 10) || "Verified";
             btnEl.href = apkAsset.browser_download_url;
             btnEl.setAttribute("download", apkAsset.name || "helicopter-war.apk");
             btnEl.textContent = "Download " + (apkAsset.name || "helicopter-war.apk") + " (" + release.tag_name + " \u00B7 " + mb + ")";
