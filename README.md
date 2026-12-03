@@ -26,13 +26,13 @@
 <!-- RELEASE_INFO_START -->
 | Field | Details |
 |---|---|
-| **Direct APK Download** | **[Download `helicopter-war.apk` (Direct APK)](https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk)** |
-| **Latest Version** | `v1.0.5` *(pending CI release build on push)* |
-| **APK File** | `helicopter-war.apk` |
+| **Direct APK Download** | **[Download `helicopter-war.apk` (Direct APK)](https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.5/helicopter-war.apk)** |
+| **Latest Version** | `v1.0.5` |
+| **APK File** | `helicopter-war.apk` (30.45 MB) |
 | **Release Date** | `2026-12-03` |
 | **Official Website (GitHub Pages)** | [gptgamestudio.github.io/hellwar-warzone](https://gptgamestudio.github.io/hellwar-warzone/) |
 | **Official Website (Firebase)** | [hellwar-warzone.web.app](https://hellwar-warzone.web.app/) |
-| **All Releases** | [View Latest Releases](https://github.com/gptgamestudio/hellwar-warzone/releases) |
+| **All Releases** | [View v1.0.5 Release Notes](https://github.com/gptgamestudio/hellwar-warzone/releases/tag/v1.0.5) |
 <!-- RELEASE_INFO_END -->
 
 ### How Direct APK Releases Auto-Update
