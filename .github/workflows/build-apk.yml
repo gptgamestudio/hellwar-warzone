@@ -166,13 +166,17 @@ jobs:
         if: steps.release_meta.outputs.should_release == 'true'
         run: |
           cp dist-apk/helicopter-war.apk "$RUNNER_TEMP/helicopter-war.apk"
+          TARGET_BRANCH="${{ github.event.repository.default_branch }}"
+          if [ -z "$TARGET_BRANCH" ]; then
+            TARGET_BRANCH="main"
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B main origin/main
+          git fetch origin "$TARGET_BRANCH"
+          git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
           python3 .github/scripts/update-release-metadata.py "${{ steps.release_meta.outputs.tag }}" "$RUNNER_TEMP/helicopter-war.apk"
           git add README.md index.html hosting/index.html release-info.json hosting/release-info.json sitemap.xml hosting/sitemap.xml
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): update site and README for ${{ steps.release_meta.outputs.tag }} [skip ci]"
-            git push origin main
+            git push origin "$TARGET_BRANCH"
           fi
