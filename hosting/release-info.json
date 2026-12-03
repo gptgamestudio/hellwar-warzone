@@ -1,13 +1,13 @@
 {
-  "version": "v1.0.4",
-  "versionName": "1.0.4",
+  "version": "v1.0.5",
+  "versionName": "1.0.5",
   "apkFileName": "helicopter-war.apk",
-  "apkSizeBytes": 31933510,
-  "apkSizeFormatted": "30.45 MB",
+  "apkSizeBytes": 40308362,
+  "apkSizeFormatted": "38.44 MB",
   "releaseDate": "2026-12-03",
-  "downloadUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.4/helicopter-war.apk",
-  "releaseUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/tag/v1.0.4",
+  "downloadUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk",
+  "releaseUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/latest",
   "packageName": "com.hellwar.game",
   "minAndroid": "Android 7.0 (API 24+)",
-  "status": "published"
+  "status": "pending-ci-release"
 }

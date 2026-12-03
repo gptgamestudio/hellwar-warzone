@@ -26,13 +26,13 @@
 <!-- RELEASE_INFO_START -->
 | Field | Details |
 |---|---|
-| **Direct APK Download** | **[Download `helicopter-war.apk` (Direct APK)](https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.4/helicopter-war.apk)** |
-| **Latest Version** | `v1.0.4` |
-| **APK File** | `helicopter-war.apk` (30.45 MB) |
+| **Direct APK Download** | **[Download `helicopter-war.apk` (Direct APK)](https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk)** |
+| **Latest Version** | `v1.0.5` *(pending CI release build on push)* |
+| **APK File** | `helicopter-war.apk` |
 | **Release Date** | `2026-12-03` |
 | **Official Website (GitHub Pages)** | [gptgamestudio.github.io/hellwar-warzone](https://gptgamestudio.github.io/hellwar-warzone/) |
 | **Official Website (Firebase)** | [hellwar-warzone.web.app](https://hellwar-warzone.web.app/) |
-| **All Releases** | [View v1.0.4 Release Notes](https://github.com/gptgamestudio/hellwar-warzone/releases/tag/v1.0.4) |
+| **All Releases** | [View Latest Releases](https://github.com/gptgamestudio/hellwar-warzone/releases) |
 <!-- RELEASE_INFO_END -->
 
 ### How Direct APK Releases Auto-Update
@@ -43,7 +43,12 @@ Whenever you push changes to `main` (e.g., via AI Studio **Push to GitHub**), pu
 
 ---
 
-## Release Highlights (`v1.0.4`)
+## Release Highlights (`v1.0.5`)
+- **Play War Stage 1 — Road to 1,000,000 Progression:** Complete 4-empire progression across Dragon, Alien, Orc, and Human theaters (250,000 regular enemy kills per empire) with repeating 100-kill Big Boss battles and seamless empire unlocks.
+- **Big Boss Patrol & Telegraphed Weapons:** Smooth continuous end-to-end horizontal Big Boss patrol with synchronized shadow tracking and distinct laser sweep and bomb telegraph/release phases.
+- **Four-Empire Battlefield & Audio Polish:** Lower player camera framing, true battlefield camera zoom with fixed HUD and zoom controls, clean terrain edges, 5-enemy formation spawning, coordinated AI evasion/homing rockets, complete background music + radio + SFX system, and serialized DataStore settings persistence.
+
+## Previous Release (`v1.0.4`)
 - **Cloud-Authoritative Hangar & Non-Destructive Migration:** Server-side Cloud Functions (`functions/`) manage helicopter unlocks, upgrades, camo skins, and `creditsSpentCloud` inside the named enterprise Firestore DB, while safely migrating legacy Hangar state with backups and conflict quarantine.
 - **AdMob ECDSA SSV & UMP Consent:** `RewardedAd` attaches `ServerSideVerificationOptions` verified on `admobSsvWebhook` with replay protection and server-enforced 10/24h continue quota; all ads strictly gate on UMP `canRequestAds()`.
 - **Upgraded 3D Fleet Visuals, Combat Differentiation & Shield Mitigation:** Distinct 3D gunship silhouettes & active skin paint in Hangar and combat, class-specific autocannon fire rates / missile capacity / upgrade scaling, armor/shield damage mitigation, and live in-game Top 5 Global Leaderboard.

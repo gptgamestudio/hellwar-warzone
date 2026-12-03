@@ -34,10 +34,10 @@
     "name": "Helicopter War: Empire Endless Battle",
     "operatingSystem": "Android 7.0+",
     "applicationCategory": "GameApplication",
-    "softwareVersion": "1.0.4",
+    "softwareVersion": "1.0.5",
     "datePublished": "2026-12-03",
-    "fileSize": "30.45 MB",
-    "downloadUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.4/helicopter-war.apk",
+    "fileSize": "38.44 MB",
+    "downloadUrl": "https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk",
     "image": "https://hellwar-warzone.web.app/assets/site/hero-gunship.jpg",
     "screenshot": [
       "https://hellwar-warzone.web.app/assets/site/screenshot-sortie.jpg",
@@ -565,11 +565,11 @@
 
         <div class="actions">
           <!-- RELEASE_BUTTONS_START -->
-          <a id="download-apk-btn" class="btn btn-primary" href="https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.4/helicopter-war.apk" download="helicopter-war.apk" rel="noopener">
-            Download helicopter-war.apk (v1.0.4 &middot; 30.45 MB)
+          <a id="download-apk-btn" class="btn btn-primary" href="https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk" download="helicopter-war.apk" rel="noopener">
+            Download helicopter-war.apk (v1.0.5)
           </a>
-          <a id="all-releases-btn" class="btn btn-secondary" href="https://github.com/gptgamestudio/hellwar-warzone/releases/tag/v1.0.4" target="_blank" rel="noopener">
-            Release v1.0.4 Notes
+          <a id="all-releases-btn" class="btn btn-secondary" href="https://github.com/gptgamestudio/hellwar-warzone/releases/latest" target="_blank" rel="noopener">
+            Latest Release Notes
           </a>
 <!-- RELEASE_BUTTONS_END -->
           <button type="button" id="share-game-btn" class="btn btn-secondary btn-share" aria-label="Share Helicopter War download link on social media">
@@ -594,9 +594,9 @@
 
         <div class="stats-bar">
           <!-- RELEASE_STATS_START -->
-        <div class="stat-item"><span>Latest Version</span><strong id="meta-version">v1.0.4</strong></div>
+        <div class="stat-item"><span>Latest Version</span><strong id="meta-version">v1.0.5</strong></div>
         <div class="stat-item"><span>APK File</span><strong id="meta-filename">helicopter-war.apk</strong></div>
-        <div class="stat-item"><span>File Size</span><strong id="meta-size">30.45 MB</strong></div>
+        <div class="stat-item"><span>File Size</span><strong id="meta-size">Auto-updated on CI</strong></div>
         <div class="stat-item"><span>Release Date</span><strong id="meta-date">2026-12-03</strong></div>
 <!-- RELEASE_STATS_END -->
         </div>
@@ -875,9 +875,29 @@
           }
         })
         .catch(function () {
-          if (statusEl) {
-            statusEl.textContent = "Direct APK download configured at GitHub Releases latest/download/helicopter-war.apk.";
-          }
+          fetch("release-info.json")
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (info) {
+              if (info && info.downloadUrl) {
+                if (btnEl) {
+                  btnEl.href = info.downloadUrl;
+                  btnEl.setAttribute("download", info.apkFileName || "helicopter-war.apk");
+                  btnEl.textContent = "Download " + (info.apkFileName || "helicopter-war.apk") + " (" + (info.version || "Latest") + (info.apkSizeFormatted ? " \u00B7 " + info.apkSizeFormatted : "") + ")";
+                }
+                if (relBtnEl && info.releaseUrl) relBtnEl.href = info.releaseUrl;
+                if (verEl && info.version) verEl.textContent = info.version;
+                if (sizeEl && info.apkSizeFormatted) sizeEl.textContent = info.apkSizeFormatted;
+                if (dateEl && info.releaseDate) dateEl.textContent = info.releaseDate;
+              }
+              if (statusEl) {
+                statusEl.textContent = "Direct APK download configured at GitHub Releases latest/download/helicopter-war.apk.";
+              }
+            })
+            .catch(function () {
+              if (statusEl) {
+                statusEl.textContent = "Direct APK download configured at GitHub Releases latest/download/helicopter-war.apk.";
+              }
+            });
         });
     })();
 
@@ -1207,7 +1227,7 @@
 
       function getSharePayload() {
         var verEl = document.getElementById("meta-version");
-        var ver = (verEl && verEl.textContent) ? verEl.textContent.trim() : "v1.0.4";
+        var ver = (verEl && verEl.textContent) ? verEl.textContent.trim() : "v1.0.5";
         var downloadUrl = (downloadBtn && downloadBtn.href)
           ? downloadBtn.href
           : "https://github.com/gptgamestudio/hellwar-warzone/releases/latest/download/helicopter-war.apk";
