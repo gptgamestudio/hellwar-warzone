@@ -31,6 +31,8 @@ import com.example.game.engine.EndlessSyncStatus
 import com.example.game.engine.GameEngine
 import com.example.game.engine.GameMode
 import com.example.game.engine.Renderer3D
+import com.example.game.engine.RoadEmpireCompletionEvent
+import com.example.game.engine.RoadEmpireSeed
 import com.example.game.model.EmpireType
 import com.example.game.network.AdContinueQuota
 import com.example.game.network.CampaignProgressionManager
@@ -62,6 +64,9 @@ fun GamePlayScreen(
     onUpdateEmpireEndlessRecord: ((empire: EmpireType, highestWave: Int, bestScore: Int, wavesCompleted: Int, empireRegularKills: Int, cycleKills: Int, empireBossesDefeated: Int) -> Unit)? = null,
     onStartEndlessSession: (suspend (EmpireType) -> Result<String>)? = null,
     onClaimEndlessWave: (suspend (sessionId: String, waveNumber: Int, waveKills: Int) -> Result<EndlessWaveSettlementOutcome>)? = null,
+    isRoadToMillionMode: Boolean = false,
+    onRoadEmpireCompleted: ((RoadEmpireCompletionEvent) -> Unit)? = null,
+    roadNextEmpireSeedProvider: ((EmpireType) -> RoadEmpireSeed)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -109,12 +114,21 @@ fun GamePlayScreen(
     val coroutineScope = rememberCoroutineScope()
     val activeUpgradesSnapshot = profile.getUpgrades(profile.selectedHelicopterClass).copy()
 
-    val initialEmpireProgress = remember(initialEndlessRecord, selectedEmpire) {
-        initialEndlessRecord.progressFor(selectedEmpire)
+    var activeTheaterEmpire by remember(gameMode, selectedEmpire) {
+        mutableStateOf(
+            if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+                resumeEndlessCheckpoint?.activeEmpire ?: selectedEmpire
+            } else {
+                selectedEmpire
+            }
+        )
     }
-    val otherEmpiresCappedKills = remember(initialEndlessRecord, selectedEmpire) {
+    val initialEmpireProgress = remember(gameMode, selectedEmpire) {
+        initialEndlessRecord.progressFor(activeTheaterEmpire)
+    }
+    val otherEmpiresCappedKills = remember(gameMode, selectedEmpire) {
         EmpireType.entries
-            .filter { it != selectedEmpire }
+            .filter { it != activeTheaterEmpire }
             .sumOf { initialEndlessRecord.progressFor(it).cappedChallengeKills }
     }
 
@@ -130,14 +144,14 @@ fun GamePlayScreen(
         }
     }
     val inFlightWaves = remember(gameMode, selectedEmpire) { mutableSetOf<Int>() }
-    var bestEndlessWave by remember(initialEmpireProgress, initialEndlessRecord) {
+    var bestEndlessWave by remember(gameMode, selectedEmpire) {
         mutableStateOf(maxOf(initialEmpireProgress.highestWave, if (initialEndlessRecord.empireProgress.isEmpty()) initialEndlessRecord.highestWave else 0))
     }
-    var bestEndlessScore by remember(initialEmpireProgress, initialEndlessRecord) {
+    var bestEndlessScore by remember(gameMode, selectedEmpire) {
         mutableStateOf(maxOf(initialEmpireProgress.bestSurvivalScore, if (initialEndlessRecord.empireProgress.isEmpty()) initialEndlessRecord.bestSurvivalScore else 0))
     }
-    var bestTotalRegularKills by remember(initialEmpireProgress) { mutableStateOf(initialEmpireProgress.regularKills) }
-    var bestBossesDefeated by remember(initialEmpireProgress) { mutableStateOf(initialEmpireProgress.bossesDefeated) }
+    var bestTotalRegularKills by remember(gameMode, selectedEmpire) { mutableStateOf(initialEmpireProgress.regularKills) }
+    var bestBossesDefeated by remember(gameMode, selectedEmpire) { mutableStateOf(initialEmpireProgress.bossesDefeated) }
     var endlessSyncStatus by remember(gameMode, selectedEmpire) {
         mutableStateOf(
             if (pendingClaimWaves.isNotEmpty()) EndlessSyncStatus.PENDING_OFFLINE else EndlessSyncStatus.IDLE
@@ -159,7 +173,7 @@ fun GamePlayScreen(
             bestBossesDefeated
         )
         onUpdateEmpireEndlessRecord?.invoke(
-            selectedEmpire,
+            targetEngine.selectedEmpire,
             bestEndlessWave,
             bestEndlessScore,
             wavesDone,
@@ -188,7 +202,7 @@ fun GamePlayScreen(
         }
         var sid = endlessSessionId
         if (sid.isNullOrBlank()) {
-            val sessionResult = onStartEndlessSession(selectedEmpire)
+            val sessionResult = onStartEndlessSession(targetEngine.selectedEmpire)
             sid = sessionResult.getOrNull()
             if (!sid.isNullOrBlank()) {
                 endlessSessionId = sid
@@ -267,6 +281,59 @@ fun GamePlayScreen(
             initialEndlessCycleKills = if (gameMode == GameMode.ENDLESS_SURVIVAL) initialEmpireProgress.cycleKills else 0,
             initialEndlessBossesDefeated = if (gameMode == GameMode.ENDLESS_SURVIVAL) initialEmpireProgress.bossesDefeated else 0,
             otherEmpiresCappedKills = if (gameMode == GameMode.ENDLESS_SURVIVAL) otherEmpiresCappedKills else 0,
+            isRoadToMillionMode = isRoadToMillionMode && gameMode == GameMode.ENDLESS_SURVIVAL,
+            roadNextEmpireSeedProvider = roadNextEmpireSeedProvider,
+            onRoadEmpireCompleted = { event ->
+                onUpdateEndlessRecord(
+                    event.highestWave,
+                    event.bestScore,
+                    event.wavesCompleted,
+                    event.regularKills,
+                    event.bossesDefeated
+                )
+                onUpdateEmpireEndlessRecord?.invoke(
+                    event.completedEmpire,
+                    event.highestWave,
+                    event.bestScore,
+                    event.wavesCompleted,
+                    event.regularKills,
+                    event.cycleKills,
+                    event.bossesDefeated
+                )
+                onRoadEmpireCompleted?.invoke(event)
+                val nextEmpire = event.nextEmpire
+                if (nextEmpire != null) {
+                    activeTheaterEmpire = nextEmpire
+                    settledWaves.clear()
+                    pendingClaimWaves.clear()
+                    inFlightWaves.clear()
+                    endlessSessionId = null
+                    endlessSyncStatus = EndlessSyncStatus.IDLE
+                    val seed = roadNextEmpireSeedProvider?.invoke(nextEmpire)
+                    val nextProgress = initialEndlessRecord.progressFor(nextEmpire)
+                    bestEndlessWave = nextProgress.highestWave.coerceAtLeast(1)
+                    bestEndlessScore = maxOf(bestEndlessScore, nextProgress.bestSurvivalScore)
+                    bestTotalRegularKills = seed?.regularKills ?: nextProgress.regularKills
+                    bestBossesDefeated = seed?.bossesDefeated ?: nextProgress.bossesDefeated
+                    val activeEngine = engineRef.value
+                    if (activeEngine != null) {
+                        activeEngine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
+                        onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(activeEngine))
+                        if (onStartEndlessSession != null) {
+                            coroutineScope.launch {
+                                val res = onStartEndlessSession(nextEmpire)
+                                res.onSuccess { sid ->
+                                    endlessSessionId = sid
+                                    endlessSyncStatus = EndlessSyncStatus.SYNCED
+                                }.onFailure {
+                                    endlessSyncStatus = EndlessSyncStatus.PENDING_OFFLINE
+                                }
+                                activeEngine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
+                            }
+                        }
+                    }
+                }
+            },
             onEndlessWaveCompleted = { event ->
                 if (!settledWaves.contains(event.waveNumber) && !pendingClaimWaves.containsKey(event.waveNumber)) {
                     pendingClaimWaves[event.waveNumber] = event.waveKills
@@ -299,7 +366,7 @@ fun GamePlayScreen(
                     bestBossesDefeated = maxOf(bestBossesDefeated, event.bossNumber)
                     onUpdateEndlessRecord(bestEndlessWave, bestEndlessScore, 0, bestTotalRegularKills, bestBossesDefeated)
                     onUpdateEmpireEndlessRecord?.invoke(
-                        selectedEmpire,
+                        event.empire,
                         bestEndlessWave,
                         bestEndlessScore,
                         0,
@@ -386,13 +453,14 @@ fun GamePlayScreen(
             if (resumeEndlessCheckpoint != null) {
                 engine.restoreFromEndlessCheckpoint(resumeEndlessCheckpoint)
             }
+            activeTheaterEmpire = engine.selectedEmpire
             bestEndlessWave = maxOf(bestEndlessWave, engine.currentWave)
             bestEndlessScore = maxOf(bestEndlessScore, engine.score)
             bestTotalRegularKills = maxOf(bestTotalRegularKills, engine.endlessTotalRegularKills)
             bestBossesDefeated = maxOf(bestBossesDefeated, engine.endlessBossesDefeated)
             engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
             if (endlessSessionId.isNullOrBlank() && onStartEndlessSession != null) {
-                val res = onStartEndlessSession(selectedEmpire)
+                val res = onStartEndlessSession(engine.selectedEmpire)
                 res.onSuccess { sid ->
                     endlessSessionId = sid
                     if (pendingClaimWaves.isNotEmpty()) {
@@ -640,7 +708,7 @@ fun GamePlayScreen(
                             engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
                             if (onStartEndlessSession != null) {
                                 coroutineScope.launch {
-                                    val res = onStartEndlessSession(selectedEmpire)
+                                    val res = onStartEndlessSession(engine.selectedEmpire)
                                     res.onSuccess { sid ->
                                         endlessSessionId = sid
                                         endlessSyncStatus = EndlessSyncStatus.SYNCED

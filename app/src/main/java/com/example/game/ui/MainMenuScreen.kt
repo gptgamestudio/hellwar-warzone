@@ -237,14 +237,14 @@ fun MainMenuScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = if (resumeCheckpoint != null) "NEW SORTIE — STAGE $highestStageNumber" else "PLAY WAR — STAGE $highestStageNumber",
+                        text = "PLAY WAR — STAGE $highestStageNumber",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
                         color = Color.Black
                     )
                     Text(
-                        text = "DEPLOY ${highestUnlockedEmpire.title.uppercase()}",
+                        text = "ROAD TO 1,000,000 • ${highestUnlockedEmpire.title.uppercase()}",
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xCC000000)

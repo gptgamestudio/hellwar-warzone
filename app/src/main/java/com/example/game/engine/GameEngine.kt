@@ -43,6 +43,24 @@ data class EndlessBossDefeatedEvent(
     val survivalScore: Int
 )
 
+data class RoadEmpireCompletionEvent(
+    val completedEmpire: EmpireType,
+    val nextEmpire: EmpireType?,
+    val regularKills: Int,
+    val cycleKills: Int,
+    val bossesDefeated: Int,
+    val highestWave: Int,
+    val bestScore: Int,
+    val wavesCompleted: Int
+)
+
+data class RoadEmpireSeed(
+    val regularKills: Int = 0,
+    val cycleKills: Int = 0,
+    val bossesDefeated: Int = 0,
+    val otherEmpiresCappedKills: Int = 0
+)
+
 data class GameHudState(
     val health: Float = 100f,
     val maxHealth: Float = 100f,
@@ -143,7 +161,10 @@ class GameEngine(
     private val initialEndlessRegularKills: Int = 0,
     private val initialEndlessCycleKills: Int = 0,
     private val initialEndlessBossesDefeated: Int = 0,
-    private val otherEmpiresCappedKills: Int = 0
+    private val otherEmpiresCappedKills: Int = 0,
+    val isRoadToMillionMode: Boolean = false,
+    private val onRoadEmpireCompleted: ((RoadEmpireCompletionEvent) -> Unit)? = null,
+    private val roadNextEmpireSeedProvider: ((EmpireType) -> RoadEmpireSeed)? = null
 ) {
     val player = PlayerHelo()
     val camera = Camera3D()
@@ -183,6 +204,7 @@ class GameEngine(
     val bullets = mutableListOf<TracerBullet>()
     val rockets = mutableListOf<RocketCluster>()
     val missiles = mutableListOf<GuidedMissile>()
+    val bossBombs = mutableListOf<BossBomb>()
     val enemies = mutableListOf<EnemyTarget>()
     val particles = mutableListOf<VisualParticle>()
     val hazards = mutableListOf<EnvironmentHazard>()
@@ -295,6 +317,8 @@ class GameEngine(
     private var endlessBossRewardClaimed: Boolean = false
     private var empireMilestone250kAnnounced: Boolean = false
     private var millionMilestoneAnnounced: Boolean = false
+    private var roadOtherEmpiresCappedKills: Int = otherEmpiresCappedKills.coerceAtLeast(0)
+    private var roadCompletionNotifiedEmpires = mutableSetOf<EmpireType>()
     private var bossAnnouncementTitle: String? = null
     private var bossAnnouncementSubtitle: String? = null
 
@@ -360,6 +384,10 @@ class GameEngine(
         private const val BOSS_INTRO_DURATION_SEC = 1.5f
         private const val BOSS_DEFEATED_BANNER_SEC = 2.0f
         private const val NEXT_WAVE_EXPLORATION_SEC = ENDLESS_EXPLORATION_DURATION_SEC - BOSS_DEFEATED_BANNER_SEC
+        private const val BOSS_LASER_PREP_SEC = 0.95f
+        private const val BOSS_LASER_RELEASE_SEC = 1.15f
+        private const val BOSS_BOMB_PREP_SEC = 0.85f
+        private const val BOSS_BOMB_RELEASE_SEC = 0.70f
         private const val PHASE_TIMER_EPSILON = 0.001f
         const val MIN_AIRCRAFT_SEPARATION = 12.5f
         const val MIN_BOSS_AIRCRAFT_SEPARATION = 17.5f
@@ -549,6 +577,7 @@ class GameEngine(
         bullets.clear()
         rockets.clear()
         missiles.clear()
+        bossBombs.clear()
         for (e in enemies) recycleEnemy(e)
         enemies.clear()
         for (p in particles) recycleParticle(p)
@@ -619,6 +648,10 @@ class GameEngine(
             endlessBossRewardClaimed = false
             empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
             millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
+            if (!preserveEndlessCumulative) {
+                roadOtherEmpiresCappedKills = otherEmpiresCappedKills.coerceAtLeast(0)
+                roadCompletionNotifiedEmpires.clear()
+            }
             allBarracks.clear()
             enemyHeadquarters = null
             barracksDestroyedCount = 0
@@ -850,6 +883,7 @@ class GameEngine(
         bullets.clear()
         rockets.clear()
         missiles.clear()
+        bossBombs.clear()
         hazards.clear()
         structures.clear()
         allBarracks.clear()
@@ -2231,7 +2265,10 @@ class GameEngine(
             weakPoint = spec.weakPoint,
             subsystems = spec.subsystems,
             bossHitsRemaining = bossHits,
-            maxBossHits = bossHits
+            maxBossHits = bossHits,
+            patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
+            patrolDirection = 1f,
+            attackPhase = BossAttackPhase.PATROL
         )
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
@@ -2251,10 +2288,14 @@ class GameEngine(
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     bossAnnouncementTitle = null
                     bossAnnouncementSubtitle = null
-                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
-                    syncMusicContext()
-                    audioSystem?.playRadioWaveTransition()
-                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
+                    if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+                        triggerEndlessBossIntro()
+                    } else {
+                        enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
+                        syncMusicContext()
+                        audioSystem?.playRadioWaveTransition()
+                        spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
+                    }
                 } else {
                     val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
                     bossAnnouncementTitle = "INITIAL EXPLORATION"
@@ -2406,7 +2447,10 @@ class GameEngine(
             bossHitsRemaining = bossHits,
             maxBossHits = bossHits,
             endlessBossType = null,
-            bossTier = tier
+            bossTier = tier,
+            patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
+            patrolDirection = 1f,
+            attackPhase = BossAttackPhase.PATROL
         )
         syncMusicContext()
         audioSystem?.playBossWarning()
@@ -2448,10 +2492,10 @@ class GameEngine(
             threatAlert = ThreatAlert("BOSS WARNING: ${boss.name} ENTERED PHASE 2 AGGRESSIVE!", Color(0xFFFF9100), 4.0f)
         }
 
-        // Intelligent Evasive AI: Boss dodges incoming player rockets & guided missiles laterally
+        // Intelligent Evasive AI: Boss dodges incoming player rockets & guided missiles laterally during patrol
         val incomingThreat = missiles.any { !it.isEnemy && (it.pos - boss.pos).length() < 24f } ||
             rockets.any { (it.pos - boss.pos).length() < 20f }
-        if (incomingThreat && !boss.isEvading && boss.evadeCooldownTimer <= 0f) {
+        if (incomingThreat && boss.attackPhase == BossAttackPhase.PATROL && !boss.isEvading && boss.evadeCooldownTimer <= 0f) {
             boss.isEvading = true
             boss.evadeTimer = 0.65f
             boss.evadeCooldownTimer = if (boss.phase >= 2) 2.4f else 3.4f
@@ -2459,33 +2503,115 @@ class GameEngine(
             createExplosion(boss.pos, Color(0xFF00E5FF), count = 6, speed = 5f)
         }
 
-        // Hover & Evasion Flight Positioning (Endless mode allows unbounded +Y beyond Campaign maxY)
-        val targetY = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            (player.pos.y + 22.0f).coerceAtLeast(minY + 12f)
-        } else {
-            (player.pos.y + 22.0f).coerceIn(minY + 12f, maxY - 12f)
+        // Smooth end-to-end horizontal wave patrol with safe standoff ahead of player (never covers player)
+        val patrolHalfSpan = 38.0f
+        if (kotlin.math.abs(player.pos.x - boss.patrolCenterX) > 34.0f) {
+            val driftStep = 4.5f * delta
+            boss.patrolCenterX += (player.pos.x - boss.patrolCenterX).coerceIn(-driftStep, driftStep)
         }
-        boss.pos.y += (targetY - boss.pos.y) * 1.8f * delta
-        if (boss.isEvading) {
-            boss.evadeTimer -= delta
-            boss.pos.x = (boss.pos.x + boss.evadeDirection * 24f * delta).coerceIn(minX + 12f, maxX - 12f)
-            if (boss.evadeTimer <= 0f) {
-                boss.isEvading = false
-            }
+        val leftPatrolBound = (boss.patrolCenterX - patrolHalfSpan).coerceIn(minX + 14f, maxX - 14f)
+        val rightPatrolBound = (boss.patrolCenterX + patrolHalfSpan).coerceIn(minX + 14f, maxX - 14f)
+
+        val hoverWaveY = sin(boss.animationPhase * 1.1f) * 2.2f
+        val baseStandoffY = (player.pos.y + 26.5f + hoverWaveY).coerceAtLeast(player.pos.y + 20.5f)
+        val targetY = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+            baseStandoffY.coerceAtLeast(minY + 12f)
         } else {
-            val weaveSpan = when (boss.endlessBossType) {
-                EndlessBossType.HEAVY_TANK_BOSS -> 8.5f
-                EndlessBossType.ELITE_MECH_SOLDIER_BOSS -> 11.5f
-                else -> 10.5f
+            baseStandoffY.coerceIn(minY + 12f, maxY - 12f)
+        }
+        boss.pos.y += (targetY - boss.pos.y) * 2.4f * delta
+        if (boss.pos.y < player.pos.y + 19.5f && (gameMode == GameMode.ENDLESS_SURVIVAL || player.pos.y + 19.5f <= maxY - 8f)) {
+            boss.pos.y = player.pos.y + 19.5f
+        }
+
+        if (boss.attackPhase == BossAttackPhase.PATROL) {
+            if (boss.isEvading) {
+                boss.evadeTimer -= delta
+                boss.pos.x = (boss.pos.x + boss.evadeDirection * 24f * delta).coerceIn(leftPatrolBound, rightPatrolBound)
+                if (boss.evadeTimer <= 0f) {
+                    boss.isEvading = false
+                }
+            } else {
+                val patrolSpeed = (17.5f + (boss.phase - 1) * 3.0f) * boss.enrageFactor
+                boss.pos.x += boss.patrolDirection * patrolSpeed * delta
+                if (boss.pos.x >= rightPatrolBound) {
+                    boss.pos.x = rightPatrolBound
+                    boss.patrolDirection = -1f
+                } else if (boss.pos.x <= leftPatrolBound) {
+                    boss.pos.x = leftPatrolBound
+                    boss.patrolDirection = 1f
+                }
             }
-            val weaveTargetX = player.pos.x + sin(boss.animationPhase * 0.85f * boss.enrageFactor) * weaveSpan
-            boss.pos.x += (weaveTargetX - boss.pos.x) * 2.2f * delta
         }
         // Keep all Big Boss variants strictly airborne across approach, attack, turning, and retreat
         val targetBossZ = 10.5f + sin(boss.animationPhase * 0.7f) * 0.7f
         boss.pos.z += (targetBossZ - boss.pos.z) * 3.0f * delta
         if (boss.pos.z < 9.0f) boss.pos.z = 9.0f
+
         when (boss.currentAttackMode) {
+            BossAttackMode.LASER_BEAM -> {
+                boss.modeTimer += delta
+                boss.laserDamageTickTimer = (boss.laserDamageTickTimer - delta).coerceAtLeast(0f)
+                when (boss.attackPhase) {
+                    BossAttackPhase.PREPARING -> {
+                        if (boss.modeTimer >= BOSS_LASER_PREP_SEC) {
+                            boss.attackPhase = BossAttackPhase.RELEASING
+                            boss.modeTimer = 0f
+                            boss.laserDamageTickTimer = 0f
+                            audioSystem?.playPlasmaCharge()
+                            createExplosion(Vector3D(boss.laserTargetX, boss.pos.y - 3f, boss.pos.z), Color(0xFFFF1744), count = 10, speed = 7f)
+                        }
+                    }
+                    BossAttackPhase.RELEASING -> {
+                        val tierMult = 1f + (boss.bossTier - 1) * 0.15f
+                        val beamMinY = boss.pos.y - 62f
+                        if (kotlin.math.abs(player.pos.x - boss.laserTargetX) <= 3.6f &&
+                            player.pos.y <= boss.pos.y &&
+                            player.pos.y >= beamMinY &&
+                            boss.laserDamageTickTimer <= 0f
+                        ) {
+                            boss.laserDamageTickTimer = 0.35f
+                            applyPlayerIncomingDamage(rawDamage = 24f * tierMult, hitWeight = 1)
+                            camera.screenShake = 2.8f
+                            createExplosion(player.pos, boss.empire.primaryColor, count = 8, speed = 6f)
+                        }
+                        if (boss.modeTimer >= BOSS_LASER_RELEASE_SEC) {
+                            boss.currentAttackMode = BossAttackMode.CRUISING
+                            boss.attackPhase = BossAttackPhase.PATROL
+                            boss.modeTimer = 0f
+                            boss.attackTimer = 0f
+                        }
+                    }
+                    BossAttackPhase.PATROL -> {
+                        boss.attackPhase = BossAttackPhase.PREPARING
+                        boss.modeTimer = 0f
+                    }
+                }
+            }
+            BossAttackMode.BOMB_SALVO -> {
+                boss.modeTimer += delta
+                when (boss.attackPhase) {
+                    BossAttackPhase.PREPARING -> {
+                        if (boss.modeTimer >= BOSS_BOMB_PREP_SEC) {
+                            boss.attackPhase = BossAttackPhase.RELEASING
+                            boss.modeTimer = 0f
+                            releaseBossBombSalvo(boss)
+                        }
+                    }
+                    BossAttackPhase.RELEASING -> {
+                        if (boss.modeTimer >= BOSS_BOMB_RELEASE_SEC) {
+                            boss.currentAttackMode = BossAttackMode.CRUISING
+                            boss.attackPhase = BossAttackPhase.PATROL
+                            boss.modeTimer = 0f
+                            boss.attackTimer = 0f
+                        }
+                    }
+                    BossAttackPhase.PATROL -> {
+                        boss.attackPhase = BossAttackPhase.PREPARING
+                        boss.modeTimer = 0f
+                    }
+                }
+            }
             BossAttackMode.AERIAL_CHARGE -> {
                 boss.modeTimer += delta
                 // 0.55s pullback telegraph before 1.1s forward dive lunge so player can strafe cleanly
@@ -2497,7 +2623,7 @@ class GameEngine(
                     }
                 } else {
                     val diveT = ((boss.modeTimer - 0.55f) / 1.10f).coerceIn(0f, 1f)
-                    val diveY = sin(diveT * kotlin.math.PI.toFloat()) * 18.0f
+                    val diveY = sin(diveT * kotlin.math.PI.toFloat()) * 16.0f
                     boss.chargeOffset = Vector3D(0f, -diveY, -diveY * 0.25f)
                     val currentPos = boss.pos + boss.chargeOffset
                     if ((currentPos - player.pos).length() < 3.8f) {
@@ -2508,6 +2634,7 @@ class GameEngine(
                 }
                 if (boss.modeTimer >= 1.65f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
+                    boss.attackPhase = BossAttackPhase.PATROL
                     boss.chargeOffset = Vector3D(0f, 0f, 0f)
                 }
             }
@@ -2519,7 +2646,7 @@ class GameEngine(
                     boss.chargeOffset = Vector3D(0f, windupT * 3.2f, 0f)
                 } else {
                     val surgeT = ((boss.modeTimer - 0.55f) / 1.15f).coerceIn(0f, 1f)
-                    val surgeY = sin(surgeT * kotlin.math.PI.toFloat()) * 16.0f
+                    val surgeY = sin(surgeT * kotlin.math.PI.toFloat()) * 14.0f
                     boss.chargeOffset = Vector3D(0f, -surgeY, 0f)
                     val currentPos = boss.pos + boss.chargeOffset
                     if ((currentPos - player.pos).length() < 4.2f) {
@@ -2529,6 +2656,7 @@ class GameEngine(
                 }
                 if (boss.modeTimer >= 1.70f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
+                    boss.attackPhase = BossAttackPhase.PATROL
                     boss.chargeOffset = Vector3D(0f, 0f, 0f)
                 }
             }
@@ -2543,22 +2671,30 @@ class GameEngine(
                 }
                 if (boss.modeTimer >= 1.5f) {
                     boss.currentAttackMode = BossAttackMode.CRUISING
+                    boss.attackPhase = BossAttackPhase.PATROL
                     bossFireBreathCooldown = 0f
                 }
             }
             else -> {}
         }
 
-        boss.attackTimer += delta * boss.enrageFactor
+        if (boss.attackPhase == BossAttackPhase.PATROL) {
+            boss.attackTimer += delta * boss.enrageFactor
+        }
 
-        // Boss Attack Dispatcher
-        if (boss.attackTimer >= (2.4f / boss.enrageFactor)) {
+        // Boss Attack Dispatcher (strictly gated on PATROL phase so laser/bomb phases never interrupt mid-cycle)
+        if (boss.attackPhase == BossAttackPhase.PATROL && boss.attackTimer >= (2.4f / boss.enrageFactor)) {
             boss.attackTimer = 0f
+            boss.attackState = (boss.attackState + 1) % 4
             audioSystem?.playRadioIncomingAttack()
             val aim = (player.pos - (boss.pos + boss.chargeOffset)).normalized()
             val roll = Math.random()
             val endlessType = boss.endlessBossType
-            if (endlessType != null) {
+            if (boss.attackState == 1) {
+                startBossLaserAttack(boss)
+            } else if (boss.attackState == 3) {
+                startBossBombAttack(boss)
+            } else if (endlessType != null) {
                 dispatchEndlessBossAttack(boss, endlessType, aim, roll)
             } else {
                 when (boss.empire) {
@@ -2580,17 +2716,11 @@ class GameEngine(
                             }
                             boss.phase == 2 -> {
                                 when {
-                                    roll < 0.35 -> {
+                                    roll < 0.50 -> {
                                         boss.currentAttackMode = BossAttackMode.FIRE_BREATH
                                         boss.modeTimer = 0f
                                         bossFireBreathCooldown = 0f
                                         audioSystem?.playDragonRoar()
-                                    }
-                                    roll < 0.70 -> {
-                                        boss.currentAttackMode = BossAttackMode.AERIAL_CHARGE
-                                        boss.modeTimer = 0f
-                                        audioSystem?.playDragonRoar()
-                                        threatAlert = ThreatAlert("DRAGON AERIAL CHARGE DETECTED", Color(0xFFFF3D00), 1.5f)
                                     }
                                     else -> {
                                         boss.currentAttackMode = BossAttackMode.FIREBALL_SALVO
@@ -2602,21 +2732,13 @@ class GameEngine(
                                 }
                             }
                             else -> {
-                                // Phase 3: Enraged (alternates telegraphed charge vs breath salvo cleanly)
-                                if (roll < 0.45) {
-                                    boss.currentAttackMode = BossAttackMode.AERIAL_CHARGE
-                                    boss.modeTimer = 0f
-                                    audioSystem?.playDragonRoar()
-                                    threatAlert = ThreatAlert("ENRAGED DRAGON SWOOP CHARGE!", Color(0xFFFF1744), 1.5f)
-                                } else {
-                                    boss.currentAttackMode = BossAttackMode.FIRE_BREATH
-                                    boss.modeTimer = 0f
-                                    bossFireBreathCooldown = 0f
-                                    audioSystem?.playDragonRoar()
-                                    for (i in -2..2) {
-                                        val fireDir = Vector3D(aim.x + (i * 0.14f), aim.y, aim.z).normalized()
-                                        addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 33.0f, damage = 22f, isPlayer = false, isBossAttack = true))
-                                    }
+                                boss.currentAttackMode = BossAttackMode.FIRE_BREATH
+                                boss.modeTimer = 0f
+                                bossFireBreathCooldown = 0f
+                                audioSystem?.playDragonRoar()
+                                for (i in -2..2) {
+                                    val fireDir = Vector3D(aim.x + (i * 0.14f), aim.y, aim.z).normalized()
+                                    addBullet(obtainBullet(boss.pos.copy(z = 10f), fireDir * 33.0f, damage = 22f, isPlayer = false, isBossAttack = true))
                                 }
                             }
                         }
@@ -2652,7 +2774,6 @@ class GameEngine(
                                 }
                             }
                             else -> {
-                                // Phase 3: Antimatter sweep
                                 boss.currentAttackMode = BossAttackMode.ANTIMATTER_SWEEP
                                 audioSystem?.playPlasmaCharge()
                                 for (i in -4..4) {
@@ -2703,17 +2824,10 @@ class GameEngine(
                                 }
                             }
                             else -> {
-                                // Phase 3: Enraged ramming surge
-                                if (roll < 0.5) {
-                                    boss.currentAttackMode = BossAttackMode.RAMMING_SURGE
-                                    boss.modeTimer = 0f
-                                    threatAlert = ThreatAlert("WARNING: SKY FORTRESS RAMMING SURGE!", Color(0xFFFF1744), 1.5f)
-                                } else {
-                                    boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
-                                    audioSystem?.playHeavyCannon()
-                                    for (i in -2..2) {
-                                        addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.5f), aim * 28f, damage = 30f, isPlayer = false, isTankShell = true, isBossAttack = true))
-                                    }
+                                boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
+                                audioSystem?.playHeavyCannon()
+                                for (i in -2..2) {
+                                    addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x + i * 1.5f), aim * 28f, damage = 30f, isPlayer = false, isTankShell = true, isBossAttack = true))
                                 }
                             }
                         }
@@ -2752,7 +2866,6 @@ class GameEngine(
                                 }
                             }
                             else -> {
-                                // Phase 3: Titan Overdrive
                                 boss.currentAttackMode = BossAttackMode.TITAN_OVERDRIVE
                                 if (gatlingAlive) {
                                     addBullet(obtainBullet(boss.pos.copy(x = boss.pos.x - 1f, y = boss.pos.y - 2.5f), aim * 38f, damage = 18f, isPlayer = false, isBossAttack = true))
@@ -2777,6 +2890,65 @@ class GameEngine(
         }
     }
 
+    private fun startBossLaserAttack(boss: BossCombatEntity) {
+        boss.currentAttackMode = BossAttackMode.LASER_BEAM
+        boss.attackPhase = BossAttackPhase.PREPARING
+        boss.modeTimer = 0f
+        boss.laserDamageTickTimer = 0f
+        boss.laserTargetX = boss.pos.x
+        boss.isEvading = false
+        audioSystem?.playPlasmaCharge()
+        threatAlert = ThreatAlert("${boss.name}: LASER BEAM CHARGING!", boss.empire.primaryColor, 1.4f)
+    }
+
+    private fun startBossBombAttack(boss: BossCombatEntity) {
+        boss.currentAttackMode = BossAttackMode.BOMB_SALVO
+        boss.attackPhase = BossAttackPhase.PREPARING
+        boss.modeTimer = 0f
+        boss.bombSalvoCount = when (boss.phase) {
+            1 -> 3
+            2 -> 4
+            else -> 5
+        }
+        boss.isEvading = false
+        audioSystem?.playHeavyCannon()
+        threatAlert = ThreatAlert("${boss.name}: BOMB SALVO PREPARING!", Color(0xFFFF9100), 1.4f)
+    }
+
+    private fun releaseBossBombSalvo(boss: BossCombatEntity) {
+        val count = boss.bombSalvoCount.coerceIn(3, 5)
+        val tierMult = 1f + (boss.bossTier - 1) * 0.15f
+        val baseY = (player.pos.y + 4.0f).coerceAtLeast(minY + 4f)
+        val spreadX = when (count) {
+            3 -> listOf(-16f, 0f, 16f)
+            4 -> listOf(-21f, -7f, 7f, 21f)
+            else -> listOf(-24f, -12f, 0f, 12f, 24f)
+        }
+        audioSystem?.playHeavyCannon()
+        for ((idx, offX) in spreadX.withIndex()) {
+            val targetX = (boss.pos.x + offX).coerceIn(minX + 8f, maxX - 8f)
+            val targetY = baseY + (if (idx % 2 == 0) 0f else 6.5f)
+            val targetPos = Vector3D(targetX, targetY, player.pos.z)
+            val startPos = Vector3D(boss.pos.x + (offX * 0.18f), boss.pos.y - 2.0f, boss.pos.z)
+            val fuse = 1.05f + idx * 0.08f
+            val vel = (targetPos - startPos) * (1f / fuse)
+            bossBombs.add(
+                BossBomb(
+                    id = UUID.randomUUID().toString(),
+                    pos = startPos,
+                    targetPos = targetPos,
+                    velocity = vel,
+                    blastRadius = 4.4f,
+                    damage = 24f * tierMult,
+                    fuseTimer = fuse,
+                    maxFuseTimer = fuse,
+                    empire = boss.empire
+                )
+            )
+            createExplosion(startPos, Color(0xFFFF9100), count = 5, speed = 5f)
+        }
+    }
+
     private fun dispatchEndlessBossAttack(
         boss: BossCombatEntity,
         bossType: EndlessBossType,
@@ -2787,10 +2959,7 @@ class GameEngine(
         val fireZ = (boss.pos.z - 0.5f).coerceAtLeast(8.0f)
         when (bossType) {
             EndlessBossType.HEAVY_TANK_BOSS -> {
-                if (boss.phase >= 2 && roll < 0.35) {
-                    boss.currentAttackMode = BossAttackMode.RAMMING_SURGE
-                    boss.modeTimer = 0f
-                } else if (roll < 0.7) {
+                if (roll < 0.65) {
                     boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
                     audioSystem?.playHeavyCannon()
                     val count = if (boss.phase >= 3) 2 else 1
@@ -2839,10 +3008,7 @@ class GameEngine(
             }
 
             EndlessBossType.HEAVY_AIRCRAFT_BOSS -> {
-                if (boss.phase >= 2 && roll < 0.35) {
-                    boss.currentAttackMode = BossAttackMode.AERIAL_CHARGE
-                    boss.modeTimer = 0f
-                } else if (roll < 0.7) {
+                if (roll < 0.55) {
                     boss.currentAttackMode = BossAttackMode.ANTIMATTER_SWEEP
                     audioSystem?.playPlasmaCharge()
                     for (i in -3..3) {
@@ -2877,6 +3043,7 @@ class GameEngine(
         }
         rockets.removeAll { it.isEnemy }
         missiles.removeAll { it.isEnemy }
+        bossBombs.clear()
     }
 
     private fun onBossDefeated(boss: BossCombatEntity) {
@@ -3196,6 +3363,30 @@ class GameEngine(
                 mIt.remove()
             }
         }
+
+        // Boss Bomb Salvos: travel smoothly toward marked impact zone and detonate cleanly
+        val bombIt = bossBombs.iterator()
+        while (bombIt.hasNext()) {
+            val bomb = bombIt.next()
+            if (isEndlessPeacefulPhase()) {
+                bombIt.remove()
+                continue
+            }
+            bomb.fuseTimer -= delta
+            bomb.pos.x += bomb.velocity.x * delta
+            bomb.pos.y += bomb.velocity.y * delta
+            bomb.pos.z += bomb.velocity.z * delta
+            if (bomb.fuseTimer <= 0f) {
+                val detPos = bomb.targetPos
+                createExplosion(detPos, Color(0xFFFF6D00), count = 20, speed = 11f)
+                audioSystem?.playExplosion()
+                camera.screenShake = maxOf(camera.screenShake, 2.2f)
+                if (kotlin.math.hypot(player.pos.x - detPos.x, player.pos.y - detPos.y) <= bomb.blastRadius) {
+                    applyPlayerIncomingDamage(rawDamage = bomb.damage, hitWeight = 1)
+                }
+                bombIt.remove()
+            }
+        }
     }
 
     internal fun enemyHitRadius(category: EnemyCategory): Float = when (category) {
@@ -3444,6 +3635,7 @@ class GameEngine(
         }
 
         // 5. Check Destroyed Enemies
+        var pendingRoadAdvance = false
         val eIt = enemies.iterator()
         while (eIt.hasNext()) {
             val enemy = eIt.next()
@@ -3464,11 +3656,15 @@ class GameEngine(
                     }
                     if (endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET && !empireMilestone250kAnnounced) {
                         empireMilestone250kAnnounced = true
-                        threatAlert = ThreatAlert(
-                            "${selectedEmpire.title} 250,000 KILLS REACHED — EMPIRE CONQUERED! WAR CONTINUES!",
-                            Color(0xFF00E676),
-                            6.0f
-                        )
+                        if (isRoadToMillionMode) {
+                            pendingRoadAdvance = true
+                        } else {
+                            threatAlert = ThreatAlert(
+                                "${selectedEmpire.title} 250,000 KILLS REACHED — EMPIRE CONQUERED! WAR CONTINUES!",
+                                Color(0xFF00E676),
+                                6.0f
+                            )
+                        }
                     }
                     if (currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET && !millionMilestoneAnnounced) {
                         millionMilestoneAnnounced = true
@@ -3486,7 +3682,15 @@ class GameEngine(
                 camera.screenShake = 1.6f
                 recycleEnemy(enemy)
                 eIt.remove()
+                if (pendingRoadAdvance && nextRoadEmpireCandidate() != null) {
+                    break
+                }
             }
+        }
+
+        if (pendingRoadAdvance && gameMode == GameMode.ENDLESS_SURVIVAL && isRoadToMillionMode) {
+            completeCurrentRoadEmpireAndAdvance()
+            return
         }
 
         if (gameMode == GameMode.ENDLESS_SURVIVAL &&
@@ -3507,6 +3711,115 @@ class GameEngine(
         ) {
             completeCurrentEndlessWave()
         }
+    }
+
+    private fun nextRoadEmpireCandidate(): EmpireType? {
+        val order = com.example.game.network.CampaignProgressionManager.STAGE_ORDER
+        val currentIdx = order.indexOf(selectedEmpire)
+        if (currentIdx < 0) return null
+        for (idx in (currentIdx + 1) until order.size) {
+            val candidate = order[idx]
+            val seed = roadNextEmpireSeedProvider?.invoke(candidate)
+            if (seed == null || seed.regularKills < EMPIRE_ENDLESS_CHALLENGE_TARGET) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun completeCurrentRoadEmpireAndAdvance() {
+        val completed = selectedEmpire
+        val nextEmpire = nextRoadEmpireCandidate()
+        if (roadCompletionNotifiedEmpires.add(completed)) {
+            onRoadEmpireCompleted?.invoke(
+                RoadEmpireCompletionEvent(
+                    completedEmpire = completed,
+                    nextEmpire = nextEmpire,
+                    regularKills = endlessTotalRegularKills,
+                    cycleKills = endlessCycleKills,
+                    bossesDefeated = endlessBossesDefeated,
+                    highestWave = maxOf(endlessBestWave, currentWave),
+                    bestScore = maxOf(endlessBestScore, score),
+                    wavesCompleted = wavesCompleted
+                )
+            )
+        }
+
+        if (nextEmpire == null) {
+            millionMilestoneAnnounced = true
+            threatAlert = ThreatAlert(
+                "1,000,000 FOUR-EMPIRE ROAD COMPLETE — LEGENDARY COMMANDER! ENDLESS WAR CONTINUES!",
+                Color(0xFFFFD600),
+                6.0f
+            )
+            updateHud()
+            return
+        }
+
+        val seed = roadNextEmpireSeedProvider?.invoke(nextEmpire) ?: RoadEmpireSeed(
+            regularKills = 0,
+            cycleKills = 0,
+            bossesDefeated = 0,
+            otherEmpiresCappedKills = (roadOtherEmpiresCappedKills + EMPIRE_ENDLESS_CHALLENGE_TARGET)
+                .coerceAtMost(ENDLESS_CHALLENGE_TARGET)
+        )
+
+        for (e in enemies) recycleEnemy(e)
+        enemies.clear()
+        clearEnemyProjectiles()
+        activeBoss = null
+        bossSpawned = false
+        activeEndlessBossType = null
+        endlessBossRewardClaimed = false
+        player.lockedTargetId = null
+        player.lockProgress = 0f
+
+        selectedEmpire = nextEmpire
+        roadOtherEmpiresCappedKills = seed.otherEmpiresCappedKills.coerceAtLeast(0)
+        endlessTotalRegularKills = seed.regularKills.coerceAtLeast(0)
+        endlessCycleKills = seed.cycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
+        endlessCycleSpawned = endlessCycleKills
+        endlessBossesDefeated = seed.bossesDefeated.coerceAtLeast(0)
+        endlessBossRotationIndex = nextEmpire.ordinal
+        kills = endlessTotalRegularKills
+        currentWave = 1
+        endlessCycleWaveIndex = 1
+        wavesCompleted = 0
+        waveEnemiesSpawned = 0
+        waveEnemiesDefeated = 0
+        waveTotalEnemies = minOf(WAVE_1_ENEMY_COUNT, (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(1))
+        waveTransitionTimer = 0f
+        enemySpawnTimer = 0.4f
+        completedWaveNumbers.clear()
+        creditedWaveNumbers.clear()
+        endlessCategoryDeck.clear()
+        empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
+        millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
+
+        hazards.clear()
+        structures.clear()
+        allBarracks.clear()
+        enemyHeadquarters = null
+        furthestGeneratedY = (player.pos.y - 20f).coerceAtLeast(-20f)
+        while (furthestGeneratedY < player.pos.y + 120f) {
+            generateEnvironmentChunk(furthestGeneratedY)
+            furthestGeneratedY += 30f
+        }
+
+        bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
+        bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
+        val nextStageNum = getStageNumber(nextEmpire)
+        bossAnnouncementTitle = "STAGE $nextStageNum UNLOCKED"
+        bossAnnouncementSubtitle = "${nextEmpire.title} • INITIAL EXPLORATION 15s"
+        threatAlert = ThreatAlert(
+            "${completed.title} 250,000 CLEARED! STAGE $nextStageNum ${nextEmpire.title} UNLOCKED!",
+            nextEmpire.primaryColor,
+            5.5f
+        )
+        syncMusicContext()
+        audioSystem?.playMissionComplete()
+        audioSystem?.playRadioMissionStart()
+        updateHud()
     }
 
     private fun completeCurrentEndlessWave() {
@@ -3803,7 +4116,7 @@ class GameEngine(
 
     private fun currentAggregateChallengeKills(): Int {
         val currentCapped = endlessTotalRegularKills.coerceIn(0, EMPIRE_ENDLESS_CHALLENGE_TARGET)
-        return (otherEmpiresCappedKills.coerceAtLeast(0) + currentCapped)
+        return (roadOtherEmpiresCappedKills.coerceAtLeast(0) + currentCapped)
             .coerceIn(0, ENDLESS_CHALLENGE_TARGET)
     }
 

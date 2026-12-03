@@ -266,6 +266,44 @@ class CampaignProgressionManager(
         return highest
     }
 
+    /**
+     * Road to 1,000,000 progression:
+     * An empire is completed once its Endless regular enemy kills reach 250,000.
+     * Boss defeats are tracked separately and do not substitute for regular kills.
+     */
+    fun isRoadToMillionEmpireCompleted(empire: EmpireType, endlessRecord: EndlessSurvivalRecord): Boolean {
+        return endlessRecord.progressFor(empire).regularKills >= EMPIRE_ENDLESS_KILL_TARGET
+    }
+
+    /**
+     * Stage 1 (DRAGON) is always unlocked. Stage N (ALIEN -> ORC -> HUMAN) unlocks ONLY
+     * when Stage N-1 reaches 250,000 regular enemy kills.
+     */
+    fun isRoadToMillionEmpireUnlocked(empire: EmpireType, endlessRecord: EndlessSurvivalRecord): Boolean {
+        val idx = STAGE_ORDER.indexOf(empire)
+        if (idx <= 0) return true
+        val previousEmpire = STAGE_ORDER[idx - 1]
+        return isRoadToMillionEmpireCompleted(previousEmpire, endlessRecord)
+    }
+
+    /**
+     * Returns the current active Road to 1,000,000 empire: the first unlocked empire in
+     * STAGE_ORDER that has not yet reached 250,000 regular kills, or HUMAN if all 4 are complete.
+     */
+    fun getHighestUnlockedRoadToMillionEmpire(endlessRecord: EndlessSurvivalRecord): EmpireType {
+        var active = STAGE_ORDER.first()
+        for (empire in STAGE_ORDER) {
+            if (!isRoadToMillionEmpireUnlocked(empire, endlessRecord)) {
+                break
+            }
+            active = empire
+            if (!isRoadToMillionEmpireCompleted(empire, endlessRecord)) {
+                return empire
+            }
+        }
+        return active
+    }
+
     fun saveCheckpoint(uid: String, checkpoint: SortieCheckpoint) {
         val json = JSONObject().apply {
             put("empire", checkpoint.empire.name)

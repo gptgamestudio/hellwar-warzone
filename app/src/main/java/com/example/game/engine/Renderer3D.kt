@@ -199,6 +199,13 @@ class Renderer3D(
                 }
             }
 
+            // 9b. Big Boss Falling Bomb Salvos & Target Blast Zones
+            for (bomb in engine.bossBombs) {
+                if (bomb.pos.y in (minVisY - 35f * invZoom)..(maxVisY + 35f * invZoom)) {
+                    drawBossBomb3D(scope, camera, bomb, width, height)
+                }
+            }
+
             // 10. Bullets & Tracers
             for (bullet in engine.bullets) {
                 if (bullet.pos.y in minVisY..maxVisY && bullet.pos.x in minVisX..maxVisX) {
@@ -1782,6 +1789,9 @@ class Renderer3D(
             }
         }
 
+        // Boss Laser & Bomb Preparation / Release Attack Visuals
+        drawBossAttackEffects3D(scope, camera, boss, currentPos, unit, cx, cy, width, height)
+
         // Boss Evasive Boost & Hit Flash Visual Feedback
         if (boss.isEvading) {
             scope.drawOval(
@@ -2169,6 +2179,128 @@ class Renderer3D(
             scope.drawRoundRect(coreColor, Offset(cx - rw * 0.25f, cy - rh * 0.42f), Size(rw * 0.5f, rh * 0.72f), androidx.compose.ui.geometry.CornerRadius(1f * unitScale))
             scope.drawCircle(thrusterColor, rw * 1.15f, Offset(cx, cy + rh * 0.45f))
         }
+    }
+
+    private fun drawBossAttackEffects3D(
+        scope: DrawScope,
+        camera: Camera3D,
+        boss: BossCombatEntity,
+        currentPos: Vector3D,
+        unit: Float,
+        cx: Float,
+        cy: Float,
+        width: Float,
+        height: Float
+    ) {
+        when (boss.currentAttackMode) {
+            BossAttackMode.LASER_BEAM -> {
+                val originProj = camera.project(Vector3D(boss.laserTargetX, currentPos.y - 2.0f, currentPos.z), width, height)
+                val endProj = camera.project(Vector3D(boss.laserTargetX, currentPos.y - 62.0f, 9.5f), width, height)
+                if (originProj != null && endProj != null) {
+                    val startOff = originProj.screenPos
+                    val endOff = endProj.screenPos
+                    if (boss.attackPhase == BossAttackPhase.PREPARING) {
+                        val chargePulse = (sin(boss.animationPhase * 9f) * 0.5f + 0.5f)
+                        scope.drawLine(
+                            color = Color(0x66FF1744),
+                            start = startOff,
+                            end = endOff,
+                            strokeWidth = (10f * unit * (0.6f + chargePulse * 0.4f)).coerceIn(3f, 16f),
+                            cap = StrokeCap.Round
+                        )
+                        scope.drawLine(
+                            color = Color(0xBBFFD600),
+                            start = startOff,
+                            end = endOff,
+                            strokeWidth = (2.5f * unit).coerceIn(1.5f, 5f),
+                            cap = StrokeCap.Round
+                        )
+                        scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.75f), (16f * unit * (0.7f + chargePulse * 0.4f)).coerceIn(8f, 34f), startOff)
+                        scope.drawCircle(Color.White.copy(alpha = 0.9f), (6f * unit).coerceIn(3f, 14f), startOff)
+                    } else if (boss.attackPhase == BossAttackPhase.RELEASING) {
+                        scope.drawLine(
+                            color = boss.empire.primaryColor.copy(alpha = 0.45f),
+                            start = startOff,
+                            end = endOff,
+                            strokeWidth = (28f * unit).coerceIn(12f, 44f),
+                            cap = StrokeCap.Round
+                        )
+                        scope.drawLine(
+                            color = Color(0xFFFF1744).copy(alpha = 0.88f),
+                            start = startOff,
+                            end = endOff,
+                            strokeWidth = (14f * unit).coerceIn(6f, 24f),
+                            cap = StrokeCap.Round
+                        )
+                        scope.drawLine(
+                            color = Color.White,
+                            start = startOff,
+                            end = endOff,
+                            strokeWidth = (5.5f * unit).coerceIn(2.5f, 10f),
+                            cap = StrokeCap.Round
+                        )
+                        scope.drawCircle(Color.White, (12f * unit).coerceIn(5f, 22f), startOff)
+                    }
+                }
+            }
+            BossAttackMode.BOMB_SALVO -> {
+                if (boss.attackPhase == BossAttackPhase.PREPARING) {
+                    val pulse = (sin(boss.animationPhase * 10f) * 0.5f + 0.5f)
+                    val bayRadius = (9f * unit * (0.7f + pulse * 0.4f)).coerceIn(4f, 18f)
+                    val leftBay = Offset(cx - 26f * unit, cy + 12f * unit)
+                    val rightBay = Offset(cx + 26f * unit, cy + 12f * unit)
+                    scope.drawCircle(Color(0xAAFF9100), bayRadius, leftBay)
+                    scope.drawCircle(Color(0xAAFF9100), bayRadius, rightBay)
+                    scope.drawCircle(Color(0xFFFFEA00), bayRadius * 0.45f, leftBay)
+                    scope.drawCircle(Color(0xFFFFEA00), bayRadius * 0.45f, rightBay)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun drawBossBomb3D(
+        scope: DrawScope,
+        camera: Camera3D,
+        bomb: BossBomb,
+        width: Float,
+        height: Float
+    ) {
+        val targetProj = camera.project(bomb.targetPos, width, height)
+        if (targetProj != null) {
+            val tUnit = (targetProj.scale / 20f)
+            val progress = (1f - (bomb.fuseTimer / bomb.maxFuseTimer.coerceAtLeast(0.1f))).coerceIn(0f, 1f)
+            val rx = (bomb.blastRadius * tUnit * 6.5f).coerceIn(10f, 76f)
+            val ry = rx * 0.55f
+            scope.drawOval(
+                color = Color(0x33FF5722),
+                topLeft = Offset(targetProj.screenPos.x - rx, targetProj.screenPos.y - ry),
+                size = Size(rx * 2f, ry * 2f)
+            )
+            scope.drawOval(
+                color = Color(0xCCFF9100),
+                topLeft = Offset(targetProj.screenPos.x - rx, targetProj.screenPos.y - ry),
+                size = Size(rx * 2f, ry * 2f),
+                style = Stroke((2.2f * tUnit).coerceIn(1.5f, 4f))
+            )
+            val innerRx = rx * progress.coerceAtLeast(0.15f)
+            val innerRy = ry * progress.coerceAtLeast(0.15f)
+            scope.drawOval(
+                color = Color(0x66FF1744),
+                topLeft = Offset(targetProj.screenPos.x - innerRx, targetProj.screenPos.y - innerRy),
+                size = Size(innerRx * 2f, innerRy * 2f)
+            )
+        }
+
+        val bombProj = camera.project(bomb.pos, width, height) ?: return
+        val unitScale = bombProj.scale / 20f
+        val bx = bombProj.screenPos.x
+        val by = bombProj.screenPos.y
+        val r = (7.2f * unitScale).coerceIn(4f, 18f)
+        scope.drawCircle(bomb.empire.primaryColor.copy(alpha = 0.55f), r * 1.7f, Offset(bx, by))
+        scope.drawCircle(Color(0xFF1F2937), r, Offset(bx, by))
+        scope.drawCircle(Color(0xFFFF6D00), r * 0.6f, Offset(bx, by))
+        scope.drawCircle(Color(0xFFFFF59D), r * 0.28f, Offset(bx, by))
     }
 
     private fun drawMissile3D(scope: DrawScope, camera: Camera3D, missile: GuidedMissile, width: Float, height: Float) {

@@ -440,8 +440,28 @@ data class BossWeakPoint(
     var isExposed: Boolean = true
 )
 
+enum class BossAttackPhase {
+    PATROL,
+    PREPARING,
+    RELEASING
+}
+
+data class BossBomb(
+    val id: String,
+    var pos: Vector3D,
+    val targetPos: Vector3D,
+    var velocity: Vector3D,
+    val blastRadius: Float = 4.4f,
+    val damage: Float = 26f,
+    var fuseTimer: Float = 1.10f,
+    val maxFuseTimer: Float = 1.10f,
+    val empire: EmpireType = EmpireType.DRAGON
+)
+
 enum class BossAttackMode {
     CRUISING,
+    LASER_BEAM,
+    BOMB_SALVO,
     // Dragon Emperor Attacks
     FIREBALL_SALVO,
     FIRE_BREATH,
@@ -494,7 +514,13 @@ data class BossCombatEntity(
     var evadeDirection: Float = 1f,
     var hitFlashTimer: Float = 0f,
     val endlessBossType: EndlessBossType? = null,
-    val bossTier: Int = 1
+    val bossTier: Int = 1,
+    var patrolCenterX: Float = pos.x,
+    var patrolDirection: Float = 1f,
+    var attackPhase: BossAttackPhase = BossAttackPhase.PATROL,
+    var laserTargetX: Float = pos.x,
+    var laserDamageTickTimer: Float = 0f,
+    var bombSalvoCount: Int = 3
 ) {
     fun registerHit(hits: Int = 1, isWeakPointHit: Boolean = false): Int {
         if (isInvulnerable) return bossHitsRemaining
