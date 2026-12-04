@@ -43,6 +43,11 @@ Whenever you push changes to `main` (e.g., via AI Studio **Push to GitHub**), pu
 
 ---
 
+## Release Highlights (`v1.0.6`)
+- **AdMob Banner, Consent Recovery & Lifecycle Fix:** Preserved gameplay `AdView` across Hide/Show Ad toggles (no more permanent banner loss after hiding), added automatic UMP consent retry after offline cold launches, `ON_RESUME` ad inventory refresh, and a `Retry Ad Consent` control in Tactical Settings.
+- **2.0x Enemy & Boss Visual Scaling + Homing Bomb Interception:** Doubled rendered scale (`2.0x`) for regular enemy helicopters/jets and all 4 Big Bosses while keeping player gunship size unchanged; added smooth player-tracking homing bombs for enemies/bosses and true collision-based projectile interception via `FIRE` and `ROCKET`.
+- **Stage 1 Road to 1,000,000 Completion:** Preserved 250,000-kill progression across Dragon, Alien, Orc, and Human empires with repeating 100-kill Big Boss cycles and final battle gating at 1,000,000 defeats.
+
 ## Release Highlights (`v1.0.5`)
 - **Play War Stage 1 — Road to 1,000,000 Progression:** Complete 4-empire progression across Dragon, Alien, Orc, and Human theaters (250,000 regular enemy kills per empire) with repeating 100-kill Big Boss battles and seamless empire unlocks.
 - **Big Boss Patrol & Telegraphed Weapons:** Smooth continuous end-to-end horizontal Big Boss patrol with synchronized shadow tracking and distinct laser sweep and bomb telegraph/release phases.

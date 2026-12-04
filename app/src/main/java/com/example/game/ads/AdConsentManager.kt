@@ -171,6 +171,7 @@ object AdConsentManager {
             return
         }
 
+        _lastConsentError.value = null
         val params = buildConsentRequestParameters(appContext, debugConfig)
         try {
             gateway.requestConsentInfoUpdate(

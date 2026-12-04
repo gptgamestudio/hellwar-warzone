@@ -400,6 +400,46 @@ fun SettingsScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                         }
+                    } else if (!canRequestAds) {
+                        val consentOkMsg = stringResource(R.string.settings_retry_ad_consent_ok)
+                        val consentPendingMsg = stringResource(R.string.settings_retry_ad_consent_pending)
+                        OutlinedButton(
+                            onClick = {
+                                val activity = context.findActivity()
+                                if (activity != null) {
+                                    AdConsentManager.gatherConsent(activity) { allowed ->
+                                        if (allowed) {
+                                            AdMobManager.initialize(context)
+                                        }
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                if (allowed) consentOkMsg else consentPendingMsg
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberWarning),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.8f)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("retry_ad_consent_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PrivacyTip,
+                                contentDescription = "Retry Ad Consent",
+                                tint = AmberWarning
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_retry_ad_consent),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))

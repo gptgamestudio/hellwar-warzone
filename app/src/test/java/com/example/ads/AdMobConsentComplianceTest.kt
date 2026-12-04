@@ -2,7 +2,12 @@ package com.example.ads
 
 import android.app.Activity
 import android.content.Context
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,9 +20,12 @@ import com.example.game.ads.AdMobBannerBar
 import com.example.game.ads.AdMobManager
 import com.example.game.ads.ConsentGateway
 import com.example.game.ads.DebugConsentConfig
+import com.example.game.ads.MovableBottomBannerDock
+import com.example.game.ads.UpperGameplayBannerDock
 import com.example.game.network.SafeLog
 import com.example.game.ui.SettingsScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.google.android.gms.ads.AdView
 import com.google.android.ump.ConsentDebugSettings
 import com.google.android.ump.ConsentRequestParameters
 import org.junit.After
@@ -294,5 +302,211 @@ class AdMobConsentComplianceTest {
         composeRule.onNodeWithText("AD CONSENT STATUS: PERMITTED")
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun upperAndBottomGameplayBannerDocks_preserveAdViewAcrossHideAndShowToggles() {
+        var sdkInitCount = 0
+        AdMobManager.setTestHooksForTest(
+            sdkInitializer = { _, onDone ->
+                sdkInitCount++
+                onDone()
+            },
+            adRequestLoader = { _ -> }
+        )
+        AdConsentManager.setConsentStateForTest(
+            canRequestAds = true,
+            isPrivacyOptionsRequired = false,
+            isConsentGatheringComplete = true
+        )
+
+        var upperVisible by mutableStateOf(true)
+        var bottomVisible by mutableStateOf(true)
+        composeRule.setContent {
+            MyApplicationTheme {
+                androidx.compose.foundation.layout.Column {
+                    UpperGameplayBannerDock(
+                        isBannerVisible = upperVisible,
+                        onSetBannerVisible = { upperVisible = it }
+                    )
+                    MovableBottomBannerDock(
+                        isBannerVisible = bottomVisible,
+                        extraZoneLiftDp = 0f,
+                        onSetBannerVisible = { bottomVisible = it },
+                        onExtraZoneLiftChange = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialAdViews = collectAdViews(composeRule.activity.window.decorView)
+        assertEquals("Both upper and bottom docks should mount an AdView", 2, initialAdViews.size)
+        assertTrue(initialAdViews.all { it.visibility == View.VISIBLE })
+
+        // Hide both docks
+        upperVisible = false
+        bottomVisible = false
+        composeRule.waitForIdle()
+
+        val hiddenAdViews = collectAdViews(composeRule.activity.window.decorView)
+        assertEquals(2, hiddenAdViews.size)
+        assertTrue(hiddenAdViews.all { it.visibility == View.GONE })
+
+        // Show both docks again: the exact same AdView instances must remain mounted and visible
+        upperVisible = true
+        bottomVisible = true
+        composeRule.waitForIdle()
+
+        val restoredAdViews = collectAdViews(composeRule.activity.window.decorView)
+        assertEquals(2, restoredAdViews.size)
+        assertEquals(initialAdViews, restoredAdViews)
+        assertTrue(restoredAdViews.all { it.visibility == View.VISIBLE })
+        assertEquals(1, sdkInitCount)
+    }
+
+    @Test
+    fun adConsentManager_recoversAfterOfflineFailureWhenRetriedOnline() {
+        var shouldFailInfoUpdate = true
+        var consentAllowed = false
+        var sdkInitCount = 0
+
+        val fakeGateway = object : ConsentGateway {
+            override fun canRequestAds(context: Context): Boolean = consentAllowed
+            override fun isPrivacyOptionsRequired(context: Context): Boolean = false
+            override fun requestConsentInfoUpdate(
+                activity: Activity,
+                params: ConsentRequestParameters,
+                onSuccess: () -> Unit,
+                onFailure: (Int?, String) -> Unit
+            ) {
+                if (shouldFailInfoUpdate) {
+                    onFailure(2, "Network unavailable")
+                } else {
+                    onSuccess()
+                }
+            }
+
+            override fun loadAndShowConsentFormIfRequired(
+                activity: Activity,
+                onDismissed: (Int?, String?) -> Unit
+            ) {
+                consentAllowed = true
+                onDismissed(null, null)
+            }
+
+            override fun showPrivacyOptionsForm(
+                activity: Activity,
+                onDismissed: (Int?, String?) -> Unit
+            ) = onDismissed(null, null)
+        }
+
+        AdConsentManager.setGatewayForTest(fakeGateway)
+        AdMobManager.setTestHooksForTest(
+            sdkInitializer = { _, onDone ->
+                sdkInitCount++
+                onDone()
+            },
+            adRequestLoader = { _ -> }
+        )
+
+        // First attempt fails (offline launch)
+        AdConsentManager.gatherConsent(composeRule.activity) { allowed ->
+            if (allowed) AdMobManager.initialize(context)
+        }
+        assertFalse(AdConsentManager.canRequestAds.value)
+        assertTrue(AdConsentManager.isConsentGatheringComplete.value)
+        assertNotNull(AdConsentManager.lastConsentError.value)
+        assertEquals(0, sdkInitCount)
+
+        // Network returns -> retry clears error and initializes AdMob
+        shouldFailInfoUpdate = false
+        AdConsentManager.gatherConsent(composeRule.activity) { allowed ->
+            if (allowed) AdMobManager.initialize(context)
+        }
+        assertTrue(AdConsentManager.canRequestAds.value)
+        assertNull(AdConsentManager.lastConsentError.value)
+        assertEquals(1, sdkInitCount)
+        assertTrue(AdMobManager.isSdkInitialized.value)
+    }
+
+    @Test
+    fun settingsScreen_showsRetryAdConsentButtonWhenBlockedWithoutPrivacyForm() {
+        var consentAllowed = false
+        var sdkInitCount = 0
+
+        val fakeGateway = object : ConsentGateway {
+            override fun canRequestAds(context: Context): Boolean = consentAllowed
+            override fun isPrivacyOptionsRequired(context: Context): Boolean = false
+            override fun requestConsentInfoUpdate(
+                activity: Activity,
+                params: ConsentRequestParameters,
+                onSuccess: () -> Unit,
+                onFailure: (Int?, String) -> Unit
+            ) = onSuccess()
+
+            override fun loadAndShowConsentFormIfRequired(
+                activity: Activity,
+                onDismissed: (Int?, String?) -> Unit
+            ) {
+                consentAllowed = true
+                onDismissed(null, null)
+            }
+
+            override fun showPrivacyOptionsForm(
+                activity: Activity,
+                onDismissed: (Int?, String?) -> Unit
+            ) = onDismissed(null, null)
+        }
+
+        AdConsentManager.setGatewayForTest(fakeGateway)
+        AdConsentManager.setConsentStateForTest(
+            canRequestAds = false,
+            isPrivacyOptionsRequired = false,
+            isConsentGatheringComplete = true
+        )
+        AdMobManager.setTestHooksForTest(
+            sdkInitializer = { _, onDone ->
+                sdkInitCount++
+                onDone()
+            },
+            adRequestLoader = { _ -> }
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                SettingsScreen(
+                    pilotEmail = "pilot@example.com",
+                    pilotUid = "uid_123",
+                    onSignOut = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("retry_ad_consent_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(AdConsentManager.canRequestAds.value)
+        assertEquals(1, sdkInitCount)
+        composeRule.onNodeWithText("AD CONSENT STATUS: PERMITTED")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    private fun collectAdViews(root: View): List<AdView> {
+        val result = mutableListOf<AdView>()
+        if (root is AdView) {
+            result += root
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                result += collectAdViews(root.getChildAt(i))
+            }
+        }
+        return result
     }
 }

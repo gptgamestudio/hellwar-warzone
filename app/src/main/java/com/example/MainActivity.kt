@@ -29,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.game.ads.AdConsentManager
@@ -119,18 +122,59 @@ class MainActivity : ComponentActivity() {
                 val credentialManager = remember(context) { CredentialManager.create(context) }
                 val onlineStatus by networkMonitor.status.collectAsState()
                 val canRequestAds by AdConsentManager.canRequestAds.collectAsState()
+                val isConsentGatheringComplete by AdConsentManager.isConsentGatheringComplete.collectAsState()
+                val lastConsentError by AdConsentManager.lastConsentError.collectAsState()
+                val lifecycleOwner = LocalLifecycleOwner.current
                 val flowUser by remember { Firebase.auth.authStateFlow() }
                     .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
                 var manualAuthTick by remember { mutableIntStateOf(0) }
+                var consentRetryCount by remember { mutableIntStateOf(0) }
                 var autoSignInJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-                // Initialize/reload AdMob inventory only when online AND user consent permits ads
-                LaunchedEffect(onlineStatus, canRequestAds) {
+                // Initialize/reload AdMob inventory only when online AND user consent permits ads,
+                // and recover automatically if cold-start UMP consent failed while offline.
+                LaunchedEffect(onlineStatus, canRequestAds, isConsentGatheringComplete, lastConsentError) {
                     if (canRequestAds) {
                         AdMobManager.initialize(applicationContext)
                         if (onlineStatus is OnlineStatus.Connected) {
                             AdMobManager.ensureAdsLoaded(applicationContext)
                         }
+                    } else if (onlineStatus is OnlineStatus.Connected &&
+                        isConsentGatheringComplete &&
+                        !lastConsentError.isNullOrBlank() &&
+                        consentRetryCount < 3
+                    ) {
+                        consentRetryCount++
+                        kotlinx.coroutines.delay(1_200L)
+                        AdConsentManager.gatherConsent(this@MainActivity) { allowed ->
+                            if (allowed) {
+                                AdMobManager.initialize(applicationContext)
+                            }
+                        }
+                    }
+                }
+
+                // Refresh ad inventory or recover failed consent whenever app returns to foreground
+                DisposableEffect(lifecycleOwner, onlineStatus) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME && onlineStatus is OnlineStatus.Connected) {
+                            if (AdConsentManager.canRequestAds.value) {
+                                AdMobManager.initialize(applicationContext)
+                                AdMobManager.ensureAdsLoaded(applicationContext)
+                            } else if (AdConsentManager.isConsentGatheringComplete.value &&
+                                !AdConsentManager.lastConsentError.value.isNullOrBlank()
+                            ) {
+                                AdConsentManager.gatherConsent(this@MainActivity) { allowed ->
+                                    if (allowed) {
+                                        AdMobManager.initialize(applicationContext)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
                     }
                 }
 
@@ -439,10 +483,24 @@ private fun AuthenticatedGameNavigation(
 
     val triggerRewardedSupplyDrop: (onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit =
         { onGranted, onStatus ->
-            rewardedAdCoordinator.startSupplyDrop(
-                onGranted = onGranted,
-                onStatus = onStatus
-            )
+            if (!AdConsentManager.canRequestAds.value && !AdConsentManager.lastConsentError.value.isNullOrBlank()) {
+                val hostActivity = context.findActivity()
+                if (hostActivity != null) {
+                    onStatus("RETRYING AD CONSENT... TAP AGAIN IN A MOMENT")
+                    AdConsentManager.gatherConsent(hostActivity) { allowed ->
+                        if (allowed) {
+                            AdMobManager.initialize(context.applicationContext)
+                        }
+                    }
+                } else {
+                    rewardedAdCoordinator.startSupplyDrop(onGranted = onGranted, onStatus = onStatus)
+                }
+            } else {
+                rewardedAdCoordinator.startSupplyDrop(
+                    onGranted = onGranted,
+                    onStatus = onStatus
+                )
+            }
         }
 
     when (currentScreen) {

@@ -1,6 +1,7 @@
 package com.example.game.ads
 
 import android.view.View
+import android.view.ViewGroup
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -67,9 +68,15 @@ fun AdMobBannerBar(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val canRequestAds by AdConsentManager.canRequestAds.collectAsState()
+    val isSdkInitialized by AdMobManager.isSdkInitialized.collectAsState()
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
     var needsReload by remember { mutableStateOf(false) }
+    var hasLoadedAd by remember { mutableStateOf(false) }
     var lastRetryAtMs by remember { mutableLongStateOf(0L) }
+
+    val latestCanRequestAds by rememberUpdatedState(canRequestAds)
+    val latestNeedsReload by rememberUpdatedState(needsReload)
+    val latestHasLoadedAd by rememberUpdatedState(hasLoadedAd)
 
     LaunchedEffect(needsReload, adViewRef, canRequestAds) {
         val view = adViewRef ?: return@LaunchedEffect
@@ -88,14 +95,34 @@ fun AdMobBannerBar(
         }
     }
 
-    DisposableEffect(lifecycleOwner, adViewRef, canRequestAds) {
+    LaunchedEffect(isSdkInitialized, adViewRef, canRequestAds) {
+        val view = adViewRef ?: return@LaunchedEffect
+        if (isSdkInitialized && canRequestAds && (!hasLoadedAd || needsReload)) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastRetryAtMs >= 4_000L) {
+                lastRetryAtMs = now
+                needsReload = false
+                try {
+                    view.loadAd(AdMobManager.buildAdRequest())
+                } catch (_: Throwable) {
+                    needsReload = true
+                }
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, adViewRef) {
         val view = adViewRef
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     view?.resume()
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (view != null && canRequestAds && needsReload && now - lastRetryAtMs >= 15_000L) {
+                    if (view != null &&
+                        latestCanRequestAds &&
+                        (latestNeedsReload || !latestHasLoadedAd) &&
+                        now - lastRetryAtMs >= 10_000L
+                    ) {
                         lastRetryAtMs = now
                         needsReload = false
                         try {
@@ -112,7 +139,6 @@ fun AdMobBannerBar(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            view?.destroy()
         }
     }
 
@@ -132,24 +158,37 @@ fun AdMobBannerBar(
                 factory = { ctx ->
                     AdMobManager.initialize(ctx)
                     AdView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
                         // Smallest official standard AdMob banner (320x50)
                         setAdSize(AdSize.BANNER)
                         this.adUnitId = adUnitId
                         adListener = object : AdListener() {
                             override fun onAdLoaded() {
+                                hasLoadedAd = true
                                 needsReload = false
                             }
 
                             override fun onAdFailedToLoad(error: LoadAdError) {
+                                hasLoadedAd = false
                                 needsReload = true
                             }
                         }
+                        lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
                         try {
                             loadAd(AdMobManager.buildAdRequest())
                         } catch (_: Throwable) {
                             needsReload = true
                         }
                         adViewRef = this
+                    }
+                },
+                onRelease = { view ->
+                    view.destroy()
+                    if (adViewRef === view) {
+                        adViewRef = null
                     }
                 }
             )
@@ -162,7 +201,7 @@ fun AdMobBannerBar(
  * - Uses the smallest official AdMob banner size (AdSize.BANNER, 320x50).
  * - Anchored cleanly at the very bottom BELOW the weighted Game Zone so it never overlaps controls.
  * - Dragging or tapping moves the banner smoothly down out of the way (pausing & hiding AdView)
- *   or lifts the Game Zone higher for comfortable thumb clearance.
+ *   or lifts the Game Zone higher for comfortable thumb clearance without destroying AdView.
  */
 @Composable
 fun MovableBottomBannerDock(
@@ -176,10 +215,17 @@ fun MovableBottomBannerDock(
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val canRequestAds by AdConsentManager.canRequestAds.collectAsState()
+    val isSdkInitialized by AdMobManager.isSdkInitialized.collectAsState()
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
     var needsReload by remember { mutableStateOf(false) }
+    var hasLoadedAd by remember { mutableStateOf(false) }
     var lastRetryAtMs by remember { mutableLongStateOf(0L) }
     var dragAccumPx by remember { mutableFloatStateOf(0f) }
+
+    val latestBannerVisible by rememberUpdatedState(isBannerVisible)
+    val latestCanRequestAds by rememberUpdatedState(canRequestAds)
+    val latestNeedsReload by rememberUpdatedState(needsReload)
+    val latestHasLoadedAd by rememberUpdatedState(hasLoadedAd)
 
     val clampedLift = extraZoneLiftDp.coerceIn(0f, 56f)
     val animatedBannerHeight by animateDpAsState(
@@ -211,6 +257,22 @@ fun MovableBottomBannerDock(
         }
     }
 
+    LaunchedEffect(isSdkInitialized, isBannerVisible, adViewRef, canRequestAds) {
+        val view = adViewRef ?: return@LaunchedEffect
+        if (isSdkInitialized && isBannerVisible && canRequestAds && (!hasLoadedAd || needsReload)) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastRetryAtMs >= 4_000L) {
+                lastRetryAtMs = now
+                needsReload = false
+                try {
+                    view.loadAd(AdMobManager.buildAdRequest())
+                } catch (_: Throwable) {
+                    needsReload = true
+                }
+            }
+        }
+    }
+
     // Keep AdView visibility and pause/resume strictly synced so hidden mode never records obscured impressions
     LaunchedEffect(isBannerVisible, adViewRef, canRequestAds) {
         val view = adViewRef ?: return@LaunchedEffect
@@ -218,7 +280,7 @@ fun MovableBottomBannerDock(
             view.visibility = View.VISIBLE
             view.resume()
             val now = android.os.SystemClock.elapsedRealtime()
-            if (needsReload && now - lastRetryAtMs >= 10_000L) {
+            if ((needsReload || !hasLoadedAd) && now - lastRetryAtMs >= 5_000L) {
                 lastRetryAtMs = now
                 needsReload = false
                 try {
@@ -233,15 +295,16 @@ fun MovableBottomBannerDock(
         }
     }
 
-    DisposableEffect(lifecycleOwner, adViewRef, isBannerVisible, canRequestAds) {
+    DisposableEffect(lifecycleOwner, adViewRef) {
         val view = adViewRef
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    if (isBannerVisible && canRequestAds && view != null) {
+                    if (latestBannerVisible && latestCanRequestAds && view != null) {
+                        view.visibility = View.VISIBLE
                         view.resume()
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (needsReload && now - lastRetryAtMs >= 10_000L) {
+                        if ((latestNeedsReload || !latestHasLoadedAd) && now - lastRetryAtMs >= 10_000L) {
                             lastRetryAtMs = now
                             needsReload = false
                             try {
@@ -259,7 +322,6 @@ fun MovableBottomBannerDock(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            view?.destroy()
         }
     }
 
@@ -387,24 +449,37 @@ fun MovableBottomBannerDock(
                     factory = { ctx ->
                         AdMobManager.initialize(ctx)
                         AdView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            )
                             setAdSize(AdSize.BANNER)
                             this.adUnitId = adUnitId
                             visibility = if (isBannerVisible) View.VISIBLE else View.GONE
                             adListener = object : AdListener() {
                                 override fun onAdLoaded() {
+                                    hasLoadedAd = true
                                     needsReload = false
                                 }
 
                                 override fun onAdFailedToLoad(error: LoadAdError) {
+                                    hasLoadedAd = false
                                     needsReload = true
                                 }
                             }
+                            lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
                             try {
                                 loadAd(AdMobManager.buildAdRequest())
                             } catch (_: Throwable) {
                                 needsReload = true
                             }
                             adViewRef = this
+                        }
+                    },
+                    onRelease = { view ->
+                        view.destroy()
+                        if (adViewRef === view) {
+                            adViewRef = null
                         }
                     }
                 )
@@ -417,7 +492,7 @@ fun MovableBottomBannerDock(
  * Dedicated Upper Horizontal AdMob Banner Strip for active landscape gameplay.
  * - Uses the smallest official AdMob banner size (AdSize.BANNER, 320x50).
  * - Anchored cleanly ABOVE the weighted Battlefield Box so it never covers hearts, Pause, or combat visuals.
- * - Preserves AdView load, retry, pause/resume, and hide/show lifecycle.
+ * - Preserves AdView load, retry, pause/resume, and hide/show lifecycle without destroying AdView on toggle.
  */
 @Composable
 fun UpperGameplayBannerDock(
@@ -428,9 +503,16 @@ fun UpperGameplayBannerDock(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val canRequestAds by AdConsentManager.canRequestAds.collectAsState()
+    val isSdkInitialized by AdMobManager.isSdkInitialized.collectAsState()
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
     var needsReload by remember { mutableStateOf(false) }
+    var hasLoadedAd by remember { mutableStateOf(false) }
     var lastRetryAtMs by remember { mutableLongStateOf(0L) }
+
+    val latestBannerVisible by rememberUpdatedState(isBannerVisible)
+    val latestCanRequestAds by rememberUpdatedState(canRequestAds)
+    val latestNeedsReload by rememberUpdatedState(needsReload)
+    val latestHasLoadedAd by rememberUpdatedState(hasLoadedAd)
 
     val animatedBannerHeight by animateDpAsState(
         targetValue = if (isBannerVisible && canRequestAds) 52.dp else 0.dp,
@@ -455,13 +537,29 @@ fun UpperGameplayBannerDock(
         }
     }
 
+    LaunchedEffect(isSdkInitialized, isBannerVisible, adViewRef, canRequestAds) {
+        val view = adViewRef ?: return@LaunchedEffect
+        if (isSdkInitialized && isBannerVisible && canRequestAds && (!hasLoadedAd || needsReload)) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastRetryAtMs >= 4_000L) {
+                lastRetryAtMs = now
+                needsReload = false
+                try {
+                    view.loadAd(AdMobManager.buildAdRequest())
+                } catch (_: Throwable) {
+                    needsReload = true
+                }
+            }
+        }
+    }
+
     LaunchedEffect(isBannerVisible, adViewRef, canRequestAds) {
         val view = adViewRef ?: return@LaunchedEffect
         if (isBannerVisible && canRequestAds) {
             view.visibility = View.VISIBLE
             view.resume()
             val now = android.os.SystemClock.elapsedRealtime()
-            if (needsReload && now - lastRetryAtMs >= 10_000L) {
+            if ((needsReload || !hasLoadedAd) && now - lastRetryAtMs >= 5_000L) {
                 lastRetryAtMs = now
                 needsReload = false
                 try {
@@ -476,15 +574,16 @@ fun UpperGameplayBannerDock(
         }
     }
 
-    DisposableEffect(lifecycleOwner, adViewRef, isBannerVisible, canRequestAds) {
+    DisposableEffect(lifecycleOwner, adViewRef) {
         val view = adViewRef
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    if (isBannerVisible && canRequestAds && view != null) {
+                    if (latestBannerVisible && latestCanRequestAds && view != null) {
+                        view.visibility = View.VISIBLE
                         view.resume()
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (needsReload && now - lastRetryAtMs >= 10_000L) {
+                        if ((latestNeedsReload || !latestHasLoadedAd) && now - lastRetryAtMs >= 10_000L) {
                             lastRetryAtMs = now
                             needsReload = false
                             try {
@@ -502,7 +601,6 @@ fun UpperGameplayBannerDock(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            view?.destroy()
         }
     }
 
@@ -528,24 +626,37 @@ fun UpperGameplayBannerDock(
                     factory = { ctx ->
                         AdMobManager.initialize(ctx)
                         AdView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            )
                             setAdSize(AdSize.BANNER)
                             this.adUnitId = adUnitId
                             visibility = if (isBannerVisible) View.VISIBLE else View.GONE
                             adListener = object : AdListener() {
                                 override fun onAdLoaded() {
+                                    hasLoadedAd = true
                                     needsReload = false
                                 }
 
                                 override fun onAdFailedToLoad(error: LoadAdError) {
+                                    hasLoadedAd = false
                                     needsReload = true
                                 }
                             }
+                            lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
                             try {
                                 loadAd(AdMobManager.buildAdRequest())
                             } catch (_: Throwable) {
                                 needsReload = true
                             }
                             adViewRef = this
+                        }
+                    },
+                    onRelease = { view ->
+                        view.destroy()
+                        if (adViewRef === view) {
+                            adViewRef = null
                         }
                     }
                 )
