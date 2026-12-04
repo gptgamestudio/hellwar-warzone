@@ -319,6 +319,11 @@ class GameEngine(
     private var millionMilestoneAnnounced: Boolean = false
     private var roadOtherEmpiresCappedKills: Int = otherEmpiresCappedKills.coerceAtLeast(0)
     private var roadCompletionNotifiedEmpires = mutableSetOf<EmpireType>()
+    var isRoadToMillionFinalBattle: Boolean = false
+        private set
+    var isRoadToMillionCompleted: Boolean = false
+        private set
+    private var lastStepDelta: Float = 0.016f
     private var bossAnnouncementTitle: String? = null
     private var bossAnnouncementSubtitle: String? = null
 
@@ -361,6 +366,7 @@ class GameEngine(
         const val MAX_BULLETS = 96
         const val MAX_ROCKETS = 24
         const val MAX_MISSILES = 20
+        const val MAX_BOMBS = 24
         const val MAX_PARTICLES = 180
         const val MAX_ACTIVE_ENEMIES = 18
         const val MAX_ENEMY_POOL = 32
@@ -542,6 +548,13 @@ class GameEngine(
         missiles.add(missile)
     }
 
+    private fun addBomb(bomb: BossBomb) {
+        if (bossBombs.size >= MAX_BOMBS) {
+            bossBombs.removeAt(0)
+        }
+        bossBombs.add(bomb)
+    }
+
     init {
         player.applyConfiguration(initialHeloClass, initialSkin, initialUpgrades)
         resetBattle()
@@ -609,6 +622,9 @@ class GameEngine(
         bossSpawned = false
         isGameOver = false
         isVictory = false
+        isRoadToMillionFinalBattle = false
+        isRoadToMillionCompleted = false
+        lastStepDelta = 0.016f
 
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             currentWave = 1
@@ -876,6 +892,8 @@ class GameEngine(
         creditsEarned = checkpoint.confirmedCreditsEarned.coerceAtLeast(0)
         isGameOver = false
         isVictory = false
+        isRoadToMillionFinalBattle = false
+        isRoadToMillionCompleted = false
 
         for (e in enemies) recycleEnemy(e)
         enemies.clear()
@@ -1033,6 +1051,7 @@ class GameEngine(
     }
 
     private fun updateStep(safeDelta: Float) {
+        lastStepDelta = safeDelta
         gameTime += safeDelta
         squadronPhaseClock += safeDelta
         missionProgress = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
@@ -1329,11 +1348,17 @@ class GameEngine(
             intercepted
         }
 
-        // Disrupt nearby aerial threats
+        // Disrupt nearby aerial threats & deflect incoming homing bombs
+        for (bomb in bossBombs) {
+            if ((bomb.pos - player.pos).length() < 30f) {
+                bomb.isHomingActive = false
+            }
+        }
         for (enemy in enemies) {
             if ((enemy.pos - player.pos).length() < 26f) {
                 enemy.attackTimer = -1.5f
                 enemy.rocketAttackTimer = (enemy.rocketAttackTimer - 1.5f).coerceAtLeast(0f)
+                enemy.bombAttackTimer = (enemy.bombAttackTimer - 1.5f).coerceAtLeast(0f)
                 enemy.hitFlashTimer = 0.2f
             }
         }
@@ -1720,6 +1745,7 @@ class GameEngine(
 
                     enemy.attackTimer += delta * squadronAttackBoost
                     enemy.rocketAttackTimer += delta
+                    enemy.bombAttackTimer += delta
                     if (!peacefulPhase && enemy.attackTimer >= 1.35f * fireRateScale && distToPlayer < 68f && enemy.pos.y > player.pos.y - 6f) {
                         enemy.attackTimer = 0f
                         val centerMuzzle = enemy.pos.copy(z = enemy.pos.z - 0.2f)
@@ -1761,6 +1787,43 @@ class GameEngine(
                         createExplosion(enemy.pos.copy(z = enemy.pos.z - 0.3f), Color(0xFFFF1744), count = 4, speed = 4f)
                         audioSystem?.playRadioIncomingAttack()
                     }
+                    // Enemy Helicopter Homing Bomb drop
+                    if (!peacefulPhase &&
+                        enemy.bombAttackTimer >= 4.4f * fireRateScale &&
+                        distToPlayer in 15f..66f &&
+                        enemy.pos.y > player.pos.y + 8f &&
+                        bossBombs.count { !it.isBossBomb } < 10
+                    ) {
+                        enemy.bombAttackTimer = 0f
+                        val startPos = enemy.pos.copy(z = enemy.pos.z - 0.35f)
+                        val flankSign = if (enemy.pos.x <= player.pos.x) -1f else 1f
+                        val bombSpeed = 21.5f * speedScale.coerceAtMost(1.25f)
+                        val fuse = 2.4f
+                        val launchDir = Vector3D(
+                            (player.pos.x - startPos.x) * 0.04f + flankSign * 0.25f,
+                            -0.92f,
+                            (player.pos.z - startPos.z) * 0.03f
+                        ).normalized()
+                        addBomb(
+                            BossBomb(
+                                id = UUID.randomUUID().toString(),
+                                pos = startPos,
+                                targetPos = player.pos.copy(),
+                                velocity = launchDir * bombSpeed,
+                                blastRadius = 3.2f,
+                                damage = 18f * dmgMult,
+                                fuseTimer = fuse,
+                                maxFuseTimer = fuse,
+                                empire = enemy.empire,
+                                isBossBomb = false,
+                                speed = bombSpeed,
+                                homingTurnRate = 2.15f,
+                                isHomingActive = true
+                            )
+                        )
+                        createExplosion(startPos, Color(0xFFFF5252), count = 5, speed = 4f)
+                        audioSystem?.playRadioIncomingAttack()
+                    }
                 }
 
                 EnemyCategory.FIGHTER_AIRCRAFT -> {
@@ -1795,6 +1858,7 @@ class GameEngine(
 
                     enemy.attackTimer += delta * squadronAttackBoost
                     enemy.rocketAttackTimer += delta
+                    enemy.bombAttackTimer += delta
                     if (!peacefulPhase && enemy.attackTimer >= 0.30f * fireRateScale && distToPlayer < 68f && enemy.pos.y > player.pos.y) {
                         enemy.attackTimer = 0f
                         val jetMuzzle = enemy.pos.copy()
@@ -1825,6 +1889,41 @@ class GameEngine(
                                 maxSpeed = 36f * speedScale
                             )
                         )
+                    }
+                    // Enemy Fighter Jet Homing Bomb drop
+                    if (!peacefulPhase &&
+                        enemy.bombAttackTimer >= 3.8f * fireRateScale &&
+                        distToPlayer in 15f..68f &&
+                        enemy.pos.y > player.pos.y + 10f &&
+                        bossBombs.count { !it.isBossBomb } < 10
+                    ) {
+                        enemy.bombAttackTimer = 0f
+                        val startPos = enemy.pos.copy(z = enemy.pos.z - 0.35f)
+                        val bombSpeed = 23.5f * speedScale.coerceAtMost(1.25f)
+                        val fuse = 2.2f
+                        val launchDir = Vector3D(
+                            aimToPlayer.x * 0.85f,
+                            -0.92f,
+                            aimToPlayer.z * 0.6f
+                        ).normalized()
+                        addBomb(
+                            BossBomb(
+                                id = UUID.randomUUID().toString(),
+                                pos = startPos,
+                                targetPos = player.pos.copy(),
+                                velocity = launchDir * bombSpeed,
+                                blastRadius = 3.2f,
+                                damage = 20f * dmgMult,
+                                fuseTimer = fuse,
+                                maxFuseTimer = fuse,
+                                empire = enemy.empire,
+                                isBossBomb = false,
+                                speed = bombSpeed,
+                                homingTurnRate = 2.25f,
+                                isHomingActive = true
+                            )
+                        )
+                        createExplosion(startPos, Color(0xFFFF5252), count = 5, speed = 4f)
                     }
                 }
 
@@ -2487,10 +2586,14 @@ class GameEngine(
     fun spawnEndlessBigBoss() {
         if (gameMode != GameMode.ENDLESS_SURVIVAL || activeBoss != null || bossSpawned || enemies.isNotEmpty()) return
         val tier = endlessBossesDefeated + 1
-        val diffScale = 1.0f + endlessBossesDefeated * 0.25f
+        val diffScale = (1.0f + endlessBossesDefeated * 0.25f) * (if (isRoadToMillionFinalBattle) 1.15f else 1.0f)
         val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = diffScale)
-        val bossTitle = if (tier > 1) "${spec.endlessName} [T$tier]" else spec.endlessName
-        val bossHits = baseBossHitsForEmpire(selectedEmpire) + (endlessBossesDefeated * 150)
+        val bossTitle = when {
+            isRoadToMillionFinalBattle -> "${spec.endlessName} — FINAL EMPEROR"
+            tier > 1 -> "${spec.endlessName} [T$tier]"
+            else -> spec.endlessName
+        }
+        val bossHits = baseBossHitsForEmpire(selectedEmpire) + (endlessBossesDefeated * 150) + (if (isRoadToMillionFinalBattle) 350 else 0)
 
         val spawnPos = Vector3D(
             player.pos.x.coerceIn(minX + 20f, maxX - 20f),
@@ -2500,7 +2603,7 @@ class GameEngine(
         bossSpawned = true
         activeEndlessBossType = null
         activeBoss = BossCombatEntity(
-            id = "ENDLESS_BOSS_${tier}_${selectedEmpire.name}",
+            id = if (isRoadToMillionFinalBattle) "ROAD_FINAL_BOSS_${selectedEmpire.name}" else "ENDLESS_BOSS_${tier}_${selectedEmpire.name}",
             empire = selectedEmpire,
             name = bossTitle,
             pos = spawnPos,
@@ -3007,8 +3110,7 @@ class GameEngine(
     private fun releaseBossBombSalvo(boss: BossCombatEntity) {
         val count = boss.bombSalvoCount.coerceIn(3, 5)
         val tierMult = 1f + (boss.bossTier - 1) * 0.15f
-        val centerX = ((boss.pos.x * 0.15f) + (player.pos.x * 0.85f)).coerceIn(minX + 18f, maxX - 18f)
-        val baseY = (player.pos.y - 1.0f).coerceAtLeast(minY + 4f)
+        val bombSpeed = 24.5f + (boss.bossTier - 1).coerceAtMost(3) * 1.2f
         val spreadX = when (count) {
             3 -> listOf(-14f, 0f, 14f)
             4 -> listOf(-18f, -6f, 6f, 18f)
@@ -3016,26 +3118,32 @@ class GameEngine(
         }
         audioSystem?.playHeavyCannon()
         for ((idx, offX) in spreadX.withIndex()) {
-            val targetX = (centerX + offX).coerceIn(minX + 8f, maxX - 8f)
-            val targetY = baseY + (if (idx % 2 == 0) 0f else 4.5f)
-            val targetPos = Vector3D(targetX, targetY, player.pos.z)
             val startPos = Vector3D(boss.pos.x + (offX * 0.18f), boss.pos.y - 2.0f, boss.pos.z)
-            val fuse = 1.05f + idx * 0.08f
-            val vel = (targetPos - startPos) * (1f / fuse)
-            bossBombs.add(
+            val aimPoint = Vector3D(
+                (player.pos.x + offX * 0.35f).coerceIn(minX + 8f, maxX - 8f),
+                player.pos.y,
+                player.pos.z
+            )
+            val fuse = 1.65f + idx * 0.12f
+            val launchDir = (aimPoint - startPos).normalized()
+            addBomb(
                 BossBomb(
                     id = UUID.randomUUID().toString(),
                     pos = startPos,
-                    targetPos = targetPos,
-                    velocity = vel,
+                    targetPos = player.pos.copy(),
+                    velocity = launchDir * bombSpeed,
                     blastRadius = 5.0f,
                     damage = 24f * tierMult,
                     fuseTimer = fuse,
                     maxFuseTimer = fuse,
-                    empire = boss.empire
+                    empire = boss.empire,
+                    isBossBomb = true,
+                    speed = bombSpeed,
+                    homingTurnRate = 2.45f,
+                    isHomingActive = true
                 )
             )
-            createExplosion(startPos, Color(0xFFFF9100), count = 5, speed = 5f)
+            createExplosion(startPos, Color(0xFFD500F9), count = 5, speed = 5f)
         }
     }
 
@@ -3145,6 +3253,55 @@ class GameEngine(
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             if (endlessBossRewardClaimed || bossEncounterState != BossEncounterState.BOSS_ACTIVE) return
             endlessBossRewardClaimed = true
+
+            if (isRoadToMillionMode && isRoadToMillionFinalBattle) {
+                isRoadToMillionFinalBattle = false
+                isRoadToMillionCompleted = true
+                isVictory = true
+
+                val scoreAwarded = endlessBossScoreReward(endlessBossesDefeated) + 100_000
+                triggerBossDestruction(boss, scoreAwarded = scoreAwarded, grantCampaignRewards = false)
+                activeBoss = null
+                bossSpawned = false
+
+                for (e in enemies) recycleEnemy(e)
+                enemies.clear()
+                clearEnemyProjectiles()
+                endlessCycleKills = 0
+                endlessCycleSpawned = 0
+
+                endlessBossesDefeated++
+                endlessBossRotationIndex = selectedEmpire.ordinal
+                endlessBestScore = maxOf(endlessBestScore, score)
+
+                bossEncounterState = BossEncounterState.BOSS_DEFEATED
+                bossStateTimer = 0f
+                bossAnnouncementTitle = "STAGE 1 COMPLETE — 1,000,000 CONQUERED"
+                bossAnnouncementSubtitle = "FINAL BATTLE WON • ALL 4 EMPIRES VICTORIOUS"
+
+                onEndlessBossDefeated?.invoke(
+                    EndlessBossDefeatedEvent(
+                        bossNumber = endlessBossesDefeated,
+                        empire = selectedEmpire,
+                        bossType = boss.endlessBossType,
+                        bossName = boss.name,
+                        totalRegularKills = endlessTotalRegularKills,
+                        scoreAwarded = scoreAwarded,
+                        survivalScore = score
+                    )
+                )
+
+                syncMusicContext()
+                audioSystem?.playMissionComplete()
+                audioSystem?.playRadioBigBossDefeated()
+                threatAlert = ThreatAlert(
+                    "STAGE 1 OFFICIALLY COMPLETED! 1,000,000 ENEMIES & FINAL EMPEROR DEFEATED!",
+                    Color(0xFF00E676),
+                    10.0f
+                )
+                updateHud()
+                return
+            }
 
             val scoreAwarded = endlessBossScoreReward(endlessBossesDefeated)
             triggerBossDestruction(boss, scoreAwarded = scoreAwarded, grantCampaignRewards = false)
@@ -3460,24 +3617,62 @@ class GameEngine(
             }
         }
 
-        // Boss Bomb Salvos: travel smoothly toward marked impact zone and detonate cleanly
+        // Homing Bombs (Regular Enemy Aircraft & Big Boss Salvos): track smoothly in 3D without teleporting
         val bombIt = bossBombs.iterator()
         while (bombIt.hasNext()) {
             val bomb = bombIt.next()
-            if (isEndlessPeacefulPhase()) {
+            if (isEndlessPeacefulPhase() || bomb.pos.y < minProjY - 15f || bomb.pos.y > maxProjY + 25f) {
                 bombIt.remove()
                 continue
             }
-            bomb.fuseTimer -= delta
+            bomb.smokeTrail.add(bomb.pos.copy())
+            val maxTrail = if (bomb.isBossBomb) 10 else 7
+            if (bomb.smokeTrail.size > maxTrail) bomb.smokeTrail.removeAt(0)
+
+            if (bomb.isHomingActive && player.flareActiveTimer <= 0f) {
+                val deltaVec = player.pos - bomb.pos
+                val dist = deltaVec.length()
+                val toTarget = if (dist > 0.001f) deltaVec * (1f / dist) else Vector3D(0f, -1f, 0f)
+                val currentDir = bomb.velocity.normalized()
+                val fallbackDir = if (currentDir.length() > 0.01f) currentDir else Vector3D(0f, -1f, 0f)
+                val forwardDot = fallbackDir.x * toTarget.x + fallbackDir.y * toTarget.y + fallbackDir.z * toTarget.z
+                if (forwardDot < -0.10f && dist > 4.5f) {
+                    bomb.isHomingActive = false
+                } else {
+                    val turnAmount = (bomb.homingTurnRate * delta).coerceAtMost(0.75f)
+                    val newDir = Vector3D(
+                        fallbackDir.x + (toTarget.x - fallbackDir.x) * turnAmount,
+                        fallbackDir.y + (toTarget.y - fallbackDir.y) * turnAmount,
+                        fallbackDir.z + (toTarget.z - fallbackDir.z) * turnAmount
+                    ).normalized()
+                    bomb.velocity = newDir * bomb.speed
+                    val trackLerp = (5.0f * delta).coerceAtMost(1f)
+                    bomb.targetPos.x += (player.pos.x - bomb.targetPos.x) * trackLerp
+                    bomb.targetPos.y += (player.pos.y - bomb.targetPos.y) * trackLerp
+                    bomb.targetPos.z += (player.pos.z - bomb.targetPos.z) * trackLerp
+                }
+            } else if (player.flareActiveTimer > 0f) {
+                bomb.isHomingActive = false
+            }
+
             bomb.pos.x += bomb.velocity.x * delta
             bomb.pos.y += bomb.velocity.y * delta
             bomb.pos.z += bomb.velocity.z * delta
-            if (bomb.fuseTimer <= 0f) {
-                val detPos = bomb.targetPos
-                createExplosion(detPos, Color(0xFFFF6D00), count = 20, speed = 11f)
+            bomb.fuseTimer -= delta
+
+            val directHitDist = if (bomb.isBossBomb) 3.3f else 2.7f
+            val hitPlayerDirectly = kotlin.math.hypot(bomb.pos.x - player.pos.x, bomb.pos.y - player.pos.y) <= directHitDist &&
+                kotlin.math.abs(bomb.pos.z - player.pos.z) <= 3.8f
+
+            if (hitPlayerDirectly || bomb.fuseTimer <= 0f) {
+                val detPos = bomb.pos.copy()
+                val expColor = if (bomb.isBossBomb) Color(0xFFE040FB) else Color(0xFFFF5252)
+                createExplosion(detPos, expColor, count = if (bomb.isBossBomb) 20 else 14, speed = 11f)
                 audioSystem?.playExplosion()
-                camera.screenShake = maxOf(camera.screenShake, 2.2f)
-                if (kotlin.math.hypot(player.pos.x - detPos.x, player.pos.y - detPos.y) <= bomb.blastRadius) {
+                camera.screenShake = maxOf(camera.screenShake, if (bomb.isBossBomb) 2.4f else 1.8f)
+                if (kotlin.math.hypot(player.pos.x - detPos.x, player.pos.y - detPos.y) <= bomb.blastRadius &&
+                    kotlin.math.abs(player.pos.z - detPos.z) <= 4.5f
+                ) {
                     applyPlayerIncomingDamage(rawDamage = bomb.damage, hitWeight = 1)
                 }
                 bombIt.remove()
@@ -3496,12 +3691,81 @@ class GameEngine(
         EnemyCategory.FIGHTER_AIRCRAFT -> 5.8f
     }
 
+    private fun segmentToPointDistSq(
+        ax: Float,
+        ay: Float,
+        az: Float,
+        bx: Float,
+        by: Float,
+        bz: Float,
+        px: Float,
+        py: Float,
+        pz: Float
+    ): Float {
+        val abx = bx - ax
+        val aby = by - ay
+        val abz = bz - az
+        val lenSq = abx * abx + aby * aby + abz * abz
+        if (lenSq <= 0.000001f) {
+            val dx = px - bx
+            val dy = py - by
+            val dz = pz - bz
+            return dx * dx + dy * dy + dz * dz
+        }
+        val t = (((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / lenSq).coerceIn(0f, 1f)
+        val cx = ax + abx * t
+        val cy = ay + aby * t
+        val cz = az + abz * t
+        val dx = px - cx
+        val dy = py - cy
+        val dz = pz - cz
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    private fun interceptBombIfHit(projPos: Vector3D, projPrevPos: Vector3D, hitRadius: Float): BossBomb? {
+        if (bossBombs.isEmpty()) return null
+        val hitRadiusSq = hitRadius * hitRadius
+        val it = bossBombs.iterator()
+        while (it.hasNext()) {
+            val bomb = it.next()
+            val distSq = segmentToPointDistSq(
+                projPrevPos.x, projPrevPos.y, projPrevPos.z,
+                projPos.x, projPos.y, projPos.z,
+                bomb.pos.x, bomb.pos.y, bomb.pos.z
+            )
+            if (distSq <= hitRadiusSq) {
+                val interceptPos = bomb.pos.copy()
+                it.remove()
+                createExplosion(interceptPos, Color(0xFF00E5FF), count = 12, speed = 8f)
+                createExplosion(interceptPos, Color(0xFFFFD600), count = 10, speed = 7f)
+                audioSystem?.playExplosion()
+                camera.screenShake = maxOf(camera.screenShake, 1.5f)
+                return bomb
+            }
+        }
+        return null
+    }
+
     private fun checkCollisions() {
-        // 1. Player Bullets vs Enemies & Boss
+        val sweepDelta = lastStepDelta.coerceIn(0.001f, 0.16f)
+
+        // 1. Player Bullets vs Incoming Homing Bombs, Boss, Barracks, HQ & Enemies
         val bIt = bullets.iterator()
         while (bIt.hasNext()) {
             val b = bIt.next()
             if (!b.isPlayer) continue
+            val bulletPrevPos = Vector3D(
+                b.pos.x - b.velocity.x * sweepDelta,
+                b.pos.y - b.velocity.y * sweepDelta,
+                b.pos.z - b.velocity.z * sweepDelta
+            )
+            if (interceptBombIfHit(b.pos, bulletPrevPos, hitRadius = 2.4f) != null) {
+                player.overdriveCharge = (player.overdriveCharge + 1.5f).coerceAtMost(100f)
+                recycleBullet(b)
+                bIt.remove()
+                continue
+            }
+
             val bulletHits = if (b.isPlayerPlasma) 2 else 1
             val barracksBulletDmg = if (b.isPlayerPlasma) 6f else 1f
             val hqBulletHits = if (b.isPlayerPlasma) 15 else 2
@@ -3566,13 +3830,24 @@ class GameEngine(
             }
         }
 
-        // 2. Homing Rockets (Player MRL vs Enemies/Boss & Enemy/Boss Rockets vs Player)
+        // 2. Homing Rockets (Player MRL vs Incoming Bombs/Enemies/Boss & Enemy/Boss Rockets vs Player)
         val rIt = rockets.iterator()
         while (rIt.hasNext()) {
             val r = rIt.next()
             var exploded = false
 
             if (!r.isEnemy) {
+                val rocketPrevPos = Vector3D(
+                    r.pos.x - r.velocity.x * sweepDelta,
+                    r.pos.y - r.velocity.y * sweepDelta,
+                    r.pos.z - r.velocity.z * sweepDelta
+                )
+                if (interceptBombIfHit(r.pos, rocketPrevPos, hitRadius = 3.4f) != null) {
+                    player.overdriveCharge = (player.overdriveCharge + 2.5f).coerceAtMost(100f)
+                    rIt.remove()
+                    continue
+                }
+
                 // Player rocket vs Boss check (2 hits per rocket, explosive armor mitigation prevents instant boss melts)
                 if (applyDamageToBoss(r.damage * 0.72f, r.pos, discreteHits = 2)) {
                     exploded = true
@@ -3642,13 +3917,23 @@ class GameEngine(
             }
         }
 
-        // 3. Guided Missiles vs Enemies, Boss, Barracks & HQ
+        // 3. Guided Missiles vs Incoming Bombs, Enemies, Boss, Barracks & HQ
         val mIt = missiles.iterator()
         while (mIt.hasNext()) {
             val m = mIt.next()
             var impacted = false
 
             if (!m.isEnemy) {
+                val missilePrevPos = Vector3D(
+                    m.pos.x - m.velocity.x * sweepDelta,
+                    m.pos.y - m.velocity.y * sweepDelta,
+                    m.pos.z - m.velocity.z * sweepDelta
+                )
+                if (interceptBombIfHit(m.pos, missilePrevPos, hitRadius = 3.4f) != null) {
+                    mIt.remove()
+                    continue
+                }
+
                 // Player missile vs Boss (12 hits per missile)
                 if (applyDamageToBoss(m.damage, m.pos, discreteHits = 12)) {
                     impacted = true
@@ -3746,7 +4031,8 @@ class GameEngine(
         val eIt = enemies.iterator()
         while (eIt.hasNext()) {
             val enemy = eIt.next()
-            if (enemy.health <= 0f) {
+            if (!enemy.defeatProcessed && enemy.health <= 0f) {
+                enemy.defeatProcessed = true
                 kills++
                 score += enemy.scoreValue
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
@@ -3853,13 +4139,20 @@ class GameEngine(
         }
 
         if (nextEmpire == null) {
-            millionMilestoneAnnounced = true
-            threatAlert = ThreatAlert(
-                "1,000,000 FOUR-EMPIRE ROAD COMPLETE — LEGENDARY COMMANDER! ENDLESS WAR CONTINUES!",
-                Color(0xFFFFD600),
-                6.0f
-            )
-            updateHud()
+            if (currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET &&
+                !isRoadToMillionFinalBattle &&
+                !isRoadToMillionCompleted
+            ) {
+                startRoadToMillionFinalBattle()
+            } else {
+                millionMilestoneAnnounced = true
+                threatAlert = ThreatAlert(
+                    "1,000,000 FOUR-EMPIRE ROAD COMPLETE — LEGENDARY COMMANDER! ENDLESS WAR CONTINUES!",
+                    Color(0xFFFFD600),
+                    6.0f
+                )
+                updateHud()
+            }
             return
         }
 
@@ -3926,6 +4219,41 @@ class GameEngine(
         syncMusicContext()
         audioSystem?.playMissionComplete()
         audioSystem?.playRadioMissionStart()
+        updateHud()
+    }
+
+    private fun startRoadToMillionFinalBattle() {
+        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
+            !isRoadToMillionMode ||
+            isRoadToMillionFinalBattle ||
+            isRoadToMillionCompleted
+        ) {
+            return
+        }
+        millionMilestoneAnnounced = true
+        isRoadToMillionFinalBattle = true
+        for (e in enemies) recycleEnemy(e)
+        enemies.clear()
+        clearEnemyProjectiles()
+        activeBoss = null
+        bossSpawned = false
+        activeEndlessBossType = null
+        endlessBossRewardClaimed = false
+        player.lockedTargetId = null
+        player.lockProgress = 0f
+
+        bossEncounterState = BossEncounterState.BOSS_INTRO
+        bossStateTimer = BOSS_INTRO_DURATION_SEC
+        bossAnnouncementTitle = "FINAL BATTLE — 1,000,000 ACHIEVED"
+        bossAnnouncementSubtitle = "SUPREME ${selectedEmpire.name} EMPEROR APPROACHING"
+        syncMusicContext()
+        audioSystem?.playBossWarning()
+        audioSystem?.playRadioBigBossArrival()
+        threatAlert = ThreatAlert(
+            "1,000,000 ENEMIES DEFEATED! FINAL BATTLE: DEFEAT THE SUPREME EMPEROR TO COMPLETE STAGE 1!",
+            Color(0xFFFFD600),
+            6.0f
+        )
         updateHud()
     }
 
@@ -4266,7 +4594,7 @@ class GameEngine(
             isAutoFiring = player.isAutoFiring,
             activeThreat = threatAlert,
             isGameOver = isGameOver,
-            isVictory = if (gameMode == GameMode.ENDLESS_SURVIVAL) false else isVictory,
+            isVictory = if (gameMode == GameMode.ENDLESS_SURVIVAL && !(isRoadToMillionMode && isRoadToMillionCompleted)) false else isVictory,
             activeEmpire = selectedEmpire,
             stageNumber = getStageNumber(selectedEmpire),
             helicopterClass = player.heloClass,

@@ -119,7 +119,8 @@ fun HudOverlay(
     musicEnabled: Boolean = true,
     onToggleMusic: ((Boolean) -> Unit)? = null,
     radioEnabled: Boolean = true,
-    onToggleRadio: ((Boolean) -> Unit)? = null
+    onToggleRadio: ((Boolean) -> Unit)? = null,
+    isRoadToMillionMode: Boolean = false
 ) {
     var showPauseDialog by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -354,7 +355,7 @@ fun HudOverlay(
                 onRestart = onRestartSortie,
                 onReturnToHangar = onReturnToMenu
             )
-        } else if (hudState.isVictory && hudState.gameMode == GameMode.CAMPAIGN) {
+        } else if (hudState.isVictory && (hudState.gameMode == GameMode.CAMPAIGN || isRoadToMillionMode)) {
             MissionDebriefingDialog(
                 isVictory = true,
                 score = hudState.score,
@@ -362,6 +363,7 @@ fun HudOverlay(
                 credits = hudState.creditsEarned,
                 empire = hudState.activeEmpire,
                 stageNumber = hudState.stageNumber,
+                isRoadToMillionVictory = isRoadToMillionMode && hudState.gameMode == GameMode.ENDLESS_SURVIVAL,
                 nextStageEmpire = nextStageEmpire,
                 onAutoDeployNextStage = onAutoDeployNextStage,
                 onClaimSupplyBonus = onClaimDebriefAdBonus,
@@ -1513,6 +1515,7 @@ private fun MissionDebriefingDialog(
     credits: Int,
     empire: EmpireType,
     stageNumber: Int = 1,
+    isRoadToMillionVictory: Boolean = false,
     nextStageEmpire: EmpireType? = null,
     onAutoDeployNextStage: ((EmpireType) -> Unit)? = null,
     onClaimSupplyBonus: ((onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
@@ -1548,14 +1551,24 @@ private fun MissionDebriefingDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (nextStageEmpire == null) "ALL 4 EMPIRES CONQUERED!" else "STAGE $stageNumber CLEARED!",
+                    text = when {
+                        isRoadToMillionVictory -> "STAGE 1 COMPLETE — 1,000,000!"
+                        nextStageEmpire == null -> "ALL 4 EMPIRES CONQUERED!"
+                        else -> "STAGE $stageNumber CLEARED!"
+                    },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     color = HealthGreen
                 )
                 Spacer(modifier = Modifier.height(3.dp))
-                Text(text = "${empire.title} HQ ANNIHILATED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = empire.primaryColor, fontFamily = FontFamily.Monospace)
+                Text(
+                    text = if (isRoadToMillionVictory) "ROAD TO 1,000,000 • FINAL BATTLE WON" else "${empire.title} HQ ANNIHILATED",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = empire.primaryColor,
+                    fontFamily = FontFamily.Monospace
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1652,7 +1665,7 @@ private fun MissionDebriefingDialog(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("REPLAY STAGE", fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
+                    Text(if (isRoadToMillionVictory) "REPLAY STAGE 1" else "REPLAY STAGE", fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(

@@ -54,17 +54,17 @@ class MasterUpdateVerificationTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun master_scalesReducedBy50Percent_andPlayerScaleAndHitboxesPreserved() {
+    fun master_scalesIncreasedBy100PercentForEnemiesAndBosses_andPlayerScaleAndHitboxesPreserved() {
         val renderer = Renderer3D()
-        assertEquals(0.875f, Renderer3D.AIR_ENEMY_SCALE_MULTIPLIER, 0.0001f)
+        assertEquals(1.75f, Renderer3D.AIR_ENEMY_SCALE_MULTIPLIER, 0.0001f)
         assertEquals(2.5f, Renderer3D.ENEMY_SCALE_MULTIPLIER, 0.0001f)
-        assertEquals(2.625f, Renderer3D.BOSS_SCALE_MULTIPLIER, 0.0001f)
+        assertEquals(5.25f, Renderer3D.BOSS_SCALE_MULTIPLIER, 0.0001f)
         assertEquals(3.0f, Renderer3D.PLAYER_SCALE_MULTIPLIER, 0.0001f)
 
-        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.0001f)
-        assertEquals(1.85f * 0.875f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.0001f)
-        assertEquals(78f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
-        assertEquals(74f * 0.875f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.ATTACK_HELICOPTER), 0.0001f)
+        assertEquals(1.85f * 1.75f, renderer.enemyVisualScale(EnemyCategory.FIGHTER_AIRCRAFT), 0.0001f)
+        assertEquals(78f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
+        assertEquals(74f * 1.75f, renderer.enemyHealthBarOffset(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
         assertEquals(5.8f, engine.enemyHitRadius(EnemyCategory.ATTACK_HELICOPTER), 0.001f)

@@ -507,11 +507,14 @@ fun GamePlayScreen(
         }
     }
 
-    // Handle Campaign Victory milestone: unlock next stage cleanly and clear mid-stage checkpoint
-    LaunchedEffect(hudState.isVictory, gameMode) {
+    // Handle Campaign Victory & Stage 1 Road-to-1,000,000 Victory milestones
+    LaunchedEffect(hudState.isVictory, gameMode, isRoadToMillionMode) {
         if (gameMode == GameMode.CAMPAIGN && hudState.isVictory) {
             onStageCompleted(selectedEmpire)
             onClearCheckpoint()
+        } else if (gameMode == GameMode.ENDLESS_SURVIVAL && isRoadToMillionMode && hudState.isVictory) {
+            publishEndlessProgress(engine, engine.wavesCompleted)
+            onClearEndlessCheckpoint()
         }
     }
 
@@ -770,7 +773,8 @@ fun GamePlayScreen(
                 radioEnabled = tacticalSettings.isRadioActive,
                 onToggleRadio = { enabled ->
                     settingsManager.setRadioEnabled(enabled)
-                }
+                },
+                isRoadToMillionMode = isRoadToMillionMode
             )
             }
         }

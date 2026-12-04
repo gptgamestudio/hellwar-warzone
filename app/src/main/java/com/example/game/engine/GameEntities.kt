@@ -363,7 +363,9 @@ data class EnemyTarget(
     var repositionTimer: Float = 0f,
     var repositionOffsetX: Float = 0f,
     var repositionOffsetY: Float = 0f,
-    var rocketAttackTimer: Float = 0f
+    var rocketAttackTimer: Float = 0f,
+    var bombAttackTimer: Float = 0f,
+    var defeatProcessed: Boolean = false
 ) {
     fun reset(
         id: String,
@@ -410,6 +412,8 @@ data class EnemyTarget(
         this.repositionOffsetX = 0f
         this.repositionOffsetY = 0f
         this.rocketAttackTimer = 0f
+        this.bombAttackTimer = 0f
+        this.defeatProcessed = false
     }
 }
 
@@ -449,13 +453,18 @@ enum class BossAttackPhase {
 data class BossBomb(
     val id: String,
     var pos: Vector3D,
-    val targetPos: Vector3D,
+    var targetPos: Vector3D,
     var velocity: Vector3D,
     val blastRadius: Float = 4.4f,
     val damage: Float = 26f,
     var fuseTimer: Float = 1.10f,
     val maxFuseTimer: Float = 1.10f,
-    val empire: EmpireType = EmpireType.DRAGON
+    val empire: EmpireType = EmpireType.DRAGON,
+    val isBossBomb: Boolean = true,
+    val speed: Float = 25.0f,
+    val homingTurnRate: Float = 2.45f,
+    var isHomingActive: Boolean = true,
+    val smokeTrail: MutableList<Vector3D> = mutableListOf()
 )
 
 enum class BossAttackMode {

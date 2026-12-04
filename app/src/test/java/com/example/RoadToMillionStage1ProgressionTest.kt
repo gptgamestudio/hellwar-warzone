@@ -371,6 +371,29 @@ class RoadToMillionStage1ProgressionTest {
         val finalRecord = manager.loadEndlessRecord("road_pilot")
         assertEquals(1_000_000, finalRecord.cappedFourEmpireKills)
         assertEquals(4, finalRecord.conqueredEmpireCount)
+
+        // Reaching 1,000,000 triggers the True Final Battle without prematurely marking Stage 1 victorious
+        assertTrue("1,000,000 kills must trigger Stage 1 Final Battle", engine.isRoadToMillionFinalBattle)
+        assertFalse("Stage 1 must not complete before defeating Final Battle Emperor", engine.isRoadToMillionCompleted)
+        assertFalse("Stage 1 must not set isVictory before winning Final Battle", engine.isVictory)
+        assertEquals(BossEncounterState.BOSS_INTRO, engine.bossEncounterState)
+
+        stepUntilBossActive(engine)
+        assertTrue(engine.activeBoss!!.name.contains("FINAL EMPEROR"))
+        assertFalse(engine.isVictory)
+        assertFalse(engine.hudState.value.isVictory)
+
+        // Defeating the Final Battle Emperor officially completes Stage 1
+        val finalBoss = engine.activeBoss!!
+        engine.applyDamageToBoss(
+            damage = finalBoss.maxHealth * 8f,
+            hitPos = finalBoss.pos.copy(),
+            discreteHits = finalBoss.maxBossHits + 50
+        )
+        assertTrue(engine.isRoadToMillionCompleted)
+        assertFalse(engine.isRoadToMillionFinalBattle)
+        assertTrue(engine.isVictory)
+        assertTrue(engine.hudState.value.isVictory)
     }
 
     @Test
@@ -604,5 +627,156 @@ class RoadToMillionStage1ProgressionTest {
         composeRule.onNodeWithText("ROAD TO 1,000,000 • DRAGON EMPIRE").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_play_war").performScrollTo().performClick()
         assertTrue(playWarClicked)
+    }
+
+    @Test
+    fun enemiesAndBigBossesAcrossAllEmpires_launchHomingBombs_thatTrackAndRenderDistinctly() {
+        val renderer = Renderer3D(spriteAtlas = null)
+        for (empire in EmpireType.entries) {
+            val engine = GameEngine(
+                selectedEmpire = empire,
+                gameMode = GameMode.ENDLESS_SURVIVAL,
+                isRoadToMillionMode = true
+            )
+            engine.player.isAutoFiring = false
+
+            // Advance past 15s initial exploration so Wave 1 regular enemy aircraft spawn
+            repeat(155) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
+            assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+            assertTrue(engine.enemies.isNotEmpty())
+
+            // Step combat until regular enemy aircraft launch homing bomb(s)
+            var enemyBombGuard = 0
+            while (engine.bossBombs.none { !it.isBossBomb } && enemyBombGuard < 160) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.05f)
+                enemyBombGuard++
+            }
+            assertTrue("${empire.name} regular enemy aircraft must launch homing bombs", engine.bossBombs.any { !it.isBossBomb })
+
+            val enemyBomb = engine.bossBombs.first { !it.isBossBomb }
+            // Displace player to the opposite side of the bomb's initial X heading so it must steer toward player.pos.x
+            val targetSign = if (enemyBomb.velocity.x >= 0f) -1f else 1f
+            engine.player.pos.x = enemyBomb.pos.x + targetSign * 18f
+            val vxBefore = enemyBomb.velocity.x
+            repeat(6) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.05f)
+            }
+            if (engine.bossBombs.contains(enemyBomb)) {
+                val steeredTowardPlayer = if (targetSign > 0f) {
+                    enemyBomb.velocity.x > vxBefore
+                } else {
+                    enemyBomb.velocity.x < vxBefore
+                }
+                assertTrue(
+                    "Enemy homing bomb must steer toward displaced player (targetSign=$targetSign, before=$vxBefore, after=${enemyBomb.velocity.x})",
+                    steeredTowardPlayer
+                )
+            }
+            renderEngineFrame(engine, renderer)
+
+            // Clear active bombs and advance regular kills cleanly to spawn Big Boss
+            engine.bossBombs.clear()
+            advanceRegularKillsTo(engine, 100)
+            stepUntilBossActive(engine)
+            val boss = engine.activeBoss!!
+            var guard = 0
+            while ((boss.currentAttackMode != BossAttackMode.BOMB_SALVO || engine.bossBombs.isEmpty()) && guard < 260) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.05f)
+                guard++
+            }
+            assertTrue("${empire.name} Big Boss must launch homing bombs", engine.bossBombs.any { it.isBossBomb })
+            renderEngineFrame(engine, renderer)
+        }
+    }
+
+    @Test
+    fun playerProjectilesInterceptHomingBombsIn3D_withoutAutoClearingOffPathBombs() {
+        val engine = GameEngine(
+            selectedEmpire = EmpireType.ORC,
+            gameMode = GameMode.ENDLESS_SURVIVAL,
+            isRoadToMillionMode = true
+        )
+        engine.player.isAutoFiring = false
+        // Advance past 15s initial exploration so peacefulPhase is false
+        repeat(155) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+        }
+        engine.enemies.clear()
+        engine.bullets.clear()
+        engine.rockets.clear()
+        engine.bossBombs.clear()
+        engine.particles.clear()
+
+        // 1. Place an on-path Big Boss homing bomb directly in front of a fired player MRL rocket,
+        //    plus a second off-path enemy homing bomb far to the right.
+        val onPathBossBomb = com.example.game.engine.BossBomb(
+            id = "on_path_boss_bomb",
+            pos = com.example.game.engine.Vector3D(0f, engine.player.pos.y + 8f, engine.player.pos.z),
+            targetPos = engine.player.pos.copy(),
+            velocity = com.example.game.engine.Vector3D(0f, -12f, 0f),
+            blastRadius = 5.0f,
+            damage = 24f,
+            fuseTimer = 2.0f,
+            maxFuseTimer = 2.0f,
+            empire = EmpireType.ORC,
+            isBossBomb = true,
+            speed = 12f,
+            isHomingActive = false
+        )
+        val offPathEnemyBomb = com.example.game.engine.BossBomb(
+            id = "off_path_enemy_bomb",
+            pos = com.example.game.engine.Vector3D(28f, engine.player.pos.y + 18f, engine.player.pos.z),
+            targetPos = com.example.game.engine.Vector3D(28f, engine.player.pos.y, engine.player.pos.z),
+            velocity = com.example.game.engine.Vector3D(0f, -10f, 0f),
+            blastRadius = 3.2f,
+            damage = 18f,
+            fuseTimer = 2.5f,
+            maxFuseTimer = 2.5f,
+            empire = EmpireType.ORC,
+            isBossBomb = false,
+            speed = 10f,
+            isHomingActive = false
+        )
+        engine.bossBombs.add(onPathBossBomb)
+        engine.bossBombs.add(offPathEnemyBomb)
+
+        engine.rockets.add(
+            com.example.game.engine.RocketCluster(
+                id = "intercept_rocket",
+                pos = com.example.game.engine.Vector3D(0f, engine.player.pos.y + 4.5f, engine.player.pos.z),
+                velocity = com.example.game.engine.Vector3D(0f, 40f, 0f),
+                damage = 65f,
+                isEnemy = false
+            )
+        )
+        engine.update(0.05f)
+
+        assertTrue("On-path bomb must be intercepted and removed", engine.bossBombs.none { it.id == "on_path_boss_bomb" })
+        assertTrue("Intersecting rocket must also be destroyed on interception", engine.rockets.none { it.id == "intercept_rocket" })
+        assertTrue("Off-path bomb must NOT be auto-cleared", engine.bossBombs.any { it.id == "off_path_enemy_bomb" })
+        assertTrue("Interception must spawn explosion particles", engine.particles.isNotEmpty())
+
+        // 2. Player autocannon bullet intercepts the remaining off-path bomb when aligned with it
+        engine.particles.clear()
+        engine.bullets.add(
+            com.example.game.engine.TracerBullet(
+                pos = com.example.game.engine.Vector3D(28f, engine.player.pos.y + 14.5f, engine.player.pos.z),
+                velocity = com.example.game.engine.Vector3D(0f, 75f, 0f),
+                damage = 25f,
+                isPlayer = true,
+                life = 1.5f
+            )
+        )
+        engine.update(0.05f)
+        assertTrue("Aligned player bullet must intercept bomb", engine.bossBombs.none { it.id == "off_path_enemy_bomb" })
+        assertEquals(0, engine.bullets.count { it.isPlayer })
+        assertTrue(engine.particles.isNotEmpty())
     }
 }

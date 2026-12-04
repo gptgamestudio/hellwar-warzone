@@ -46,8 +46,8 @@ class Renderer3D(
     companion object {
         const val PLAYER_SCALE_MULTIPLIER = 3.0f
         const val ENEMY_SCALE_MULTIPLIER = 2.5f
-        const val AIR_ENEMY_SCALE_MULTIPLIER = 0.875f // Exact 50% size reduction from 1.75f
-        const val BOSS_SCALE_MULTIPLIER = 2.625f // Exact 50% size reduction from 5.25f
+        const val AIR_ENEMY_SCALE_MULTIPLIER = 1.75f // Exact +100% (2.0x) increase from 0.875f
+        const val BOSS_SCALE_MULTIPLIER = 5.25f // Exact +100% (2.0x) increase from 2.625f
     }
 
     internal fun playerBaseScale(heloClass: HelicopterClass): Float = when (heloClass) {
@@ -2270,37 +2270,69 @@ class Renderer3D(
         if (targetProj != null) {
             val tUnit = (targetProj.scale / 20f)
             val progress = (1f - (bomb.fuseTimer / bomb.maxFuseTimer.coerceAtLeast(0.1f))).coerceIn(0f, 1f)
-            val rx = (bomb.blastRadius * tUnit * 6.5f).coerceIn(10f, 76f)
+            val rx = if (bomb.isBossBomb) {
+                (bomb.blastRadius * tUnit * 6.5f).coerceIn(12f, 76f)
+            } else {
+                (bomb.blastRadius * tUnit * 4.8f).coerceIn(7f, 44f)
+            }
             val ry = rx * 0.55f
+            val zoneFill = if (bomb.isBossBomb) Color(0x36D500F9) else Color(0x28FF1744)
+            val zoneStroke = if (bomb.isBossBomb) Color(0xDDE040FB) else Color(0xCCFF6D00)
+            val zoneInner = if (bomb.isBossBomb) Color(0x66FF1744) else Color(0x55FF9100)
             scope.drawOval(
-                color = Color(0x33FF5722),
+                color = zoneFill,
                 topLeft = Offset(targetProj.screenPos.x - rx, targetProj.screenPos.y - ry),
                 size = Size(rx * 2f, ry * 2f)
             )
             scope.drawOval(
-                color = Color(0xCCFF9100),
+                color = zoneStroke,
                 topLeft = Offset(targetProj.screenPos.x - rx, targetProj.screenPos.y - ry),
                 size = Size(rx * 2f, ry * 2f),
-                style = Stroke((2.2f * tUnit).coerceIn(1.5f, 4f))
+                style = Stroke(((if (bomb.isBossBomb) 2.5f else 1.7f) * tUnit).coerceIn(1.2f, 4.2f))
             )
             val innerRx = rx * progress.coerceAtLeast(0.15f)
             val innerRy = ry * progress.coerceAtLeast(0.15f)
             scope.drawOval(
-                color = Color(0x66FF1744),
+                color = zoneInner,
                 topLeft = Offset(targetProj.screenPos.x - innerRx, targetProj.screenPos.y - innerRy),
                 size = Size(innerRx * 2f, innerRy * 2f)
             )
+        }
+
+        val trailColor = if (bomb.isBossBomb) Color(0xFFD500F9) else Color(0xFFFF3D00)
+        for (i in 0 until bomb.smokeTrail.size - 1) {
+            val p1 = camera.project(bomb.smokeTrail[i], width, height)
+            val p2 = camera.project(bomb.smokeTrail[i + 1], width, height)
+            if (p1 != null && p2 != null) {
+                val alpha = (i.toFloat() / bomb.smokeTrail.size.coerceAtLeast(1)) * 0.65f + 0.14f
+                val baseStroke = if (bomb.isBossBomb) 4.4f else 2.8f
+                val trailStroke = (baseStroke * (p1.scale / 20f)).coerceIn(1.4f, 9.0f)
+                scope.drawLine(trailColor.copy(alpha = alpha), p1.screenPos, p2.screenPos, trailStroke, StrokeCap.Round)
+            }
         }
 
         val bombProj = camera.project(bomb.pos, width, height) ?: return
         val unitScale = bombProj.scale / 20f
         val bx = bombProj.screenPos.x
         val by = bombProj.screenPos.y
-        val r = (7.2f * unitScale).coerceIn(4f, 18f)
-        scope.drawCircle(bomb.empire.primaryColor.copy(alpha = 0.55f), r * 1.7f, Offset(bx, by))
-        scope.drawCircle(Color(0xFF1F2937), r, Offset(bx, by))
-        scope.drawCircle(Color(0xFFFF6D00), r * 0.6f, Offset(bx, by))
-        scope.drawCircle(Color(0xFFFFF59D), r * 0.28f, Offset(bx, by))
+        if (bomb.isBossBomb) {
+            // Heavy armored Big Boss Homing Bomb: larger violet/empire shock aura + pulsing core
+            val r = (9.6f * unitScale).coerceIn(6f, 22f)
+            scope.drawCircle(Color(0x66D500F9), r * 1.9f, Offset(bx, by))
+            scope.drawCircle(bomb.empire.primaryColor.copy(alpha = 0.72f), r * 1.42f, Offset(bx, by))
+            scope.drawCircle(Color(0xFF181826), r, Offset(bx, by))
+            scope.drawCircle(Color(0xFFE040FB), r * 1.08f, Offset(bx, by), style = Stroke((2.2f * unitScale).coerceIn(1.4f, 4f)))
+            scope.drawCircle(Color(0xFFFF6D00), r * 0.58f, Offset(bx, by))
+            scope.drawCircle(Color(0xFFFFF59D), r * 0.28f, Offset(bx, by))
+        } else {
+            // Compact Regular Enemy Homing Bomb: smaller crimson/amber seeker shell
+            val r = (5.4f * unitScale).coerceIn(3.5f, 13f)
+            scope.drawCircle(Color(0x55FF1744), r * 1.65f, Offset(bx, by))
+            scope.drawCircle(Color(0xFF2B1D1D), r, Offset(bx, by))
+            scope.drawCircle(Color(0xFFFF5252), r * 1.04f, Offset(bx, by), style = Stroke((1.5f * unitScale).coerceIn(1.0f, 3f)))
+            scope.drawCircle(Color(0xFFFF9100), r * 0.55f, Offset(bx, by))
+            scope.drawCircle(Color(0xFFFFEA00), r * 0.24f, Offset(bx, by))
+        }
     }
 
     private fun drawMissile3D(scope: DrawScope, camera: Camera3D, missile: GuidedMissile, width: Float, height: Float) {
