@@ -339,6 +339,12 @@ data class GuidedMissile(
     val smokeTrail: MutableList<Vector3D> = mutableListOf()
 )
 
+enum class FighterPassState {
+    INCOMING_PASS,
+    FLYBY_BANK,
+    RETURN_LOOP
+}
+
 data class EnemyTarget(
     var id: String,
     var empire: EmpireType,
@@ -365,7 +371,14 @@ data class EnemyTarget(
     var repositionOffsetY: Float = 0f,
     var rocketAttackTimer: Float = 0f,
     var bombAttackTimer: Float = 0f,
-    var defeatProcessed: Boolean = false
+    var defeatProcessed: Boolean = false,
+    var isHeavyUnit: Boolean = false,
+    var isMiniBoss: Boolean = false,
+    var fighterPassState: FighterPassState = FighterPassState.INCOMING_PASS,
+    var fighterPassesRemaining: Int = 1,
+    var jetBankSide: Float = 1f,
+    var formationPattern: String = "STANDARD",
+    var incomingEntryTimer: Float = 0f
 ) {
     fun reset(
         id: String,
@@ -414,6 +427,13 @@ data class EnemyTarget(
         this.rocketAttackTimer = 0f
         this.bombAttackTimer = 0f
         this.defeatProcessed = false
+        this.isHeavyUnit = false
+        this.isMiniBoss = false
+        this.fighterPassState = FighterPassState.INCOMING_PASS
+        this.fighterPassesRemaining = if (category == EnemyCategory.FIGHTER_AIRCRAFT) 2 else 1
+        this.jetBankSide = if (formationSlot % 2 == 0) 1f else -1f
+        this.formationPattern = "STANDARD"
+        this.incomingEntryTimer = 0f
     }
 }
 
@@ -529,7 +549,9 @@ data class BossCombatEntity(
     var attackPhase: BossAttackPhase = BossAttackPhase.PATROL,
     var laserTargetX: Float = pos.x,
     var laserDamageTickTimer: Float = 0f,
-    var bombSalvoCount: Int = 3
+    var bombSalvoCount: Int = 3,
+    val isFinalBoss: Boolean = false,
+    var activeAttackWarning: String? = null
 ) {
     fun registerHit(hits: Int = 1, isWeakPointHit: Boolean = false): Int {
         if (isInvulnerable) return bossHitsRemaining

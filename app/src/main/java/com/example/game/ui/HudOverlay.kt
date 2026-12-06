@@ -42,6 +42,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -120,6 +122,10 @@ fun HudOverlay(
     onToggleMusic: ((Boolean) -> Unit)? = null,
     radioEnabled: Boolean = true,
     onToggleRadio: ((Boolean) -> Unit)? = null,
+    musicVolume: Float = 1f,
+    onMusicVolumeChange: ((Float) -> Unit)? = null,
+    sfxVolume: Float = 1f,
+    onSfxVolumeChange: ((Float) -> Unit)? = null,
     isRoadToMillionMode: Boolean = false
 ) {
     var showPauseDialog by remember { mutableStateOf(false) }
@@ -186,6 +192,14 @@ fun HudOverlay(
                     cycleKills = hudState.endlessCycleKills,
                     cycleTarget = hudState.endlessCycleTarget,
                     bossesDefeated = hudState.endlessBossesDefeated,
+                    compactVertical = compactVertical
+                )
+            } else {
+                CampaignWaveHud(
+                    stageNumber = hudState.stageNumber,
+                    stageWaveLabel = hudState.stageWaveLabel,
+                    isFinalBattle = hudState.isFinalBattle,
+                    activeEmpire = hudState.activeEmpire,
                     compactVertical = compactVertical
                 )
             }
@@ -311,6 +325,10 @@ fun HudOverlay(
                 onToggleMusic = onToggleMusic,
                 radioEnabled = radioEnabled,
                 onToggleRadio = onToggleRadio,
+                musicVolume = musicVolume,
+                onMusicVolumeChange = onMusicVolumeChange,
+                sfxVolume = sfxVolume,
+                onSfxVolumeChange = onSfxVolumeChange,
                 onResume = {
                     showPauseDialog = false
                     engine.isPaused = false
@@ -608,6 +626,43 @@ private fun EndlessChallengeHud(
 }
 
 @Composable
+private fun CampaignWaveHud(
+    stageNumber: Int,
+    stageWaveLabel: String,
+    isFinalBattle: Boolean,
+    activeEmpire: EmpireType,
+    compactVertical: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val badgeBorder = if (isFinalBattle) ThreatRed else activeEmpire.primaryColor.copy(alpha = 0.72f)
+    val badgeText = if (isFinalBattle) {
+        "${stringResource(com.example.R.string.hud_final_battle)} • $stageWaveLabel"
+    } else {
+        "S$stageNumber • $stageWaveLabel"
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .widthIn(max = 152.dp)
+            .background(Color(0x990A131E), RoundedCornerShape(7.dp))
+            .border(1.dp, badgeBorder, RoundedCornerShape(7.dp))
+            .padding(horizontal = 6.dp, vertical = if (compactVertical) 2.dp else 3.dp)
+            .testTag("hud_wave_stage_badge")
+    ) {
+        Text(
+            text = badgeText,
+            color = if (isFinalBattle) AmberWarning else Color.White,
+            fontSize = if (compactVertical) 7.5.sp else 8.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun TopCenterBossHud(
     hudState: GameHudState,
     compactVertical: Boolean,
@@ -765,6 +820,25 @@ private fun TopCenterBossHud(
                             .background(CyberCyan)
                     )
                 }
+            }
+            val attackWarning = boss.activeAttackWarning
+            if (!attackWarning.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = attackWarning,
+                    color = AmberWarning,
+                    fontSize = if (compactVertical) 7.5.sp else 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xAA4A0A0A), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        .testTag("boss_attack_warning_banner")
+                )
             }
         }
     }
@@ -1124,6 +1198,10 @@ private fun TacticalPauseDialog(
     onToggleMusic: ((Boolean) -> Unit)? = null,
     radioEnabled: Boolean = true,
     onToggleRadio: ((Boolean) -> Unit)? = null,
+    musicVolume: Float = 1f,
+    onMusicVolumeChange: ((Float) -> Unit)? = null,
+    sfxVolume: Float = 1f,
+    onSfxVolumeChange: ((Float) -> Unit)? = null,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onQuit: () -> Unit
@@ -1225,6 +1303,25 @@ private fun TacticalPauseDialog(
                             )
                         }
                     }
+                    if (onMusicVolumeChange != null && onSfxVolumeChange != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PauseVolumeSliderRow(
+                            label = stringResource(com.example.R.string.pause_music_volume_label),
+                            value = musicVolume,
+                            enabled = soundAndMusicEnabled && musicEnabled,
+                            onValueChange = onMusicVolumeChange,
+                            accentColor = CyberCyan,
+                            testTag = "pause_music_volume_slider"
+                        )
+                        PauseVolumeSliderRow(
+                            label = stringResource(com.example.R.string.pause_sfx_volume_label),
+                            value = sfxVolume,
+                            enabled = soundAndMusicEnabled && sfxEnabled,
+                            onValueChange = onSfxVolumeChange,
+                            accentColor = AmberWarning,
+                            testTag = "pause_sfx_volume_slider"
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -1299,6 +1396,53 @@ private fun PauseAudioChannelChip(
                 color = if (!enabled) Color(0xFF546E7A) else if (active) HealthGreen else ThreatRed
             )
         }
+    }
+}
+
+@Composable
+private fun PauseVolumeSliderRow(
+    label: String,
+    value: Float,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+    accentColor: Color,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            color = if (enabled) Color.White else Color(0xFF607D8B),
+            modifier = Modifier.width(64.dp)
+        )
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onValueChange,
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(testTag)
+        )
+        Text(
+            text = "${(value * 100).toInt()}%",
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            color = if (enabled) accentColor else Color(0xFF607D8B),
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(34.dp)
+        )
     }
 }
 

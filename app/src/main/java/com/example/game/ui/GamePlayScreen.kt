@@ -555,6 +555,7 @@ fun GamePlayScreen(
             AdMobManager.ensureAdsLoaded(context)
         }
     }
+    val latestFullScreenAdShowing by androidx.compose.runtime.rememberUpdatedState(isFullScreenAdShowing)
     DisposableEffect(lifecycleOwner, context, canRequestAds, activity, isExitingBattle) {
         if (!isExitingBattle) {
             activity?.let { act ->
@@ -567,17 +568,37 @@ fun GamePlayScreen(
             AdMobManager.ensureAdsLoaded(context)
         }
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (!isExitingBattle) {
-                    activity?.let { act ->
-                        if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
-                            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    engine.clearMovementInputs()
+                    if (!isExitingBattle && !latestFullScreenAdShowing && !engine.isGameOver && !engine.isVictory) {
+                        isPaused = true
+                        engine.isPaused = true
+                        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+                            publishEndlessProgress(engine, engine.wavesCompleted)
+                            onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
+                        } else {
+                            onSaveCheckpoint(engine.exportCheckpoint())
                         }
                     }
+                    audioSystem.pauseMusic()
+                    audioSystem.pauseAmbience()
+                    audioSystem.abandonAudioFocus()
                 }
-                if (AdConsentManager.canRequestAds.value) {
-                    AdMobManager.ensureAdsLoaded(context)
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    if (!isExitingBattle) {
+                        activity?.let { act ->
+                            if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+                                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                            }
+                        }
+                    }
+                    if (AdConsentManager.canRequestAds.value) {
+                        AdMobManager.ensureAdsLoaded(context)
+                    }
                 }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -773,6 +794,14 @@ fun GamePlayScreen(
                 radioEnabled = tacticalSettings.isRadioActive,
                 onToggleRadio = { enabled ->
                     settingsManager.setRadioEnabled(enabled)
+                },
+                musicVolume = tacticalSettings.musicVolume,
+                onMusicVolumeChange = { vol ->
+                    settingsManager.setMusicVolume(vol)
+                },
+                sfxVolume = tacticalSettings.sfxVolume,
+                onSfxVolumeChange = { vol ->
+                    settingsManager.setSfxVolume(vol)
                 },
                 isRoadToMillionMode = isRoadToMillionMode
             )

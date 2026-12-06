@@ -2,8 +2,11 @@ package com.example.game.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -12,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -19,6 +23,7 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -143,6 +148,18 @@ class CombatAudioSystem(
         private set
 
     @Volatile
+    var currentStageNumber: Int = 1
+        private set
+
+    @Volatile
+    var isFinalBattleMusic: Boolean = false
+        private set
+
+    @Volatile
+    var isMiniBossMusic: Boolean = false
+        private set
+
+    @Volatile
     var isMusicDucked: Boolean = false
         private set
 
@@ -159,11 +176,33 @@ class CombatAudioSystem(
     @Volatile
     private var ambienceRequested = false
 
+    @Volatile
+    var audioFocusPaused: Boolean = false
+        private set
+
+    @Volatile
+    var externalFocusDuckFactor: Float = 1.0f
+        private set
+
+    @Volatile
+    private var audioManager: AudioManager? = null
+
+    @Volatile
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var hasAudioFocus = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        handleAudioFocusChange(focusChange)
+    }
+
     private var soundPool: SoundPool? = null
     private var musicPlayer: MediaPlayer? = null
     private var ambiencePlayer: MediaPlayer? = null
     private var tts: TextToSpeech? = null
     private val soundIds = IntArray(SFX_COUNT)
+    private val loadedSampleIds = ConcurrentHashMap.newKeySet<Int>()
     private val lastPlayedMs = Array(SFX_COUNT) { AtomicLong(-10_000L) }
 
     private val musicLock = Any()
@@ -200,30 +239,31 @@ class CombatAudioSystem(
         get() = isRadioSpeaking || clockMsProvider() < radioBusyUntilMs
 
     val isAmbienceActive: Boolean
-        get() = ambienceRequested && !isMuted && !isReleased.get() && (masterVolume * ambienceVolume > 0.001f)
+        get() = ambienceRequested && !isMuted && !audioFocusPaused && !isReleased.get() && (masterVolume * ambienceVolume > 0.001f)
 
     val effectiveMusicGain: Float
-        get() = if (isMusicMuted || !musicRequested || isReleased.get()) {
+        get() = if (isMusicMuted || !musicRequested || audioFocusPaused || isReleased.get()) {
             0f
         } else {
-            (BASE_MUSIC_GAIN * masterVolume * musicVolume * currentMusicDuckFactor * musicTransitionRampFactor)
+            (BASE_MUSIC_GAIN * masterVolume * musicVolume * currentMusicDuckFactor * externalFocusDuckFactor * musicTransitionRampFactor)
                 .coerceIn(0f, MAX_MIX_GAIN)
         }
 
     val effectiveAmbienceGain: Float
-        get() = if (isMuted || !ambienceRequested || isReleased.get()) {
+        get() = if (isMuted || !ambienceRequested || audioFocusPaused || isReleased.get()) {
             0f
         } else {
-            (BASE_AMBIENCE_GAIN * masterVolume * ambienceVolume).coerceIn(0f, MAX_MIX_GAIN)
+            (BASE_AMBIENCE_GAIN * masterVolume * ambienceVolume * externalFocusDuckFactor).coerceIn(0f, MAX_MIX_GAIN)
         }
 
     val isMusicPlayingActive: Boolean
-        get() = musicRequested && !isMusicMuted && !isReleased.get() && (masterVolume * musicVolume > 0.001f)
+        get() = musicRequested && !isMusicMuted && !audioFocusPaused && !isReleased.get() && (masterVolume * musicVolume > 0.001f)
 
     init {
         if (context != null) {
             val appCtx = context.applicationContext
             appCacheDir = File(appCtx.cacheDir, "war_sfx").apply { mkdirs() }
+            audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             initializeSoundPool(appCtx)
             initializeRadioTts(appCtx)
         }
@@ -261,17 +301,33 @@ class CombatAudioSystem(
         syncAmbiencePlayback()
     }
 
-    fun setMusicContext(empire: EmpireType, phase: MusicPhase) {
+    fun setMusicContext(
+        empire: EmpireType,
+        phase: MusicPhase,
+        stageNumber: Int = 1,
+        isFinalBattle: Boolean = false,
+        isMiniBoss: Boolean = false
+    ) {
         if (isReleased.get()) return
-        val key = "${empire.name}:${phase.name}"
+        val clampedStage = stageNumber.coerceIn(1, 4)
+        val key = "${empire.name}:${phase.name}:s$clampedStage:f${if (isFinalBattle) 1 else 0}:m${if (isMiniBoss) 1 else 0}"
         val changed: Boolean
         synchronized(musicLock) {
-            changed = (currentMusicEmpire != empire || currentMusicPhase != phase)
+            changed = (
+                currentMusicEmpire != empire ||
+                    currentMusicPhase != phase ||
+                    currentStageNumber != clampedStage ||
+                    isFinalBattleMusic != isFinalBattle ||
+                    isMiniBossMusic != isMiniBoss
+                )
             if (!changed && preparedMusicKey == key) {
                 return
             }
             currentMusicEmpire = empire
             currentMusicPhase = phase
+            currentStageNumber = clampedStage
+            isFinalBattleMusic = isFinalBattle
+            isMiniBossMusic = isMiniBoss
             if (changed || _musicTransitionHistory.lastOrNull() != key) {
                 if (_musicTransitionHistory.size >= 128) {
                     _musicTransitionHistory.removeAt(0)
@@ -280,27 +336,122 @@ class CombatAudioSystem(
             }
         }
         val cacheDir = appCacheDir ?: return
-        transitionMusicTrack(cacheDir, empire, phase, key)
+        transitionMusicTrack(cacheDir, empire, phase, key, clampedStage, isFinalBattle, isMiniBoss)
     }
 
     fun startMusic() {
         musicRequested = true
+        if (!isMusicMuted) {
+            requestAudioFocusIfNeeded()
+        }
         syncMusicPlayback()
     }
 
     fun pauseMusic() {
         musicRequested = false
         syncMusicPlayback()
+        if (!ambienceRequested) {
+            abandonAudioFocus()
+        }
     }
 
     fun startAmbience() {
         ambienceRequested = true
+        if (!isMuted) {
+            requestAudioFocusIfNeeded()
+        }
         syncAmbiencePlayback()
     }
 
     fun pauseAmbience() {
         ambienceRequested = false
         syncAmbiencePlayback()
+        if (!musicRequested) {
+            abandonAudioFocus()
+        }
+    }
+
+    fun requestAudioFocusIfNeeded() {
+        if (isReleased.get() || hasAudioFocus) return
+        val am = audioManager ?: return
+        try {
+            val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+            hasAudioFocus = granted
+            if (granted) {
+                audioFocusPaused = false
+                externalFocusDuckFactor = 1.0f
+            }
+        } catch (_: Exception) {
+            // Headless/restricted environments continue gracefully
+        }
+    }
+
+    fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        if (!hasAudioFocus) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Exception) {
+        } finally {
+            hasAudioFocus = false
+        }
+    }
+
+    internal fun handleAudioFocusChange(focusChange: Int) {
+        if (isReleased.get()) return
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                audioFocusPaused = true
+                externalFocusDuckFactor = 1.0f
+                hasAudioFocus = false
+                stopRadioSpeech()
+                syncMusicPlayback()
+                syncAmbiencePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                audioFocusPaused = true
+                syncMusicPlayback()
+                syncAmbiencePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                audioFocusPaused = false
+                externalFocusDuckFactor = 0.25f
+                syncMusicPlayback()
+                syncAmbiencePlayback()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                audioFocusPaused = false
+                externalFocusDuckFactor = 1.0f
+                hasAudioFocus = true
+                syncMusicPlayback()
+                syncAmbiencePlayback()
+            }
+        }
     }
 
     fun resetRadioState() {
@@ -373,7 +524,7 @@ class CombatAudioSystem(
         if (isReleased.get() || !isMusicPrepared.get()) return
         try {
             val vol = effectiveMusicGain
-            if (!isMusicMuted && musicRequested && vol > 0.001f) {
+            if (!isMusicMuted && musicRequested && !audioFocusPaused && vol > 0.001f) {
                 player.setVolume(vol, vol)
                 if (!player.isPlaying) {
                     player.start()
@@ -393,7 +544,7 @@ class CombatAudioSystem(
         if (isReleased.get() || !isAmbiencePrepared.get()) return
         try {
             val vol = effectiveAmbienceGain
-            if (!isMuted && ambienceRequested && vol > 0.001f) {
+            if (!isMuted && ambienceRequested && !audioFocusPaused && vol > 0.001f) {
                 player.setVolume(vol, vol)
                 if (!player.isPlaying) {
                     player.start()
@@ -462,6 +613,11 @@ class CombatAudioSystem(
         } ?: return
 
         soundPool = pool
+        pool.setOnLoadCompleteListener { _, sampleId, status ->
+            if (status == 0 && sampleId > 0) {
+                loadedSampleIds.add(sampleId)
+            }
+        }
 
         scope.launch {
             if (isReleased.get()) return@launch
@@ -479,11 +635,16 @@ class CombatAudioSystem(
                     SFX_CANNON to { generateHeavyCannon() },
                     SFX_RADIO_STATIC to { generateRadioStatic() },
                     SFX_MILITARY_BEEP to { generateMilitaryAlertBeep() },
-                    SFX_MISSION_COMPLETE to { generateMissionCompleteFanfare() }
+                    SFX_MISSION_COMPLETE to { generateMissionCompleteFanfare() },
+                    SFX_ENEMY_ROTOR to { generateEnemyRotor() },
+                    SFX_JET_FLYBY to { generateJetFlyby() },
+                    SFX_LASER to { generateLaserFire() },
+                    SFX_FIRE_ATTACK to { generateFireAttack() },
+                    SFX_BOMB_DROP to { generateBombDrop() }
                 )
                 for ((idx, generator) in specs) {
                     if (isReleased.get()) return@launch
-                    val wavFile = File(sfxDir, "sfx_${idx}_v2.wav")
+                    val wavFile = File(sfxDir, "sfx_${idx}_v3.wav")
                     if (!wavFile.exists() || wavFile.length() < 44L) {
                         writeWavFile(wavFile, normalizeSamples(generator()))
                     }
@@ -493,8 +654,11 @@ class CombatAudioSystem(
 
                 val initialEmpire = currentMusicEmpire
                 val initialPhase = currentMusicPhase
-                val initialKey = "${initialEmpire.name}:${initialPhase.name}"
-                transitionMusicTrack(sfxDir, initialEmpire, initialPhase, initialKey)
+                val initialStage = currentStageNumber
+                val initialFinal = isFinalBattleMusic
+                val initialMini = isMiniBossMusic
+                val initialKey = "${initialEmpire.name}:${initialPhase.name}:s$initialStage:f${if (initialFinal) 1 else 0}:m${if (initialMini) 1 else 0}"
+                transitionMusicTrack(sfxDir, initialEmpire, initialPhase, initialKey, initialStage, initialFinal, initialMini)
 
                 val ambFile = File(sfxDir, "ambience_rotor_v2.wav")
                 if (!ambFile.exists() || ambFile.length() < 44L) {
@@ -507,14 +671,26 @@ class CombatAudioSystem(
         }
     }
 
-    private fun musicFileFor(sfxDir: File, empire: EmpireType, phase: MusicPhase): File =
-        File(sfxDir, "bgm_${empire.name.lowercase()}_${phase.name.lowercase()}_v2.wav")
+    private fun musicFileFor(
+        sfxDir: File,
+        empire: EmpireType,
+        phase: MusicPhase,
+        stageNumber: Int = 1,
+        isFinalBattle: Boolean = false,
+        isMiniBoss: Boolean = false
+    ): File = File(
+        sfxDir,
+        "bgm_${empire.name.lowercase()}_${phase.name.lowercase()}_s${stageNumber.coerceIn(1, 4)}_f${if (isFinalBattle) 1 else 0}_m${if (isMiniBoss) 1 else 0}_v3.wav"
+    )
 
     private fun transitionMusicTrack(
         sfxDir: File,
         empire: EmpireType,
         phase: MusicPhase,
-        targetKey: String
+        targetKey: String,
+        stageNumber: Int = 1,
+        isFinalBattle: Boolean = false,
+        isMiniBoss: Boolean = false
     ) {
         if (isReleased.get()) return
         val seq = musicTransitionSeq.incrementAndGet()
@@ -522,9 +698,9 @@ class CombatAudioSystem(
         musicTransitionJob = scope.launch {
             if (isReleased.get() || seq != musicTransitionSeq.get()) return@launch
             try {
-                val bgmFile = musicFileFor(sfxDir, empire, phase)
+                val bgmFile = musicFileFor(sfxDir, empire, phase, stageNumber, isFinalBattle, isMiniBoss)
                 if (!bgmFile.exists() || bgmFile.length() < 44L) {
-                    val samples = generateMusicTrack(empire, phase)
+                    val samples = generateStageMusicTrack(empire, phase, stageNumber, isFinalBattle, isMiniBoss)
                     writeWavFile(bgmFile, normalizeSamples(samples))
                 }
                 if (isReleased.get() || seq != musicTransitionSeq.get()) return@launch
@@ -538,6 +714,10 @@ class CombatAudioSystem(
                     )
                     setDataSource(bgmFile.absolutePath)
                     isLooping = phase != MusicPhase.VICTORY_CUE
+                    setOnErrorListener { _, _, _ ->
+                        isMusicPrepared.set(false)
+                        true
+                    }
                     if (phase == MusicPhase.VICTORY_CUE) {
                         setOnCompletionListener {
                             if (!isReleased.get() && currentMusicPhase == MusicPhase.VICTORY_CUE) {
@@ -608,6 +788,10 @@ class CombatAudioSystem(
                 )
                 setDataSource(ambFile.absolutePath)
                 isLooping = true
+                setOnErrorListener { _, _, _ ->
+                    isAmbiencePrepared.set(false)
+                    true
+                }
                 prepare()
             }
             if (isReleased.get()) {
@@ -637,6 +821,12 @@ class CombatAudioSystem(
     fun playRadioStaticSquelch() = playRadioChannelSound(SFX_RADIO_STATIC, volume = 0.36f, minIntervalMs = 140L, eventTag = "RADIO_STATIC")
     fun playMilitaryAlertBeep() = playRadioChannelSound(SFX_MILITARY_BEEP, volume = 0.56f, minIntervalMs = 180L, eventTag = "MILITARY_BEEP")
     fun playMissionComplete() = playSound(SFX_MISSION_COMPLETE, volume = 0.80f, minIntervalMs = 600L, eventTag = "MISSION_COMPLETE")
+    fun playFinalVictory() = playSound(SFX_MISSION_COMPLETE, volume = 0.88f, minIntervalMs = 400L, eventTag = "FINAL_VICTORY")
+    fun playEnemyRotor() = playSound(SFX_ENEMY_ROTOR, volume = 0.28f, minIntervalMs = 460L, eventTag = "ENEMY_ROTOR")
+    fun playJetFlyby() = playSound(SFX_JET_FLYBY, volume = 0.62f, minIntervalMs = 340L, eventTag = "JET_FLYBY")
+    fun playLaserFire() = playSound(SFX_LASER, volume = 0.72f, minIntervalMs = 260L, eventTag = "LASER")
+    fun playFireAttack() = playSound(SFX_FIRE_ATTACK, volume = 0.68f, minIntervalMs = 240L, eventTag = "FIRE_ATTACK")
+    fun playBombDrop() = playSound(SFX_BOMB_DROP, volume = 0.60f, minIntervalMs = 220L, eventTag = "BOMB_DROP")
 
     // Exact 8 Required English Military Radio Voice Announcements
     fun playRadioMissionStart(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.MISSION_START)
@@ -805,7 +995,7 @@ class CombatAudioSystem(
         if (!isReady.get()) return
         val pool = soundPool ?: return
         val sid = soundIds[index]
-        if (sid == 0) return
+        if (sid == 0 || (loadedSampleIds.isNotEmpty() && !loadedSampleIds.contains(sid))) return
 
         try {
             pool.play(sid, effVol, effVol, 1, 0, 1.0f)
@@ -820,10 +1010,13 @@ class CombatAudioSystem(
             isTtsReady.set(false)
             musicRequested = false
             ambienceRequested = false
+            audioFocusPaused = false
+            loadedSampleIds.clear()
             musicTransitionSeq.incrementAndGet()
             musicTransitionJob?.cancel()
             musicDuckJob?.cancel()
             radioReleaseJob?.cancel()
+            abandonAudioFocus()
             try {
                 tts?.stop()
                 tts?.shutdown()
@@ -847,6 +1040,7 @@ class CombatAudioSystem(
                 ambiencePlayer?.release()
             } catch (_: Exception) {}
             ambiencePlayer = null
+            scope.cancel()
         }
     }
 
@@ -855,6 +1049,22 @@ class CombatAudioSystem(
      * Uses overlap-added loop tails and soft normalization so loops are seamless and free of clipping.
      */
     internal fun generateMusicTrack(empire: EmpireType, phase: MusicPhase): ShortArray {
+        return generateStageMusicTrack(
+            empire = empire,
+            phase = phase,
+            stageNumber = 1,
+            isFinalBattle = false,
+            isMiniBoss = false
+        )
+    }
+
+    internal fun generateStageMusicTrack(
+        empire: EmpireType,
+        phase: MusicPhase,
+        stageNumber: Int = 1,
+        isFinalBattle: Boolean = false,
+        isMiniBoss: Boolean = false
+    ): ShortArray {
         val durationSec = when (phase) {
             MusicPhase.EXPLORATION -> 8
             MusicPhase.REGULAR_COMBAT -> 4
@@ -864,6 +1074,8 @@ class CombatAudioSystem(
         val numSamples = sampleRate * durationSec
         val loopSamples = if (phase == MusicPhase.VICTORY_CUE) numSamples else numSamples + (sampleRate * 0.03f).toInt()
         val raw = DoubleArray(loopSamples)
+        val stagePitchOffset = if (isFinalBattle) 2 else (stageNumber.coerceIn(1, 4) - 1)
+        val tensionBoost = if (isFinalBattle) 1.24 else if (isMiniBoss) 1.12 else 1.0 + (stageNumber.coerceIn(1, 4) - 1) * 0.04
 
         // Distinct Empire Harmonic Themes (Root Hz & Scale Ratios)
         val bassRoot: Double
@@ -906,6 +1118,8 @@ class CombatAudioSystem(
             }
         }
 
+        val tunedBassRoot = if (stagePitchOffset == 0) bassRoot else bassRoot * 2.0.pow(stagePitchOffset / 12.0)
+
         fun semiToFreq(root: Double, semi: Int): Double = root * 2.0.pow(semi / 12.0)
 
         when (phase) {
@@ -924,9 +1138,9 @@ class CombatAudioSystem(
                     val barProg = (idx % barSamples).toDouble() / barSamples
 
                     val chordSemi = chordRootsSemitones[bar]
-                    val fBass = semiToFreq(bassRoot, chordSemi)
-                    val fFifth = semiToFreq(bassRoot * 2.0, chordSemi + 7)
-                    val fHorn = semiToFreq(bassRoot * 4.0, motifSemitones[pulseIdx % motifSemitones.size])
+                    val fBass = semiToFreq(tunedBassRoot, chordSemi)
+                    val fFifth = semiToFreq(tunedBassRoot * 2.0, chordSemi + 7)
+                    val fHorn = semiToFreq(tunedBassRoot * 4.0, motifSemitones[pulseIdx % motifSemitones.size])
 
                     bassPhase += 2.0 * PI * fBass / sampleRate
                     padPhase1 += 2.0 * PI * (fBass * 2.0) / sampleRate
@@ -962,9 +1176,9 @@ class CombatAudioSystem(
                     val stepProg = (idx % stepSamples).toDouble() / stepSamples
                     val chordSemi = chordRootsSemitones[bar]
 
-                    val fBass = semiToFreq(bassRoot, chordSemi)
-                    val fArp = semiToFreq(bassRoot * 4.0, chordSemi + motifSemitones[step % motifSemitones.size])
-                    val fBrass = semiToFreq(bassRoot * 2.0, chordSemi + if (step % 4 == 0) 7 else 0)
+                    val fBass = semiToFreq(tunedBassRoot, chordSemi)
+                    val fArp = semiToFreq(tunedBassRoot * 4.0, chordSemi + motifSemitones[step % motifSemitones.size])
+                    val fBrass = semiToFreq(tunedBassRoot * 2.0, chordSemi + if (step % 4 == 0) 7 else 0)
 
                     bassPhase += 2.0 * PI * fBass / sampleRate
                     arpPhase += 2.0 * PI * fArp / sampleRate
@@ -1009,9 +1223,9 @@ class CombatAudioSystem(
 
                     // Urgent dramatic tritone/octave alternating bass + double-time lead ostinato
                     val octaveJump = if (step % 2 == 1) 12 else 0
-                    val fBass = semiToFreq(bassRoot, chordSemi + octaveJump)
-                    val fLead = semiToFreq(bassRoot * 4.0, chordSemi + motifSemitones[step % motifSemitones.size])
-                    val fHorn = semiToFreq(bassRoot * 2.0, chordSemi + if (step % 8 < 4) 7 else 6)
+                    val fBass = semiToFreq(tunedBassRoot, chordSemi + octaveJump)
+                    val fLead = semiToFreq(tunedBassRoot * 4.0, chordSemi + motifSemitones[step % motifSemitones.size])
+                    val fHorn = semiToFreq(tunedBassRoot * 2.0, chordSemi + if (step % 8 < 4) 7 else 6)
 
                     bassPhase += 2.0 * PI * fBass / sampleRate
                     leadPhase += 2.0 * PI * fLead / sampleRate
@@ -1049,9 +1263,9 @@ class CombatAudioSystem(
                     val overallTail = if (i > numSamples * 0.75) {
                         ((numSamples - 1 - i).coerceAtLeast(0).toDouble()) / (numSamples * 0.25)
                     } else 1.0
-                    val fNote = semiToFreq(bassRoot * 4.0, chordProgression[nIdx])
-                    val fFifth = semiToFreq(bassRoot * 4.0, chordProgression[nIdx] + 7)
-                    val fBass = semiToFreq(bassRoot, chordProgression[nIdx])
+                    val fNote = semiToFreq(tunedBassRoot * 4.0, chordProgression[nIdx])
+                    val fFifth = semiToFreq(tunedBassRoot * 4.0, chordProgression[nIdx] + 7)
+                    val fBass = semiToFreq(tunedBassRoot, chordProgression[nIdx])
 
                     leadPhase += 2.0 * PI * fNote / sampleRate
                     fifthPhase += 2.0 * PI * fFifth / sampleRate
@@ -1076,7 +1290,7 @@ class CombatAudioSystem(
         }
 
         return ShortArray(numSamples) { i ->
-            (tanh(raw[i] * 0.92) * 24000.0).toInt().coerceIn(-32767, 32767).toShort()
+            (tanh(raw[i] * 0.92 * tensionBoost.coerceAtMost(1.08)) * 24000.0).toInt().coerceIn(-32767, 32767).toShort()
         }
     }
 
@@ -1250,6 +1464,70 @@ class CombatAudioSystem(
         }
     }
 
+    private fun generateEnemyRotor(): ShortArray {
+        val numSamples = (sampleRate * 320) / 1000
+        return ShortArray(numSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val env = sin(PI * (i.toDouble() / numSamples))
+            val bladePulse = 0.5 + 0.5 * sin(2.0 * PI * 19.0 * t)
+            val thump = sin(2.0 * PI * 68.0 * t) * bladePulse * 0.65
+            val air = (Math.random() * 2.0 - 1.0) * 0.22 * bladePulse
+            ((thump + air) * env * 19500.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+    }
+
+    private fun generateJetFlyby(): ShortArray {
+        val numSamples = (sampleRate * 420) / 1000
+        return ShortArray(numSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val progress = i.toDouble() / numSamples
+            // Doppler pitch sweep downward as jet passes overhead
+            val jetFreq = 640.0 * exp(-progress * 1.15) + 140.0
+            val turbine = sin(2.0 * PI * jetFreq * t) * 0.42 + sin(2.0 * PI * jetFreq * 1.5 * t) * 0.20
+            val afterburner = (Math.random() * 2.0 - 1.0) * 0.62
+            val dopplerEnv = sin(PI * progress).pow(1.1)
+            ((turbine + afterburner) * dopplerEnv * 23500.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+    }
+
+    private fun generateLaserFire(): ShortArray {
+        val numSamples = (sampleRate * 300) / 1000
+        return ShortArray(numSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val progress = i.toDouble() / numSamples
+            val sweepFreq = 1650.0 - progress * 920.0
+            val beam = sin(2.0 * PI * sweepFreq * t) * 0.55 + sin(2.0 * PI * sweepFreq * 2.0 * t) * 0.30
+            val crackle = (Math.random() * 2.0 - 1.0) * 0.18
+            val env = (1.0 - progress * 0.55) * sin(PI * progress.coerceIn(0.02, 0.98))
+            ((beam + crackle) * env * 22500.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+    }
+
+    private fun generateFireAttack(): ShortArray {
+        val numSamples = (sampleRate * 340) / 1000
+        return ShortArray(numSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val progress = i.toDouble() / numSamples
+            val flameRoar = (Math.random() * 2.0 - 1.0) * 0.72
+            val lowWoosh = sin(2.0 * PI * (125.0 + 95.0 * sin(2.0 * PI * 6.0 * t)) * t) * 0.42
+            val env = sin(PI * progress).pow(0.85)
+            ((flameRoar + lowWoosh) * env * 23000.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+    }
+
+    private fun generateBombDrop(): ShortArray {
+        val numSamples = (sampleRate * 280) / 1000
+        return ShortArray(numSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val progress = i.toDouble() / numSamples
+            val whistleFreq = 860.0 - progress * 540.0
+            val whistle = sin(2.0 * PI * whistleFreq * t) * 0.58
+            val wind = (Math.random() * 2.0 - 1.0) * 0.25
+            val env = sin(PI * progress.coerceIn(0.04, 0.96))
+            ((whistle + wind) * env * 20500.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+    }
+
     private fun writeWavFile(file: File, samples: ShortArray) {
         val dataSize = samples.size * 2
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -1292,7 +1570,12 @@ class CombatAudioSystem(
         private const val SFX_RADIO_STATIC = 9
         private const val SFX_MILITARY_BEEP = 10
         private const val SFX_MISSION_COMPLETE = 11
-        private const val SFX_COUNT = 12
+        private const val SFX_ENEMY_ROTOR = 12
+        private const val SFX_JET_FLYBY = 13
+        private const val SFX_LASER = 14
+        private const val SFX_FIRE_ATTACK = 15
+        private const val SFX_BOMB_DROP = 16
+        private const val SFX_COUNT = 17
 
         private const val MAX_RADIO_QUEUE = 4
         private const val RADIO_UTTERANCE_MIN_DURATION_MS = 1_450L

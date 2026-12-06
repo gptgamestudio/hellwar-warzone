@@ -1453,15 +1453,22 @@ class Renderer3D(
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
+        val roleVisualBoost = when {
+            enemy.isMiniBoss -> 1.28f
+            enemy.isHeavyUnit -> 1.14f
+            else -> 1.0f
+        }
+        val airEs = es * 1.16f * roleVisualBoost
+
         when (enemy.category) {
             EnemyCategory.ATTACK_HELICOPTER -> {
                 val sprite = spriteAtlas?.getEnemySprite(enemy.empire, EnemyCategory.ATTACK_HELICOPTER)
                 if (sprite != null) {
-                    drawCartoonEnemyHelicopterSprite(scope, enemy, sprite, cx, cy, es)
+                    drawCartoonEnemyHelicopterSprite(scope, enemy, sprite, cx, cy, airEs)
                 } else {
                     // Fallback vector silhouette when instantiated without Android Resources in unit tests
-                    val w = 46f * es
-                    val h = 64f * es
+                    val w = 46f * airEs
+                    val h = 64f * airEs
                     val fusePath = tmpPath.apply {
                         reset()
                         moveTo(cx, cy + h * 0.45f)
@@ -1475,7 +1482,7 @@ class Renderer3D(
                     scope.drawPath(fusePath, enemy.empire.primaryColor, style = Fill)
                     scope.drawPath(fusePath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(1.4f)))
                     scope.drawOval(Color(0xFFFFD54F), Offset(cx - w * 0.2f, cy + h * 0.1f), Size(w * 0.4f, h * 0.25f))
-                    val rR = 50f * es
+                    val rR = 50f * airEs
                     val rAngle = enemy.rotorAngle
                     scope.drawLine(
                         Color(0xFFF1F5F9),
@@ -1490,11 +1497,11 @@ class Renderer3D(
             EnemyCategory.FIGHTER_AIRCRAFT -> {
                 val sprite = spriteAtlas?.getEnemySprite(enemy.empire, EnemyCategory.FIGHTER_AIRCRAFT)
                 if (sprite != null) {
-                    drawCartoonEnemyJetSprite(scope, enemy, sprite, cx, cy, es)
+                    drawCartoonEnemyJetSprite(scope, enemy, sprite, cx, cy, airEs)
                 } else {
                     // Fallback vector silhouette when instantiated without Android Resources in unit tests
-                    val span = 56f * es
-                    val len = 68f * es
+                    val span = 56f * airEs
+                    val len = 68f * airEs
                     val nose = Offset(cx, cy + len * 0.55f)
                     val wingL = Offset(cx - span, cy - len * 0.15f)
                     val wingR = Offset(cx + span, cy - len * 0.15f)
@@ -1617,7 +1624,29 @@ class Renderer3D(
             }
         }
 
-        // Evasive Maneuver & Hit Flash Feedback
+        // Heavy / Mini-Boss Command Halo, Evasive Maneuver & Hit Flash Feedback
+        if (enemy.isMiniBoss) {
+            val pulse = 1f + sin(enemy.strafePhase * 5f) * 0.08f
+            scope.drawOval(
+                Color(0x99FF1744),
+                Offset(cx - 42f * airEs * pulse, cy - 26f * airEs * pulse),
+                Size(84f * airEs * pulse, 52f * airEs * pulse),
+                style = Stroke((2.8f * eScale).coerceAtLeast(1.6f))
+            )
+            scope.drawOval(
+                Color(0xAAFFD600),
+                Offset(cx - 36f * airEs, cy - 22f * airEs),
+                Size(72f * airEs, 44f * airEs),
+                style = Stroke((1.6f * eScale).coerceAtLeast(1.2f))
+            )
+        } else if (enemy.isHeavyUnit) {
+            scope.drawOval(
+                Color(0x77FF9100),
+                Offset(cx - 34f * airEs, cy - 20f * airEs),
+                Size(68f * airEs, 40f * airEs),
+                style = Stroke((2.0f * eScale).coerceAtLeast(1.3f))
+            )
+        }
         if (enemy.dodgeTimer > 0f && !enemy.isGroundUnit) {
             scope.drawOval(
                 Color(0x6600E5FF),
@@ -1683,7 +1712,7 @@ class Renderer3D(
                 drawCartoonBossSprite(scope, boss, boss.empire, bossSprite, bScale, unit, cx, cy, ::projectBossPart)
             } else {
                 // Fallback vector silhouette if Renderer3D is constructed without Android Resources
-                val fallbackR = 62f * unit
+                val fallbackR = (if (boss.isFinalBoss) 78f else 72f) * unit
                 scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.88f), fallbackR, Offset(cx, cy))
                 scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f)))
             }
@@ -1957,13 +1986,14 @@ class Renderer3D(
         @Suppress("UNUSED_PARAMETER") projectBossPart: (Vector3D) -> Offset?
     ) {
         val aspect = sprite.width.toFloat() / sprite.height.toFloat().coerceAtLeast(1f)
+        val finalScaleMult = if (boss.isFinalBoss) 1.08f else 1.0f
         val dstH: Float
         val dstW: Float
         if (aspect > 1.2f) {
-            dstW = 122f * unit
+            dstW = 146f * unit * finalScaleMult
             dstH = dstW / aspect
         } else {
-            dstH = 92f * unit
+            dstH = 110f * unit * finalScaleMult
             dstW = dstH * aspect
         }
 
@@ -2062,7 +2092,7 @@ class Renderer3D(
                 projectBossPart = ::projectEndlessPart
             )
         } else {
-            val fallbackR = 60f * unit
+            val fallbackR = 70f * unit
             scope.drawCircle(tierAccent.copy(alpha = 0.85f), fallbackR, Offset(cx, cy))
             scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke(strokeUnit * 1.3f))
         }
@@ -2195,7 +2225,7 @@ class Renderer3D(
         when (boss.currentAttackMode) {
             BossAttackMode.LASER_BEAM -> {
                 val originProj = camera.project(Vector3D(boss.laserTargetX, currentPos.y - 2.0f, currentPos.z), width, height)
-                val endProj = camera.project(Vector3D(boss.laserTargetX, currentPos.y - 62.0f, 9.5f), width, height)
+                val endProj = camera.project(Vector3D(boss.laserTargetX, currentPos.y - 95.0f, 9.5f), width, height)
                 if (originProj != null && endProj != null) {
                     val startOff = originProj.screenPos
                     val endOff = endProj.screenPos
@@ -2205,43 +2235,71 @@ class Renderer3D(
                             color = Color(0x66FF1744),
                             start = startOff,
                             end = endOff,
-                            strokeWidth = (10f * unit * (0.6f + chargePulse * 0.4f)).coerceIn(3f, 16f),
+                            strokeWidth = (11f * unit * (0.6f + chargePulse * 0.4f)).coerceIn(3f, 18f),
                             cap = StrokeCap.Round
                         )
                         scope.drawLine(
                             color = Color(0xBBFFD600),
                             start = startOff,
                             end = endOff,
-                            strokeWidth = (2.5f * unit).coerceIn(1.5f, 5f),
+                            strokeWidth = (2.8f * unit).coerceIn(1.5f, 5.5f),
                             cap = StrokeCap.Round
                         )
-                        scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.75f), (16f * unit * (0.7f + chargePulse * 0.4f)).coerceIn(8f, 34f), startOff)
+                        // Player-lane laser target reticle telegraph so player can dodge laterally
+                        val lockR = (14f * unit * (0.75f + chargePulse * 0.35f)).coerceIn(10f, 28f)
+                        scope.drawCircle(Color(0x99FF1744), lockR, endOff, style = Stroke(2.6f))
+                        scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.78f), (16f * unit * (0.7f + chargePulse * 0.4f)).coerceIn(8f, 34f), startOff)
                         scope.drawCircle(Color.White.copy(alpha = 0.9f), (6f * unit).coerceIn(3f, 14f), startOff)
                     } else if (boss.attackPhase == BossAttackPhase.RELEASING) {
                         scope.drawLine(
-                            color = boss.empire.primaryColor.copy(alpha = 0.45f),
+                            color = boss.empire.primaryColor.copy(alpha = 0.48f),
                             start = startOff,
                             end = endOff,
-                            strokeWidth = (28f * unit).coerceIn(12f, 44f),
+                            strokeWidth = (30f * unit).coerceIn(14f, 46f),
                             cap = StrokeCap.Round
                         )
                         scope.drawLine(
-                            color = Color(0xFFFF1744).copy(alpha = 0.88f),
+                            color = Color(0xFFFF1744).copy(alpha = 0.90f),
                             start = startOff,
                             end = endOff,
-                            strokeWidth = (14f * unit).coerceIn(6f, 24f),
+                            strokeWidth = (15f * unit).coerceIn(6f, 26f),
                             cap = StrokeCap.Round
                         )
                         scope.drawLine(
                             color = Color.White,
                             start = startOff,
                             end = endOff,
-                            strokeWidth = (5.5f * unit).coerceIn(2.5f, 10f),
+                            strokeWidth = (6.0f * unit).coerceIn(2.5f, 11f),
                             cap = StrokeCap.Round
                         )
-                        scope.drawCircle(Color.White, (12f * unit).coerceIn(5f, 22f), startOff)
+                        scope.drawCircle(Color.White, (13f * unit).coerceIn(5f, 24f), startOff)
                     }
                 }
+            }
+            BossAttackMode.FIRE_BREATH, BossAttackMode.FIREBALL_SALVO -> {
+                val fireAccent = when (boss.empire) {
+                    EmpireType.ALIEN -> Color(0xFF00E5FF)
+                    EmpireType.HUMAN -> Color(0xFFFFAB00)
+                    EmpireType.ORC -> Color(0xFFFF5722)
+                    EmpireType.DRAGON -> Color(0xFFFF3D00)
+                }
+                val mouth = Offset(cx, cy + 28f * unit)
+                val pulse = (sin(boss.animationPhase * 11f) * 0.5f + 0.5f)
+                if (boss.currentAttackMode == BossAttackMode.FIRE_BREATH && boss.empire != EmpireType.DRAGON) {
+                    val reachProj = camera.project(Vector3D(currentPos.x, currentPos.y - 72.0f, 9.5f), width, height)
+                    val endY = reachProj?.screenPos?.y ?: (cy + 185f * unit)
+                    val breathPath = tmpPath.apply {
+                        reset()
+                        moveTo(mouth.x, mouth.y)
+                        lineTo(cx - 52f * unit, endY)
+                        lineTo(cx + 52f * unit, endY)
+                        close()
+                    }
+                    scope.drawPath(breathPath, fireAccent.copy(alpha = 0.36f + pulse * 0.16f), style = Fill)
+                    scope.drawPath(breathPath, Color(0xFFFFEA00).copy(alpha = 0.72f), style = Stroke(2.4f))
+                }
+                scope.drawCircle(fireAccent.copy(alpha = 0.65f + pulse * 0.25f), (15f * unit).coerceIn(6f, 30f), mouth)
+                scope.drawCircle(Color(0xFFFFF59D), (7f * unit).coerceIn(3f, 15f), mouth)
             }
             BossAttackMode.BOMB_SALVO -> {
                 if (boss.attackPhase == BossAttackPhase.PREPARING) {

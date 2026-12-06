@@ -1,5 +1,7 @@
 package com.example.game.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HeadsetMic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Button
@@ -440,6 +443,47 @@ fun SettingsScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val privacyPolicyUrl = stringResource(R.string.settings_privacy_policy_url)
+                    val privacyPolicyErrorMsg = stringResource(R.string.settings_privacy_policy_error)
+                    OutlinedButton(
+                        onClick = {
+                            val opened = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(privacyPolicyUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                            if (!opened) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(privacyPolicyErrorMsg)
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("privacy_policy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Policy,
+                            contentDescription = "Privacy Policy",
+                            tint = CyberCyan
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_privacy_policy),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
