@@ -10,9 +10,14 @@ on:
       - '.github/workflows/deploy-firebase-functions.yml'
   workflow_dispatch:
 
+concurrency:
+  group: firebase-functions-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy-functions:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,16 +35,29 @@ jobs:
       - name: Build Cloud Functions TypeScript
         run: npm --prefix functions run build
 
+      - name: Run Cloud Functions unit tests
+        run: npm --prefix functions run test:unit
+
       - name: Check Firebase Service Account secret
         id: check_secret
         env:
           FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE }}
         run: |
-          if [ -n "$FIREBASE_SA" ]; then
+          if [ -n "${FIREBASE_SA//[[:space:]]/}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Secret FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE is not configured yet. Add it in GitHub Repo Settings -> Secrets and variables -> Actions to deploy Cloud Functions."
+            MSG="Secret FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE is not configured in GitHub Repo Settings -> Secrets and variables -> Actions."
+            {
+              echo "### Firebase Cloud Functions Deploy Skipped"
+              echo "$MSG"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::$MSG"
+              exit 1
+            else
+              echo "::warning::$MSG"
+            fi
           fi
 
       - name: Deploy Cloud Functions to hellwar-warzone (us-central1)
@@ -48,6 +66,36 @@ jobs:
           FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE }}
         run: |
           SA_PATH="$RUNNER_TEMP/firebase-sa.json"
-          printf '%s' "$FIREBASE_SA" > "$SA_PATH"
           trap 'rm -f "$SA_PATH"' EXIT
-          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" npx --yes firebase-tools deploy --only functions --project hellwar-warzone --non-interactive --force
+
+          SA_PATH="$SA_PATH" node - <<'EOF'
+          const fs = require("node:fs");
+          const raw = (process.env.FIREBASE_SA || "").trim();
+          let decoded = raw;
+          if (!raw.startsWith("{")) {
+            decoded = Buffer.from(raw, "base64").toString("utf8").trim();
+          }
+          let parsed;
+          try {
+            parsed = JSON.parse(decoded);
+          } catch (err) {
+            console.error("::error::FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE is neither valid JSON nor base64-encoded JSON.");
+            process.exit(1);
+          }
+          if (parsed.type !== "service_account" || !parsed.client_email || !parsed.private_key) {
+            console.error("::error::FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE must be a Google Cloud service account JSON key.");
+            process.exit(1);
+          }
+          if (parsed.project_id && parsed.project_id !== "hellwar-warzone") {
+            console.warn(`::warning::Service account project_id (${parsed.project_id}) differs from hellwar-warzone.`);
+          }
+          fs.writeFileSync(process.env.SA_PATH, JSON.stringify(parsed), { mode: 0o600 });
+          EOF
+
+          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" npx --yes firebase-tools@15 deploy --only functions --project hellwar-warzone --non-interactive --force
+
+          {
+            echo "### Firebase Cloud Functions Deployed"
+            echo "- Project: \`hellwar-warzone\`"
+            echo "- Region: \`us-central1\`"
+          } >> "$GITHUB_STEP_SUMMARY"

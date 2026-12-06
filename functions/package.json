@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "test:unit": "tsc && node --test lib/test/unit.test.js",
     "test": "tsc && node --test lib/test/emulator.integration.test.js",
     "dry-run": "tsc && node lib/scripts/migration-dry-run.js"
   },
