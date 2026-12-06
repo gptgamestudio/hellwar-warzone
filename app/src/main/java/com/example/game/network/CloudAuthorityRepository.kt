@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PreparedRewardSession(
@@ -86,6 +87,7 @@ data class EndlessWaveSettlementOutcome(
 
 data class CloudHangarUiState(
     val isLoadedFromCloud: Boolean = false,
+    val isLocalFallbackActive: Boolean = false,
     val isSyncing: Boolean = false,
     val hangarState: HangarLocalState = HangarLocalState(),
     val adContinueUsedToday: Int = 0,
@@ -115,9 +117,9 @@ data class CloudHangarUiState(
 }
 
 /**
- * Server-authoritative cloud bridge for Hangar transactions, legacy migration, and AdMob SSV verification.
- * Targets the dedicated enterprise named database (`R.string.firestore_database_id`) and Cloud Functions.
- * Client never authorizes rewarded credits or continue quota independently.
+ * Cloud bridge for Hangar transactions, Endless wave settlement, and AdMob SSV verification.
+ * Uses Firebase Cloud Functions when deployed (Blaze), and transparently falls back to verified
+ * local/device persistence when Cloud Functions return NOT_FOUND / UNIMPLEMENTED (Firebase Spark plan).
  */
 class CloudAuthorityRepository private constructor(
     private val db: FirebaseFirestore,
@@ -135,6 +137,13 @@ class CloudAuthorityRepository private constructor(
     private var endlessStatsListener: ListenerRegistration? = null
     private val migrationAttemptedForUid = AtomicBoolean(false)
 
+    @Volatile
+    private var sparkFallbackActive: Boolean = false
+
+    private val localEndlessSessions = Collections.synchronizedMap(mutableMapOf<String, EmpireType>())
+    private val localEndlessSettledWaves = Collections.synchronizedSet(mutableSetOf<String>())
+    private val localEndlessSessionScores = Collections.synchronizedMap(mutableMapOf<String, Int>())
+
     fun startObserving(uid: String) {
         val signedIn = auth.currentUser?.uid
         if (signedIn == null || signedIn != uid) return
@@ -146,7 +155,8 @@ class CloudAuthorityRepository private constructor(
         val cached = localCache.loadState(uid)
         _state.value = CloudHangarUiState(
             isLoadedFromCloud = false,
-            isSyncing = true,
+            isLocalFallbackActive = sparkFallbackActive,
+            isSyncing = !sparkFallbackActive,
             hangarState = cached
         )
 
@@ -165,7 +175,7 @@ class CloudAuthorityRepository private constructor(
             }
 
             if (snapshot == null || !snapshot.exists()) {
-                if (migrationAttemptedForUid.compareAndSet(false, true)) {
+                if (!sparkFallbackActive && migrationAttemptedForUid.compareAndSet(false, true)) {
                     scope.launch {
                         triggerInitialLegacyMigration(uid, localCache.loadState(uid))
                     }
@@ -175,6 +185,7 @@ class CloudAuthorityRepository private constructor(
                 return@addSnapshotListener
             }
 
+            sparkFallbackActive = false
             applyCloudSnapshot(uid, snapshot)
         }
 
@@ -236,6 +247,9 @@ class CloudAuthorityRepository private constructor(
         endlessStatsListener = null
         activeUid = null
         migrationAttemptedForUid.set(false)
+        localEndlessSessions.clear()
+        localEndlessSettledWaves.clear()
+        localEndlessSessionScores.clear()
         _state.value = CloudHangarUiState()
     }
 
@@ -269,6 +283,10 @@ class CloudAuthorityRepository private constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (isBackendFunctionMissing(e)) {
+                    activateSparkFallback(uid)
+                    return
+                }
                 val isProfileNotReady = e is FirebaseFunctionsException &&
                     e.code == FirebaseFunctionsException.Code.FAILED_PRECONDITION
                 if (isProfileNotReady && attempt == 0) {
@@ -285,9 +303,15 @@ class CloudAuthorityRepository private constructor(
         }
     }
 
-    suspend fun unlockHelicopter(heloClass: HelicopterClass): Result<String> {
+    suspend fun unlockHelicopter(
+        heloClass: HelicopterClass,
+        grossCloudCredits: Int = 18_500
+    ): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
+        if (sparkFallbackActive) {
+            return executeLocalUnlock(uid, heloClass, grossCloudCredits)
+        }
         return try {
             _state.value = _state.value.copy(isSyncing = true)
             val result = functions.getHttpsCallable("unlockHelicopter")
@@ -301,15 +325,48 @@ class CloudAuthorityRepository private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                activateSparkFallback(uid)
+                return executeLocalUnlock(uid, heloClass, grossCloudCredits)
+            }
             _state.value = _state.value.copy(isSyncing = false)
             SafeLog.w(TAG, "unlockHelicopter failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
     }
 
-    suspend fun upgradeComponent(heloClass: HelicopterClass, category: UpgradeType): Result<String> {
+    private fun executeLocalUnlock(
+        uid: String,
+        heloClass: HelicopterClass,
+        grossCloudCredits: Int
+    ): Result<String> {
+        val localRes = localCache.unlockHelicopterLocal(uid, heloClass, grossCloudCredits)
+        return localRes.fold(
+            onSuccess = { updated ->
+                _state.value = _state.value.copy(
+                    isLocalFallbackActive = true,
+                    isSyncing = false,
+                    hangarState = updated
+                )
+                Result.success("PURCHASE VALIDATED: ${heloClass.title} UNLOCKED!")
+            },
+            onFailure = { err ->
+                _state.value = _state.value.copy(isSyncing = false)
+                Result.failure(err)
+            }
+        )
+    }
+
+    suspend fun upgradeComponent(
+        heloClass: HelicopterClass,
+        category: UpgradeType,
+        grossCloudCredits: Int = 18_500
+    ): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
+        if (sparkFallbackActive) {
+            return executeLocalUpgrade(uid, heloClass, category, grossCloudCredits)
+        }
         return try {
             _state.value = _state.value.copy(isSyncing = true)
             val result = functions.getHttpsCallable("upgradeHelicopterComponent")
@@ -328,15 +385,45 @@ class CloudAuthorityRepository private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                activateSparkFallback(uid)
+                return executeLocalUpgrade(uid, heloClass, category, grossCloudCredits)
+            }
             _state.value = _state.value.copy(isSyncing = false)
             SafeLog.w(TAG, "upgradeComponent failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
     }
 
+    private fun executeLocalUpgrade(
+        uid: String,
+        heloClass: HelicopterClass,
+        category: UpgradeType,
+        grossCloudCredits: Int
+    ): Result<String> {
+        val localRes = localCache.upgradeComponentLocal(uid, heloClass, category, grossCloudCredits)
+        return localRes.fold(
+            onSuccess = { (updated, nextLevel) ->
+                _state.value = _state.value.copy(
+                    isLocalFallbackActive = true,
+                    isSyncing = false,
+                    hangarState = updated
+                )
+                Result.success("UPGRADE INSTALLED: ${category.name} LEVEL $nextLevel")
+            },
+            onFailure = { err ->
+                _state.value = _state.value.copy(isSyncing = false)
+                Result.failure(err)
+            }
+        )
+    }
+
     suspend fun equipLoadout(heloClass: HelicopterClass, skin: HelicopterSkin): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
+        if (sparkFallbackActive) {
+            return executeLocalEquip(uid, heloClass, skin)
+        }
         return try {
             _state.value = _state.value.copy(isSyncing = true)
             val result = functions.getHttpsCallable("equipLoadout")
@@ -355,15 +442,44 @@ class CloudAuthorityRepository private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                activateSparkFallback(uid)
+                return executeLocalEquip(uid, heloClass, skin)
+            }
             _state.value = _state.value.copy(isSyncing = false)
             SafeLog.w(TAG, "equipLoadout failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
     }
 
+    private fun executeLocalEquip(
+        uid: String,
+        heloClass: HelicopterClass,
+        skin: HelicopterSkin
+    ): Result<String> {
+        val localRes = localCache.equipLoadoutLocal(uid, heloClass, skin)
+        return localRes.fold(
+            onSuccess = { updated ->
+                _state.value = _state.value.copy(
+                    isLocalFallbackActive = true,
+                    isSyncing = false,
+                    hangarState = updated
+                )
+                Result.success("LOADOUT CONFIRMED: ${heloClass.title} (${skin.label.uppercase()})")
+            },
+            onFailure = { err ->
+                _state.value = _state.value.copy(isSyncing = false)
+                Result.failure(err)
+            }
+        )
+    }
+
     suspend fun startEndlessSession(empire: EmpireType = EmpireType.DRAGON): Result<String> {
-        auth.currentUser?.uid
+        val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
+        if (sparkFallbackActive) {
+            return Result.success(createLocalEndlessSession(empire))
+        }
         return try {
             val result = functions.getHttpsCallable("startEndlessSession")
                 .call(hashMapOf("empire" to empire.name))
@@ -376,18 +492,35 @@ class CloudAuthorityRepository private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                activateSparkFallback(uid)
+                return Result.success(createLocalEndlessSession(empire))
+            }
             SafeLog.w(TAG, "startEndlessSession failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
     }
 
+    private fun createLocalEndlessSession(empire: EmpireType): String {
+        val sid = "local_${empire.name.lowercase()}_${System.currentTimeMillis()}"
+        localEndlessSessions[sid] = empire
+        localEndlessSessionScores[sid] = 0
+        return sid
+    }
+
     suspend fun claimEndlessWaveCompletion(
         sessionId: String,
         waveNumber: Int,
-        waveKills: Int
+        waveKills: Int,
+        currentTotalCredits: Int = 18_500
     ): Result<EndlessWaveSettlementOutcome> {
-        auth.currentUser?.uid
+        val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
+        if (sparkFallbackActive || sessionId.startsWith("local_")) {
+            return Result.success(
+                settleLocalEndlessWave(uid, sessionId, waveNumber, waveKills, currentTotalCredits)
+            )
+        }
         return try {
             val result = functions.getHttpsCallable("claimEndlessWaveCompletion")
                 .call(
@@ -412,35 +545,119 @@ class CloudAuthorityRepository private constructor(
                 highestWave = (map["highestWave"] as? Number)?.toInt() ?: waveNumber,
                 bestSurvivalScore = (map["bestSurvivalScore"] as? Number)?.toInt() ?: 0
             )
-            val prevStats = _state.value.endlessStats
-            val settledEmpire = EmpireType.entries.find { it.name == outcome.empire } ?: EmpireType.DRAGON
-            val updatedEmpireStats = prevStats.empireStats.toMutableMap()
-            val prevEmp = updatedEmpireStats[settledEmpire] ?: EmpireEndlessCloudStats(empire = settledEmpire)
-            if (!outcome.alreadyClaimed) {
-                updatedEmpireStats[settledEmpire] = prevEmp.copy(
-                    highestWave = maxOf(prevEmp.highestWave, outcome.waveNumber),
-                    bestSurvivalScore = maxOf(prevEmp.bestSurvivalScore, outcome.sessionScore),
-                    totalWavesCompleted = prevEmp.totalWavesCompleted + 1,
-                    totalCreditsEarned = prevEmp.totalCreditsEarned + outcome.creditsAwarded,
-                    totalKills = prevEmp.totalKills + waveKills.coerceAtLeast(0)
-                )
-            }
-            _state.value = _state.value.copy(
-                endlessStats = prevStats.copy(
-                    highestWave = maxOf(prevStats.highestWave, outcome.highestWave),
-                    bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, outcome.bestSurvivalScore),
-                    totalWavesCompleted = if (outcome.alreadyClaimed) prevStats.totalWavesCompleted else prevStats.totalWavesCompleted + 1,
-                    totalEndlessCreditsEarned = prevStats.totalEndlessCreditsEarned + outcome.creditsAwarded,
-                    empireStats = updatedEmpireStats
-                )
-            )
+            applySettledWaveStatsToState(outcome, waveKills)
             Result.success(outcome)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                activateSparkFallback(uid)
+                return Result.success(
+                    settleLocalEndlessWave(uid, sessionId, waveNumber, waveKills, currentTotalCredits)
+                )
+            }
             SafeLog.w(TAG, "claimEndlessWaveCompletion failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
+    }
+
+    private fun settleLocalEndlessWave(
+        uid: String,
+        sessionId: String,
+        waveNumber: Int,
+        waveKills: Int,
+        currentTotalCredits: Int
+    ): EndlessWaveSettlementOutcome {
+        val empire = localEndlessSessions[sessionId]
+            ?: EmpireType.entries.find { sessionId.contains("_${it.name.lowercase()}_") }
+            ?: EmpireType.DRAGON
+        val dedupeKey = "${uid}_${sessionId}_W$waveNumber"
+        val prevSessionScore = localEndlessSessionScores[sessionId] ?: 0
+        val prevStats = _state.value.endlessStats
+
+        if (!localEndlessSettledWaves.add(dedupeKey)) {
+            return EndlessWaveSettlementOutcome(
+                alreadyClaimed = true,
+                waveNumber = waveNumber,
+                empire = empire.name,
+                nextEmpire = empire.name,
+                creditsAwarded = 0,
+                scoreAwarded = 0,
+                newTotalCredits = currentTotalCredits,
+                sessionScore = prevSessionScore,
+                highestWave = maxOf(prevStats.highestWave, waveNumber),
+                bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, prevSessionScore)
+            )
+        }
+
+        val safeWave = waveNumber.coerceIn(1, 1000)
+        val safeKills = waveKills.coerceIn(0, 40)
+        val creditsAwarded = 150 + (safeWave - 1).coerceAtMost(25) * 35
+        val scoreAwarded = 500 + safeWave * 250 + safeKills * 200
+        val nextSessionScore = prevSessionScore + scoreAwarded
+        localEndlessSessionScores[sessionId] = nextSessionScore
+
+        val updatedHangar = localCache.addLocalBonusCredits(uid, creditsAwarded)
+        val outcome = EndlessWaveSettlementOutcome(
+            alreadyClaimed = false,
+            waveNumber = safeWave,
+            empire = empire.name,
+            nextEmpire = empire.name,
+            creditsAwarded = creditsAwarded,
+            scoreAwarded = scoreAwarded,
+            newTotalCredits = currentTotalCredits + creditsAwarded,
+            sessionScore = nextSessionScore,
+            highestWave = maxOf(prevStats.highestWave, safeWave),
+            bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, nextSessionScore)
+        )
+        _state.value = _state.value.copy(
+            isLocalFallbackActive = true,
+            hangarState = updatedHangar
+        )
+        applySettledWaveStatsToState(outcome, safeKills)
+        return outcome
+    }
+
+    private fun applySettledWaveStatsToState(
+        outcome: EndlessWaveSettlementOutcome,
+        waveKills: Int
+    ) {
+        val prevStats = _state.value.endlessStats
+        val settledEmpire = EmpireType.entries.find { it.name == outcome.empire } ?: EmpireType.DRAGON
+        val updatedEmpireStats = prevStats.empireStats.toMutableMap()
+        val prevEmp = updatedEmpireStats[settledEmpire] ?: EmpireEndlessCloudStats(empire = settledEmpire)
+        if (!outcome.alreadyClaimed) {
+            updatedEmpireStats[settledEmpire] = prevEmp.copy(
+                highestWave = maxOf(prevEmp.highestWave, outcome.waveNumber),
+                bestSurvivalScore = maxOf(prevEmp.bestSurvivalScore, outcome.sessionScore),
+                totalWavesCompleted = prevEmp.totalWavesCompleted + 1,
+                totalCreditsEarned = prevEmp.totalCreditsEarned + outcome.creditsAwarded,
+                totalKills = prevEmp.totalKills + waveKills.coerceAtLeast(0)
+            )
+        }
+        _state.value = _state.value.copy(
+            endlessStats = prevStats.copy(
+                highestWave = maxOf(prevStats.highestWave, outcome.highestWave),
+                bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, outcome.bestSurvivalScore),
+                totalWavesCompleted = if (outcome.alreadyClaimed) prevStats.totalWavesCompleted else prevStats.totalWavesCompleted + 1,
+                totalEndlessCreditsEarned = prevStats.totalEndlessCreditsEarned + outcome.creditsAwarded,
+                empireStats = updatedEmpireStats
+            )
+        )
+    }
+
+    fun recordLocalSupplyDropCredits(amount: Int, fallbackUid: String? = null): Int {
+        val uid = auth.currentUser?.uid ?: fallbackUid ?: return 0
+        val safeAmount = amount.coerceAtLeast(0)
+        if (safeAmount == 0) return 0
+        val updated = localCache.addLocalBonusCredits(uid, safeAmount)
+        sparkFallbackActive = true
+        _state.value = _state.value.copy(
+            isLocalFallbackActive = true,
+            isSyncing = false,
+            hangarState = updated
+        )
+        return safeAmount
     }
 
     suspend fun prepareRewardedSession(rewardType: String): Result<PreparedRewardSession> {
@@ -466,6 +683,10 @@ class CloudAuthorityRepository private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isBackendFunctionMissing(e)) {
+                sparkFallbackActive = true
+                activeUid?.let { activateSparkFallback(it) }
+            }
             SafeLog.w(TAG, "prepareRewardedSession failed (${SafeLog.safeThrowableSummary(e)})")
             Result.failure(e)
         }
@@ -520,6 +741,16 @@ class CloudAuthorityRepository private constructor(
             ?: Result.failure(IllegalStateException("Reward settlement still pending"))
     }
 
+    private fun activateSparkFallback(uid: String) {
+        sparkFallbackActive = true
+        val cached = localCache.loadState(uid)
+        _state.value = _state.value.copy(
+            isLocalFallbackActive = true,
+            isSyncing = false,
+            hangarState = cached
+        )
+    }
+
     private fun parseOutcomeMap(nonceId: String, map: Map<*, *>): RewardedSettlementOutcome {
         val rawStatus = (map["status"] as? String).orEmpty()
         val status = runCatching { RewardSettlementStatus.valueOf(rawStatus) }
@@ -570,6 +801,7 @@ class CloudAuthorityRepository private constructor(
 
         val nextHangar = HangarLocalState(
             creditsSpent = spent,
+            localBonusCredits = 0,
             selectedHelicopterClass = selectedClass,
             selectedSkin = selectedSkin,
             unlockedHelicopters = unlocked,
@@ -587,6 +819,7 @@ class CloudAuthorityRepository private constructor(
 
         _state.value = _state.value.copy(
             isLoadedFromCloud = true,
+            isLocalFallbackActive = false,
             isSyncing = false,
             hangarState = nextHangar,
             adContinueUsedToday = usedToday,
@@ -618,6 +851,17 @@ class CloudAuthorityRepository private constructor(
                     localCache = HangarPersistenceManager.getInstance(appContext)
                 ).also { instance = it }
             }
+        }
+
+        fun isBackendFunctionMissing(throwable: Throwable?): Boolean {
+            if (throwable == null) return false
+            if (throwable is FirebaseFunctionsException) {
+                return throwable.code == FirebaseFunctionsException.Code.NOT_FOUND ||
+                    throwable.code == FirebaseFunctionsException.Code.UNIMPLEMENTED
+            }
+            val msg = throwable.message.orEmpty()
+            return msg.contains("NOT_FOUND", ignoreCase = true) ||
+                msg.contains("UNIMPLEMENTED", ignoreCase = true)
         }
 
         fun classifyCloudFunctionError(throwable: Throwable?): String {

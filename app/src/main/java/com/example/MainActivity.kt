@@ -43,6 +43,7 @@ import com.example.game.ads.findActivity
 import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
 import com.example.game.model.PlayerProfile
+import com.example.game.network.AdContinueQuota
 import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.CloudAuthorityRepository
 import com.example.game.network.EndlessCheckpoint
@@ -388,7 +389,11 @@ private fun AuthenticatedGameNavigation(
     val roadToMillionStageNumber = progressionManager.getStageNumber(roadToMillionEmpire)
 
     val effectiveHangarState = remember(cloudUiState, localHangarCache) {
-        if (cloudUiState.isLoadedFromCloud) cloudUiState.hangarState else localHangarCache
+        if (cloudUiState.isLoadedFromCloud || cloudUiState.isLocalFallbackActive) {
+            cloudUiState.hangarState
+        } else {
+            localHangarCache
+        }
     }
     val adContinueQuota = remember(cloudUiState, progressionTick, user.uid) {
         if (cloudUiState.isLoadedFromCloud) {
@@ -398,8 +403,13 @@ private fun AuthenticatedGameNavigation(
         }
     }
 
-    val availableCredits = remember(campaignState.credits, effectiveHangarState.creditsSpent) {
-        (campaignState.credits.toInt() - effectiveHangarState.creditsSpent).coerceAtLeast(0)
+    val availableCredits = remember(
+        campaignState.credits,
+        effectiveHangarState.localBonusCredits,
+        effectiveHangarState.creditsSpent
+    ) {
+        (campaignState.credits.toInt() + effectiveHangarState.localBonusCredits - effectiveHangarState.creditsSpent)
+            .coerceAtLeast(0)
     }
     val syncedProfile = remember(displayCallsign, availableCredits, campaignState.highScore, effectiveHangarState) {
         PlayerProfile(
@@ -436,6 +446,27 @@ private fun AuthenticatedGameNavigation(
                 override suspend fun syncProfileAfterSupplyDrop() {
                     campaignService.syncFromCloud(displayCallsign)
                 }
+
+                override suspend fun grantLocalFallbackSupplyDrop(amount: Int): Result<Int> {
+                    val activeUid = Firebase.auth.currentUser?.uid ?: user.uid
+                    val credited = cloudAuthority.recordLocalSupplyDropCredits(amount, activeUid)
+                    return if (credited > 0) {
+                        localHangarCache = hangarPersistence.loadState(activeUid)
+                        Result.success(credited)
+                    } else {
+                        Result.failure(IllegalStateException("Unable to credit supply drop"))
+                    }
+                }
+
+                override suspend fun consumeLocalFallbackAdContinue(): Result<AdContinueQuota> {
+                    val activeUid = Firebase.auth.currentUser?.uid ?: user.uid
+                    val updated = progressionManager.consumeAdContinueWatch(activeUid)
+                    return if (updated != null) {
+                        Result.success(updated)
+                    } else {
+                        Result.failure(IllegalStateException("Daily continue quota exhausted"))
+                    }
+                }
             },
             display = object : RewardedAdDisplayGateway {
                 override val canRequestAds: Boolean
@@ -465,7 +496,8 @@ private fun AuthenticatedGameNavigation(
                     )
                 }
             },
-            scope = coroutineScope
+            scope = coroutineScope,
+            allowLocalFallbackOnMissingBackend = true
         )
     }
 
@@ -702,8 +734,13 @@ private fun AuthenticatedGameNavigation(
                         cloudAuthority.startEndlessSession(empire)
                     },
                     onClaimEndlessWave = { sid, waveNumber, waveKills ->
-                        val res = cloudAuthority.claimEndlessWaveCompletion(sid, waveNumber, waveKills)
-                        if (res.isSuccess) {
+                        val res = cloudAuthority.claimEndlessWaveCompletion(
+                            sessionId = sid,
+                            waveNumber = waveNumber,
+                            waveKills = waveKills,
+                            currentTotalCredits = availableCredits
+                        )
+                        if (res.isSuccess && !sid.startsWith("local_") && !cloudUiState.isLocalFallbackActive) {
                             campaignService.syncFromCloud(displayCallsign)
                         }
                         res
@@ -791,9 +828,15 @@ private fun AuthenticatedGameNavigation(
                 quarantineNotice = cloudUiState.quarantineNotice,
                 onUnlockHelicopterAsync = { chosen, onDone ->
                     coroutineScope.launch {
-                        val res = cloudAuthority.unlockHelicopter(chosen)
+                        val res = cloudAuthority.unlockHelicopter(
+                            heloClass = chosen,
+                            grossCloudCredits = campaignState.credits.toInt()
+                        )
                         res.fold(
-                            onSuccess = { msg -> onDone(true, msg) },
+                            onSuccess = { msg ->
+                                localHangarCache = hangarPersistence.loadState(user.uid)
+                                onDone(true, msg)
+                            },
                             onFailure = { err ->
                                 onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
@@ -802,9 +845,16 @@ private fun AuthenticatedGameNavigation(
                 },
                 onUpgradeComponentAsync = { heloClass, category, onDone ->
                     coroutineScope.launch {
-                        val res = cloudAuthority.upgradeComponent(heloClass, category)
+                        val res = cloudAuthority.upgradeComponent(
+                            heloClass = heloClass,
+                            category = category,
+                            grossCloudCredits = campaignState.credits.toInt()
+                        )
                         res.fold(
-                            onSuccess = { msg -> onDone(true, msg) },
+                            onSuccess = { msg ->
+                                localHangarCache = hangarPersistence.loadState(user.uid)
+                                onDone(true, msg)
+                            },
                             onFailure = { err ->
                                 onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
@@ -815,7 +865,10 @@ private fun AuthenticatedGameNavigation(
                     coroutineScope.launch {
                         val res = cloudAuthority.equipLoadout(heloClass, skin)
                         res.fold(
-                            onSuccess = { msg -> onDone(true, msg) },
+                            onSuccess = { msg ->
+                                localHangarCache = hangarPersistence.loadState(user.uid)
+                                onDone(true, msg)
+                            },
                             onFailure = { err ->
                                 onDone(false, CloudAuthorityRepository.classifyCloudFunctionError(err))
                             }
