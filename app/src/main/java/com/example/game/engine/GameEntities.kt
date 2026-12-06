@@ -378,7 +378,8 @@ data class EnemyTarget(
     var fighterPassesRemaining: Int = 1,
     var jetBankSide: Float = 1f,
     var formationPattern: String = "STANDARD",
-    var incomingEntryTimer: Float = 0f
+    var incomingEntryTimer: Float = 0f,
+    var visualEmpire: EmpireType = empire
 ) {
     fun reset(
         id: String,
@@ -395,10 +396,12 @@ data class EnemyTarget(
         unitName: String,
         isGroundUnit: Boolean,
         isAlerted: Boolean,
-        formationSlot: Int = -1
+        formationSlot: Int = -1,
+        visualEmpire: EmpireType = empire
     ) {
         this.id = id
         this.empire = empire
+        this.visualEmpire = visualEmpire
         this.category = category
         this.pos.x = px
         this.pos.y = py
@@ -551,7 +554,8 @@ data class BossCombatEntity(
     var laserDamageTickTimer: Float = 0f,
     var bombSalvoCount: Int = 3,
     val isFinalBoss: Boolean = false,
-    var activeAttackWarning: String? = null
+    var activeAttackWarning: String? = null,
+    val visualEmpire: EmpireType = empire
 ) {
     fun registerHit(hits: Int = 1, isWeakPointHit: Boolean = false): Int {
         if (isInvulnerable) return bossHitsRemaining

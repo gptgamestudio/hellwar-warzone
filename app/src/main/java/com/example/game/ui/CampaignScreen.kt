@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.CheckCircle
 import com.example.game.model.EmpireType
 import com.example.game.network.CampaignProgressionManager
+import com.example.game.network.SortieCheckpoint
 import com.example.game.network.WarNetCampaignService
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyberCyan
@@ -74,6 +76,7 @@ fun CampaignScreen(
     onDeploy: (EmpireType) -> Unit,
     onBack: () -> Unit,
     uid: String = "default",
+    resumeCheckpoint: SortieCheckpoint? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -81,10 +84,15 @@ fun CampaignScreen(
     val progressionManager = remember(context) { CampaignProgressionManager.getInstance(context) }
     val campaignState by campaignService.campaignState.collectAsState()
 
-    var selected by remember { mutableStateOf(currentEmpire) }
+    var selected by remember { mutableStateOf(resumeCheckpoint?.empire ?: currentEmpire) }
+    LaunchedEffect(currentEmpire, resumeCheckpoint) {
+        selected = resumeCheckpoint?.empire ?: currentEmpire
+    }
     val selectedProgress = campaignService.getProgressForEmpire(selected)
     val selectedStageNumber = progressionManager.getStageNumber(selected)
     val isSelectedUnlocked = progressionManager.isStageUnlocked(selected, campaignState, uid)
+    val isBlockedByLeftOffSortie = resumeCheckpoint != null && resumeCheckpoint.empire != selected
+    val isResumingLeftOffSortie = resumeCheckpoint != null && resumeCheckpoint.empire == selected
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -577,7 +585,7 @@ fun CampaignScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Sequential Lock Gate & Deploy Button (No Advance Stage Selection)
+                    // Sequential Lock Gate & Deploy Button (No Advance Stage Selection; enforces left-off sortie if active)
                     if (!isSelectedUnlocked) {
                         Row(
                             modifier = Modifier
@@ -598,13 +606,37 @@ fun CampaignScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                    } else if (resumeCheckpoint != null && resumeCheckpoint.empire != selected) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF1F1A0E), RoundedCornerShape(8.dp))
+                                .border(1.dp, AmberWarning, RoundedCornerShape(8.dp))
+                                .padding(9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "STAGE ${resumeCheckpoint.stageNumber} (${resumeCheckpoint.empire.name}) IN PROGRESS — TAP DEPLOY TO CONTINUE LEFT-OFF STAGE",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AmberWarning,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
 
+                    val targetDeployEmpire = if (resumeCheckpoint != null) resumeCheckpoint.empire else selected
+                    val targetDeployStageNum = progressionManager.getStageNumber(targetDeployEmpire)
+                    val canDeploy = isSelectedUnlocked && (!isBlockedByLeftOffSortie || progressionManager.isStageUnlocked(targetDeployEmpire, campaignState, uid))
+
                     Button(
-                        onClick = { if (isSelectedUnlocked) onDeploy(selected) },
-                        enabled = isSelectedUnlocked,
+                        onClick = { if (canDeploy) onDeploy(targetDeployEmpire) },
+                        enabled = canDeploy,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = selected.primaryColor,
+                            containerColor = targetDeployEmpire.primaryColor,
                             disabledContainerColor = Color(0xFF263238)
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -614,20 +646,21 @@ fun CampaignScreen(
                             .testTag("deploy_empire_button")
                     ) {
                         Icon(
-                            imageVector = if (isSelectedUnlocked) Icons.Default.PlayArrow else Icons.Default.Lock,
+                            imageVector = if (canDeploy) Icons.Default.PlayArrow else Icons.Default.Lock,
                             contentDescription = null,
-                            tint = if (isSelectedUnlocked) Color.Black else Color(0xFF90A4AE)
+                            tint = if (canDeploy) Color.Black else Color(0xFF90A4AE)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isSelectedUnlocked) {
-                                "DEPLOY STAGE $selectedStageNumber: ${selected.name}"
-                            } else {
-                                "LOCKED — COMPLETE STAGE ${selectedStageNumber - 1}"
+                            text = when {
+                                !isSelectedUnlocked -> "LOCKED — COMPLETE STAGE ${selectedStageNumber - 1}"
+                                isBlockedByLeftOffSortie -> "CONTINUE STAGE $targetDeployStageNum: ${targetDeployEmpire.name}"
+                                isResumingLeftOffSortie -> "RESUME STAGE $selectedStageNumber: ${selected.name}"
+                                else -> "DEPLOY STAGE $selectedStageNumber: ${selected.name}"
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (isSelectedUnlocked) Color.Black else Color(0xFF90A4AE),
+                            color = if (canDeploy) Color.Black else Color(0xFF90A4AE),
                             fontFamily = FontFamily.Monospace
                         )
                     }

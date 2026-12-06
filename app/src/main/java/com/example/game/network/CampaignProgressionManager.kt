@@ -2,6 +2,7 @@ package com.example.game.network
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,7 +58,21 @@ data class EndlessCheckpoint(
     val activeBossHealth: Float = 0f,
     val activeBossMaxHealth: Float = 0f,
     val activeBossHitsRemaining: Int = 0,
-    val bossRewardClaimed: Boolean = false
+    val bossRewardClaimed: Boolean = false,
+    val isRoadToMillion: Boolean = false
+)
+
+/**
+ * Tracks the pilot's active / last-flown stage across Campaign, Road-to-1,000,000, and 4-Empire Endless
+ * so offline disconnects or breaks never downgrade achieved stages and returning online enforces continuation.
+ */
+data class ActiveFlightSession(
+    val gameMode: GameMode,
+    val empire: EmpireType,
+    val stageNumber: Int,
+    val isRoadToMillion: Boolean = false,
+    val wasInterruptedInBattle: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )
 
 data class EmpireEndlessProgress(
@@ -173,6 +188,8 @@ class CampaignProgressionManager(
         private const val KEY_ENDLESS_TOTAL_REGULAR_KILLS = "endless_total_regular_kills"
         private const val KEY_ENDLESS_TOTAL_BOSSES_DEFEATED = "endless_total_bosses_defeated"
         private const val KEY_ENDLESS_EMPIRE_PROGRESS_PREFIX = "endless_emp_progress"
+        private const val KEY_ACTIVE_FLIGHT_SESSION = "active_flight_session_json"
+        private const val KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE = "highest_achieved_campaign_empire"
 
         @Volatile
         private var instance: CampaignProgressionManager? = null
@@ -196,6 +213,8 @@ class CampaignProgressionManager(
     private val memoryEndlessMigratedUids = mutableSetOf<String>()
     private val memoryEndlessRecords = mutableMapOf<String, EndlessSurvivalRecord>()
     private val memoryEmpireProgress = mutableMapOf<String, MutableMap<EmpireType, EmpireEndlessProgress>>()
+    private val memoryActiveFlightSessions = mutableMapOf<String, ActiveFlightSession>()
+    private val memoryHighestAchievedEmpire = mutableMapOf<String, EmpireType>()
 
     fun getStageNumber(empire: EmpireType): Int {
         val idx = STAGE_ORDER.indexOf(empire)
@@ -421,6 +440,7 @@ class CampaignProgressionManager(
             put("activeBossMaxHealth", checkpoint.activeBossMaxHealth.toDouble())
             put("activeBossHitsRemaining", checkpoint.activeBossHitsRemaining)
             put("bossRewardClaimed", checkpoint.bossRewardClaimed)
+            put("isRoadToMillion", checkpoint.isRoadToMillion)
         }.toString()
     }
 
@@ -475,7 +495,8 @@ class CampaignProgressionManager(
                 activeBossHealth = obj.optDouble("activeBossHealth", 0.0).toFloat().coerceAtLeast(0f),
                 activeBossMaxHealth = obj.optDouble("activeBossMaxHealth", 0.0).toFloat().coerceAtLeast(0f),
                 activeBossHitsRemaining = obj.optInt("activeBossHitsRemaining", 0).coerceAtLeast(0),
-                bossRewardClaimed = obj.optBoolean("bossRewardClaimed", false)
+                bossRewardClaimed = obj.optBoolean("bossRewardClaimed", false),
+                isRoadToMillion = obj.optBoolean("isRoadToMillion", false)
             )
         } catch (_: Throwable) {
             null
@@ -923,6 +944,96 @@ class CampaignProgressionManager(
         } else {
             memoryQuotaWindowStartMs = windowStartMs
             memoryQuotaUsedCount = usedCount
+        }
+    }
+
+    @Synchronized
+    fun saveHighestAchievedCampaignEmpire(uid: String, empire: EmpireType) {
+        val current = loadHighestAchievedCampaignEmpire(uid)
+        val currentIdx = current?.let { STAGE_ORDER.indexOf(it) } ?: -1
+        val nextIdx = STAGE_ORDER.indexOf(empire)
+        if (nextIdx < currentIdx) return
+        if (prefs != null) {
+            prefs.edit().putString("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid", empire.name).apply()
+        } else {
+            memoryHighestAchievedEmpire[uid] = empire
+        }
+    }
+
+    @Synchronized
+    fun loadHighestAchievedCampaignEmpire(uid: String): EmpireType? {
+        val raw = if (prefs != null) {
+            prefs.getString("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid", null)
+        } else {
+            memoryHighestAchievedEmpire[uid]?.name
+        } ?: return null
+        return runCatching { EmpireType.valueOf(raw) }.getOrNull()
+    }
+
+    @Synchronized
+    fun saveActiveFlightSession(uid: String, session: ActiveFlightSession) {
+        val updated = session.copy(
+            stageNumber = getStageNumber(session.empire),
+            updatedAtMs = if (session.updatedAtMs > 0L) session.updatedAtMs else nowProvider()
+        )
+        if (prefs != null) {
+            val json = JSONObject().apply {
+                put("gameMode", updated.gameMode.name)
+                put("empire", updated.empire.name)
+                put("stageNumber", updated.stageNumber)
+                put("isRoadToMillion", updated.isRoadToMillion)
+                put("wasInterruptedInBattle", updated.wasInterruptedInBattle)
+                put("updatedAtMs", updated.updatedAtMs)
+            }.toString()
+            prefs.edit().putString("${KEY_ACTIVE_FLIGHT_SESSION}_$uid", json).apply()
+        } else {
+            memoryActiveFlightSessions[uid] = updated
+        }
+    }
+
+    @Synchronized
+    fun loadActiveFlightSession(uid: String): ActiveFlightSession? {
+        if (prefs == null) {
+            return memoryActiveFlightSessions[uid]
+        }
+        val raw = prefs.getString("${KEY_ACTIVE_FLIGHT_SESSION}_$uid", null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val mode = runCatching { GameMode.valueOf(obj.getString("gameMode")) }.getOrNull() ?: return null
+            val empire = runCatching { EmpireType.valueOf(obj.getString("empire")) }.getOrNull() ?: return null
+            ActiveFlightSession(
+                gameMode = mode,
+                empire = empire,
+                stageNumber = obj.optInt("stageNumber", getStageNumber(empire)).coerceIn(1, STAGE_ORDER.size),
+                isRoadToMillion = obj.optBoolean("isRoadToMillion", false),
+                wasInterruptedInBattle = obj.optBoolean("wasInterruptedInBattle", false),
+                updatedAtMs = obj.optLong("updatedAtMs", 0L)
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun clearInterruptedFlightFlag(uid: String) {
+        val existing = loadActiveFlightSession(uid) ?: return
+        if (existing.wasInterruptedInBattle) {
+            saveActiveFlightSession(
+                uid,
+                existing.copy(
+                    wasInterruptedInBattle = false,
+                    updatedAtMs = nowProvider()
+                )
+            )
+        }
+    }
+
+    @Synchronized
+    fun clearActiveFlightSession(uid: String) {
+        if (prefs != null) {
+            prefs.edit().remove("${KEY_ACTIVE_FLIGHT_SESSION}_$uid").apply()
+        } else {
+            memoryActiveFlightSessions.remove(uid)
         }
     }
 }

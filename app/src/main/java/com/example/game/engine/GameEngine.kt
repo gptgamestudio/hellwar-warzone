@@ -731,6 +731,16 @@ class GameEngine(
             .let { if (it >= 0) it + 1 else 1 }
     }
 
+    /**
+     * Alternates enemy helicopters/jets and Big Bosses across all 4 Empires for every finished stage/boss cycle.
+     */
+    fun currentEndlessCharacterEmpire(): EmpireType {
+        if (gameMode != GameMode.ENDLESS_SURVIVAL) return selectedEmpire
+        val order = com.example.game.network.CampaignProgressionManager.STAGE_ORDER
+        val startIdx = order.indexOf(selectedEmpire).coerceAtLeast(0)
+        return order[(startIdx + endlessBossesDefeated.coerceAtLeast(0)) % order.size]
+    }
+
     fun exportCheckpoint(): com.example.game.network.SortieCheckpoint {
         val hq = enemyHeadquarters
         return com.example.game.network.SortieCheckpoint(
@@ -821,7 +831,8 @@ class GameEngine(
     fun exportEndlessCheckpoint(
         sessionId: String? = null,
         settledWaves: Set<Int> = emptySet(),
-        pendingClaimWaves: Map<Int, Int> = emptyMap()
+        pendingClaimWaves: Map<Int, Int> = emptyMap(),
+        isRoadToMillion: Boolean = this.isRoadToMillionMode
     ): com.example.game.network.EndlessCheckpoint {
         return com.example.game.network.EndlessCheckpoint(
             currentWave = currentWave.coerceAtLeast(1),
@@ -848,7 +859,8 @@ class GameEngine(
             activeBossHealth = activeBoss?.health ?: 0f,
             activeBossMaxHealth = activeBoss?.maxHealth ?: 0f,
             activeBossHitsRemaining = activeBoss?.bossHitsRemaining ?: 0,
-            bossRewardClaimed = endlessBossRewardClaimed
+            bossRewardClaimed = endlessBossRewardClaimed,
+            isRoadToMillion = isRoadToMillion
         )
     }
 
@@ -2563,6 +2575,7 @@ class GameEngine(
             else -> category.scoreVal
         }
         val resolvedSlot = if (formationSlot in 0 until FORMATION_SLOT_COUNT) formationSlot else nextBalancedFormationSlot()
+        val visualCharacterEmpire = currentEndlessCharacterEmpire()
         val pooled = enemyPool.removeFirstOrNull()
         val enemy = if (pooled != null) {
             pooled.reset(
@@ -2580,7 +2593,8 @@ class GameEngine(
                 unitName = unitName,
                 isGroundUnit = isGround,
                 isAlerted = alerted,
-                formationSlot = resolvedSlot
+                formationSlot = resolvedSlot,
+                visualEmpire = visualCharacterEmpire
             )
             pooled.isHeavyUnit = isHeavyUnit
             pooled.isMiniBoss = isMiniBoss
@@ -2606,7 +2620,8 @@ class GameEngine(
                 fighterPassesRemaining = if (category == EnemyCategory.FIGHTER_AIRCRAFT) 2 else 1,
                 jetBankSide = if (resolvedSlot % 2 == 0) 1f else -1f,
                 formationPattern = formationPattern,
-                incomingEntryTimer = incomingEntrySec.coerceAtLeast(0f)
+                incomingEntryTimer = incomingEntrySec.coerceAtLeast(0f),
+                visualEmpire = visualCharacterEmpire
             )
         }
         enemies.add(enemy)
@@ -2717,7 +2732,8 @@ class GameEngine(
             patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
             patrolDirection = 1f,
             attackPhase = BossAttackPhase.PATROL,
-            isFinalBoss = (selectedEmpire == EmpireType.HUMAN)
+            isFinalBoss = (selectedEmpire == EmpireType.HUMAN),
+            visualEmpire = selectedEmpire
         )
         audioSystem?.playBossWarning()
         audioSystem?.playRadioBigBossArrival()
@@ -2888,6 +2904,7 @@ class GameEngine(
         )
         bossSpawned = true
         activeEndlessBossType = null
+        val visualBossEmpire = currentEndlessCharacterEmpire()
         activeBoss = BossCombatEntity(
             id = if (isRoadToMillionFinalBattle) "ROAD_FINAL_BOSS_${selectedEmpire.name}" else "ENDLESS_BOSS_${tier}_${selectedEmpire.name}",
             empire = selectedEmpire,
@@ -2908,7 +2925,8 @@ class GameEngine(
             patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
             patrolDirection = 1f,
             attackPhase = BossAttackPhase.PATROL,
-            isFinalBoss = isRoadToMillionFinalBattle
+            isFinalBoss = isRoadToMillionFinalBattle,
+            visualEmpire = visualBossEmpire
         )
         syncMusicContext()
         audioSystem?.playBossWarning()

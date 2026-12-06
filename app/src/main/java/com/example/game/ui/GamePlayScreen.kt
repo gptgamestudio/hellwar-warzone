@@ -67,6 +67,8 @@ fun GamePlayScreen(
     isRoadToMillionMode: Boolean = false,
     onRoadEmpireCompleted: ((RoadEmpireCompletionEvent) -> Unit)? = null,
     roadNextEmpireSeedProvider: ((EmpireType) -> RoadEmpireSeed)? = null,
+    onFlightInterruptedChanged: ((Boolean) -> Unit)? = null,
+    onStageLeftOffUpdated: ((GameMode, EmpireType, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -187,7 +189,8 @@ fun GamePlayScreen(
         return targetEngine.exportEndlessCheckpoint(
             sessionId = endlessSessionId,
             settledWaves = settledWaves.toSet(),
-            pendingClaimWaves = pendingClaimWaves.toMap()
+            pendingClaimWaves = pendingClaimWaves.toMap(),
+            isRoadToMillion = isRoadToMillionMode
         )
     }
 
@@ -304,6 +307,7 @@ fun GamePlayScreen(
                 val nextEmpire = event.nextEmpire
                 if (nextEmpire != null) {
                     activeTheaterEmpire = nextEmpire
+                    onStageLeftOffUpdated?.invoke(gameMode, nextEmpire, isRoadToMillionMode)
                     settledWaves.clear()
                     pendingClaimWaves.clear()
                     inFlightWaves.clear()
@@ -389,10 +393,20 @@ fun GamePlayScreen(
     val hudState by engine.hudState.collectAsState()
     var isPaused by remember { mutableStateOf(false) }
     var isExitingBattle by remember { mutableStateOf(false) }
+    var skipSaveOnDispose by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var isLandscapeViewportStable by remember { mutableStateOf(false) }
     var frameTick by remember { mutableLongStateOf(0L) }
     var isBannerVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(engine, gameMode, selectedEmpire, isRoadToMillionMode) {
+        onStageLeftOffUpdated?.invoke(
+            gameMode,
+            if (gameMode == GameMode.ENDLESS_SURVIVAL) engine.selectedEmpire else selectedEmpire,
+            isRoadToMillionMode
+        )
+        onFlightInterruptedChanged?.invoke(true)
+    }
 
     LaunchedEffect(
         engine,
@@ -510,9 +524,13 @@ fun GamePlayScreen(
     // Handle Campaign Victory & Stage 1 Road-to-1,000,000 Victory milestones
     LaunchedEffect(hudState.isVictory, gameMode, isRoadToMillionMode) {
         if (gameMode == GameMode.CAMPAIGN && hudState.isVictory) {
+            skipSaveOnDispose = true
+            onFlightInterruptedChanged?.invoke(false)
             onStageCompleted(selectedEmpire)
             onClearCheckpoint()
         } else if (gameMode == GameMode.ENDLESS_SURVIVAL && isRoadToMillionMode && hudState.isVictory) {
+            skipSaveOnDispose = true
+            onFlightInterruptedChanged?.invoke(false)
             publishEndlessProgress(engine, engine.wavesCompleted)
             onClearEndlessCheckpoint()
         }
@@ -521,18 +539,23 @@ fun GamePlayScreen(
     // Trigger Interstitial Ad upon 0/5 Hearts defeat and update Endless records
     LaunchedEffect(hudState.isGameOver) {
         if (hudState.isGameOver) {
+            skipSaveOnDispose = true
+            onFlightInterruptedChanged?.invoke(false)
             if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                 publishEndlessProgress(engine, engine.wavesCompleted)
                 engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
                 onClearEndlessCheckpoint()
+            } else {
+                onClearCheckpoint()
             }
             AdMobManager.showInterstitialIfReady(activity) {}
         }
     }
 
-    // Auto-save active mid-stage / Endless checkpoint if composition exits unexpectedly
+    // Auto-save active mid-stage / Endless checkpoint if composition exits unexpectedly (e.g. offline disconnect)
     DisposableEffect(engine, gameMode) {
         onDispose {
+            if (skipSaveOnDispose) return@onDispose
             if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                 publishEndlessProgress(engine, engine.wavesCompleted)
                 if (!engine.isGameOver) {
@@ -612,17 +635,20 @@ fun GamePlayScreen(
             isExitingBattle = true
             isPaused = true
             engine.clearMovementInputs()
+            onFlightInterruptedChanged?.invoke(false)
             if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                 publishEndlessProgress(engine, engine.wavesCompleted)
                 if (!engine.isGameOver) {
                     onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
                 } else {
+                    skipSaveOnDispose = true
                     onClearEndlessCheckpoint()
                 }
             } else {
                 if (!engine.isVictory && !engine.isGameOver) {
                     onSaveCheckpoint(engine.exportCheckpoint())
                 } else {
+                    skipSaveOnDispose = true
                     onClearCheckpoint()
                 }
             }
@@ -705,8 +731,10 @@ fun GamePlayScreen(
                 onReturnToMenu = {
                     if (!isExitingBattle) {
                         isExitingBattle = true
+                        skipSaveOnDispose = true
                         isPaused = true
                         engine.clearMovementInputs()
+                        onFlightInterruptedChanged?.invoke(false)
                         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                             publishEndlessProgress(engine, engine.wavesCompleted)
                             onClearEndlessCheckpoint()

@@ -46,8 +46,10 @@ class Renderer3D(
     companion object {
         const val PLAYER_SCALE_MULTIPLIER = 3.0f
         const val ENEMY_SCALE_MULTIPLIER = 2.5f
-        const val AIR_ENEMY_SCALE_MULTIPLIER = 1.75f // Exact +100% (2.0x) increase from 0.875f
-        const val BOSS_SCALE_MULTIPLIER = 5.25f // Exact +100% (2.0x) increase from 2.625f
+        const val AIR_ENEMY_SCALE_MULTIPLIER = 1.75f // Baseline air scale preserved for compatibility
+        const val AIR_ENEMY_SIZE_ENHANCEMENT = 1.75f // +75% enhancement for enemy helicopters & jets
+        const val BOSS_SCALE_MULTIPLIER = 5.25f // Baseline boss scale preserved for compatibility
+        const val BOSS_SIZE_ENHANCEMENT = 1.50f // +50% enhancement for Big Bosses
     }
 
     internal fun playerBaseScale(heloClass: HelicopterClass): Float = when (heloClass) {
@@ -80,8 +82,21 @@ class Renderer3D(
         return enemyBaseScale(category) * multiplier
     }
 
+    internal fun airEnemyDrawScale(enemy: EnemyTarget): Float {
+        val roleVisualBoost = when {
+            enemy.isMiniBoss -> 1.28f
+            enemy.isHeavyUnit -> 1.14f
+            else -> 1.0f
+        }
+        val enhancement = if (!enemy.isGroundUnit) AIR_ENEMY_SIZE_ENHANCEMENT else 1.0f
+        return enemyVisualScale(enemy.category) * 1.16f * roleVisualBoost * enhancement
+    }
+
     internal fun bossVisualScale(@Suppress("UNUSED_PARAMETER") boss: BossCombatEntity): Float =
         BOSS_SCALE_MULTIPLIER
+
+    internal fun bossDrawScale(boss: BossCombatEntity): Float =
+        bossVisualScale(boss) * BOSS_SIZE_ENHANCEMENT
 
     internal fun bossHealthBarOffset(boss: BossCombatEntity): Float {
         val bScale = bossVisualScale(boss)
@@ -1070,6 +1085,7 @@ class Renderer3D(
             if (enemy.pos.y !in minVisY..maxVisY) continue
             val isAir = !enemy.isGroundUnit
             val eScale = enemyVisualScale(enemy.category)
+            val eShadowMult = if (isAir) AIR_ENEMY_SIZE_ENHANCEMENT else 1.0f
             val eAlt = if (isAir) enemy.pos.z.coerceAtLeast(1f) else 0f
             val sPos = Vector3D(
                 enemy.pos.x + (if (isAir) 0.13f * eAlt else 0.38f),
@@ -1078,8 +1094,8 @@ class Renderer3D(
             )
             val eProj = camera.project(sPos, width, height) ?: continue
             val airSpread = if (isAir) (1f + (eAlt - 9.5f) * 0.025f).coerceIn(0.88f, 1.15f) else 1f
-            val rx = eProj.scale * (if (isAir) 1.45f else 1.15f) * eScale * airSpread
-            val ry = eProj.scale * (if (isAir) 0.85f else 0.7f) * eScale * airSpread
+            val rx = eProj.scale * (if (isAir) 1.45f else 1.15f) * eScale * eShadowMult * airSpread
+            val ry = eProj.scale * (if (isAir) 0.85f else 0.7f) * eScale * eShadowMult * airSpread
             val sAlpha = if (isAir) (0.38f - (eAlt - 9.5f) * 0.02f).coerceIn(0.24f, 0.44f) else 0.32f
             scope.drawOval(
                 Color.Black.copy(alpha = sAlpha),
@@ -1103,7 +1119,7 @@ class Renderer3D(
                 height
             )
             if (bProj != null) {
-                val bScale = bossVisualScale(boss)
+                val bScale = bossDrawScale(boss)
                 val rx = bProj.scale * 4.5f * bScale * bSpread
                 val ry = bProj.scale * 2.8f * bScale * bSpread
                 scope.drawOval(
@@ -1453,16 +1469,13 @@ class Renderer3D(
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
 
-        val roleVisualBoost = when {
-            enemy.isMiniBoss -> 1.28f
-            enemy.isHeavyUnit -> 1.14f
-            else -> 1.0f
-        }
-        val airEs = es * 1.16f * roleVisualBoost
+        val airEnhancement = if (!enemy.isGroundUnit) AIR_ENEMY_SIZE_ENHANCEMENT else 1.0f
+        val airEs = unitScale * airEnemyDrawScale(enemy)
+        val characterEmpire = enemy.visualEmpire
 
         when (enemy.category) {
             EnemyCategory.ATTACK_HELICOPTER -> {
-                val sprite = spriteAtlas?.getEnemySprite(enemy.empire, EnemyCategory.ATTACK_HELICOPTER)
+                val sprite = spriteAtlas?.getEnemySprite(characterEmpire, EnemyCategory.ATTACK_HELICOPTER)
                 if (sprite != null) {
                     drawCartoonEnemyHelicopterSprite(scope, enemy, sprite, cx, cy, airEs)
                 } else {
@@ -1479,7 +1492,7 @@ class Renderer3D(
                         lineTo(cx - w * 0.45f, cy + h * 0.15f)
                         close()
                     }
-                    scope.drawPath(fusePath, enemy.empire.primaryColor, style = Fill)
+                    scope.drawPath(fusePath, characterEmpire.primaryColor, style = Fill)
                     scope.drawPath(fusePath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(1.4f)))
                     scope.drawOval(Color(0xFFFFD54F), Offset(cx - w * 0.2f, cy + h * 0.1f), Size(w * 0.4f, h * 0.25f))
                     val rR = 50f * airEs
@@ -1495,7 +1508,7 @@ class Renderer3D(
             }
 
             EnemyCategory.FIGHTER_AIRCRAFT -> {
-                val sprite = spriteAtlas?.getEnemySprite(enemy.empire, EnemyCategory.FIGHTER_AIRCRAFT)
+                val sprite = spriteAtlas?.getEnemySprite(characterEmpire, EnemyCategory.FIGHTER_AIRCRAFT)
                 if (sprite != null) {
                     drawCartoonEnemyJetSprite(scope, enemy, sprite, cx, cy, airEs)
                 } else {
@@ -1516,7 +1529,7 @@ class Renderer3D(
                         lineTo(wingL.x, wingL.y)
                         close()
                     }
-                    scope.drawPath(jetPath, enemy.empire.primaryColor, style = Fill)
+                    scope.drawPath(jetPath, characterEmpire.primaryColor, style = Fill)
                     scope.drawPath(jetPath, Color(0xFF1E293B), style = Stroke((2.5f * eScale).coerceAtLeast(1.4f)))
                     scope.drawOval(Color(0xFF93C5FD), Offset(cx - span * 0.10f, cy + len * 0.12f), Size(span * 0.20f, len * 0.22f))
                 }
@@ -1650,24 +1663,24 @@ class Renderer3D(
         if (enemy.dodgeTimer > 0f && !enemy.isGroundUnit) {
             scope.drawOval(
                 Color(0x6600E5FF),
-                Offset(cx - 26f * es, cy - 14f * es),
-                Size(52f * es, 28f * es),
+                Offset(cx - 26f * es * airEnhancement, cy - 14f * es * airEnhancement),
+                Size(52f * es * airEnhancement, 28f * es * airEnhancement),
                 style = Stroke((2.2f * eScale).coerceAtLeast(1.2f))
             )
         }
         if (enemy.hitFlashTimer > 0f) {
-            scope.drawCircle(Color(0x88FFFFFF), 24f * es, Offset(cx, cy), style = Stroke(3f * eScale))
+            scope.drawCircle(Color(0x88FFFFFF), 24f * es * airEnhancement, Offset(cx, cy), style = Stroke(3f * eScale))
         }
 
         // High-Contrast Threat Health Bar & Identity Indicator scaled proportionally with camera zoom
         val zoomFactor = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
-        val barW = (54f * unitScale * (1f + (eScale - 1f) * 0.16f)).coerceIn(24f, 240f)
+        val barW = (54f * unitScale * (1f + (eScale * airEnhancement - 1f) * 0.14f)).coerceIn(24f, 260f)
         val barH = (6f * zoomFactor).coerceIn(3f, 10f)
-        val barY = (cy - enemyHealthBarOffset(enemy.category) * unitScale).coerceAtLeast(8f)
+        val barY = (cy - enemyHealthBarOffset(enemy.category) * unitScale * airEnhancement).coerceAtLeast(8f)
         val hpPct = (enemy.health / enemy.maxHealth).coerceIn(0f, 1f)
 
         if (hpPct < 0.5f) {
-            scope.drawCircle(Color(0x66222222), 10f * es, Offset(cx - 4f * eScale, cy - 12f * eScale))
+            scope.drawCircle(Color(0x66222222), 10f * es * airEnhancement, Offset(cx - 4f * eScale, cy - 12f * eScale))
         }
 
         if (enemy.isAlerted) {
@@ -1678,22 +1691,23 @@ class Renderer3D(
         // Health Bar Background & Border
         scope.drawRect(Color(0xDD000000), Offset(cx - barW / 2 - 1f, barY - 1f), Size(barW + 2f, barH + 2f))
         scope.drawRect(Color(0x55FFFFFF), Offset(cx - barW / 2 - 1f, barY - 1f), Size(barW + 2f, barH + 2f), style = Stroke(1f))
-        val barColor = if (hpPct > 0.45f) enemy.empire.primaryColor else Color(0xFFFF1744)
+        val barColor = if (hpPct > 0.45f) characterEmpire.primaryColor else Color(0xFFFF1744)
         scope.drawRect(barColor, Offset(cx - barW / 2, barY), Size(barW * hpPct, barH))
     }
 
     /**
-     * Renders massive 3D Boss Entities at 5.25x scale with Subsystems, Weak Points, and Signature Attack Visuals
+     * Renders massive 3D Boss Entities at +50% enhanced scale with Subsystems, Weak Points, and Signature Attack Visuals
      */
     private fun drawBoss3D(scope: DrawScope, camera: Camera3D, boss: BossCombatEntity, width: Float, height: Float) {
         val currentPos = boss.pos + boss.chargeOffset
         val proj = camera.project(currentPos, width, height) ?: return
         val s = proj.scale
         val unitScale = s / 20f
-        val bScale = bossVisualScale(boss)
+        val bScale = bossDrawScale(boss)
         val unit = unitScale * bScale
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
+        val characterEmpire = boss.visualEmpire
 
         fun projectBossPart(localOffset: Vector3D): Offset? {
             val unitProj = camera.project(currentPos + localOffset, width, height) ?: return null
@@ -1707,18 +1721,18 @@ class Renderer3D(
         if (endlessType != null) {
             drawEndlessBigBoss3D(scope, camera, boss, endlessType, currentPos, s, bScale, cx, cy, width, height)
         } else {
-            val bossSprite = spriteAtlas?.getBossSprite(boss.empire)
+            val bossSprite = spriteAtlas?.getBossSprite(characterEmpire)
             if (bossSprite != null) {
-                drawCartoonBossSprite(scope, boss, boss.empire, bossSprite, bScale, unit, cx, cy, ::projectBossPart)
+                drawCartoonBossSprite(scope, boss, characterEmpire, bossSprite, bScale, unit, cx, cy, ::projectBossPart)
             } else {
                 // Fallback vector silhouette if Renderer3D is constructed without Android Resources
                 val fallbackR = (if (boss.isFinalBoss) 78f else 72f) * unit
-                scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.88f), fallbackR, Offset(cx, cy))
+                scope.drawCircle(characterEmpire.primaryColor.copy(alpha = 0.88f), fallbackR, Offset(cx, cy))
                 scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f)))
             }
 
             // Live Empire-Specific Combat Telegraphs, Weak Points, Subsystems & Shields
-            when (boss.empire) {
+            when (characterEmpire) {
                 EmpireType.DRAGON -> {
                     boss.weakPoint?.let { wp ->
                         val wpPos = projectBossPart(wp.offset)
@@ -1841,11 +1855,11 @@ class Renderer3D(
 
         // World-Space Big Boss Health & Shield Bar scaled proportionally with camera zoom
         val bossZoom = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
-        val barW = (84f * unitScale * (1f + (bScale - 1f) * 0.14f)).coerceIn(52f, 360f)
+        val barW = (84f * unitScale * (1f + (bScale - 1f) * 0.14f)).coerceIn(52f, 400f)
         val barH = (7f * bossZoom).coerceIn(4f, 12f)
-        val barY = (cy - bossHealthBarOffset(boss) * unitScale).coerceAtLeast(10f)
+        val barY = (cy - bossHealthBarOffset(boss) * unitScale * BOSS_SIZE_ENHANCEMENT).coerceAtLeast(10f)
         val hpPct = (boss.health / boss.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val barColor = if (hpPct > 0.35f) boss.empire.primaryColor else Color(0xFFFF1744)
+        val barColor = if (hpPct > 0.35f) characterEmpire.primaryColor else Color(0xFFFF1744)
 
         scope.drawRect(Color(0xDD000000), Offset(cx - barW / 2 - 1.5f, barY - 1.5f), Size(barW + 3f, barH + 3f))
         scope.drawRect(Color(0x88FFFFFF), Offset(cx - barW / 2 - 1.5f, barY - 1.5f), Size(barW + 3f, barH + 3f), style = Stroke(1.2f))
@@ -1899,8 +1913,8 @@ class Renderer3D(
             val hubY = cy - dstH * 0.14f
             val rR = dstW * 0.48f
             val rAngle = enemy.rotorAngle
-            val rotorColor = if (enemy.empire == EmpireType.ALIEN) Color(0x5500E5FF) else Color(0x44FFFFFF)
-            val bladeHighlight = if (enemy.empire == EmpireType.ALIEN) Color(0x99E040FB) else Color(0x77F8FAFC)
+            val rotorColor = if (enemy.visualEmpire == EmpireType.ALIEN) Color(0x5500E5FF) else Color(0x44FFFFFF)
+            val bladeHighlight = if (enemy.visualEmpire == EmpireType.ALIEN) Color(0x99E040FB) else Color(0x77F8FAFC)
             scope.drawOval(
                 color = rotorColor,
                 topLeft = Offset(cx - rR, hubY - rR * 0.55f),
@@ -1940,7 +1954,7 @@ class Renderer3D(
         val pulse = 1f + sin(enemy.strafePhase * 4.5f) * 0.02f
         val filter = if (enemy.hitFlashTimer > 0f) hitFlashColorFilter else null
         val flameScale = 0.82f + 0.25f * sin(enemy.strafePhase * 14f)
-        val flameColor = when (enemy.empire) {
+        val flameColor = when (enemy.visualEmpire) {
             EmpireType.DRAGON, EmpireType.ORC -> Color(0xCCFF9100)
             EmpireType.ALIEN, EmpireType.HUMAN -> Color(0xCC00E5FF)
         }
@@ -2078,7 +2092,7 @@ class Renderer3D(
         }
 
         val strokeUnit = (bScale * 0.45f).coerceAtLeast(1.5f)
-        val sprite = spriteAtlas?.getEndlessBossSprite(bossType, boss.empire)
+        val sprite = spriteAtlas?.getEndlessBossSprite(bossType, boss.visualEmpire)
         if (sprite != null) {
             drawCartoonBossSprite(
                 scope = scope,
@@ -2248,11 +2262,11 @@ class Renderer3D(
                         // Player-lane laser target reticle telegraph so player can dodge laterally
                         val lockR = (14f * unit * (0.75f + chargePulse * 0.35f)).coerceIn(10f, 28f)
                         scope.drawCircle(Color(0x99FF1744), lockR, endOff, style = Stroke(2.6f))
-                        scope.drawCircle(boss.empire.primaryColor.copy(alpha = 0.78f), (16f * unit * (0.7f + chargePulse * 0.4f)).coerceIn(8f, 34f), startOff)
+                        scope.drawCircle(boss.visualEmpire.primaryColor.copy(alpha = 0.78f), (16f * unit * (0.7f + chargePulse * 0.4f)).coerceIn(8f, 34f), startOff)
                         scope.drawCircle(Color.White.copy(alpha = 0.9f), (6f * unit).coerceIn(3f, 14f), startOff)
                     } else if (boss.attackPhase == BossAttackPhase.RELEASING) {
                         scope.drawLine(
-                            color = boss.empire.primaryColor.copy(alpha = 0.48f),
+                            color = boss.visualEmpire.primaryColor.copy(alpha = 0.48f),
                             start = startOff,
                             end = endOff,
                             strokeWidth = (30f * unit).coerceIn(14f, 46f),
@@ -2277,7 +2291,7 @@ class Renderer3D(
                 }
             }
             BossAttackMode.FIRE_BREATH, BossAttackMode.FIREBALL_SALVO -> {
-                val fireAccent = when (boss.empire) {
+                val fireAccent = when (boss.visualEmpire) {
                     EmpireType.ALIEN -> Color(0xFF00E5FF)
                     EmpireType.HUMAN -> Color(0xFFFFAB00)
                     EmpireType.ORC -> Color(0xFFFF5722)
@@ -2285,7 +2299,7 @@ class Renderer3D(
                 }
                 val mouth = Offset(cx, cy + 28f * unit)
                 val pulse = (sin(boss.animationPhase * 11f) * 0.5f + 0.5f)
-                if (boss.currentAttackMode == BossAttackMode.FIRE_BREATH && boss.empire != EmpireType.DRAGON) {
+                if (boss.currentAttackMode == BossAttackMode.FIRE_BREATH && boss.visualEmpire != EmpireType.DRAGON) {
                     val reachProj = camera.project(Vector3D(currentPos.x, currentPos.y - 72.0f, 9.5f), width, height)
                     val endY = reachProj?.screenPos?.y ?: (cy + 185f * unit)
                     val breathPath = tmpPath.apply {
@@ -2510,8 +2524,9 @@ class Renderer3D(
         val cx = proj.screenPos.x
         val cy = proj.screenPos.y
         val reticleFactor = when {
-            boss != null -> bossVisualScale(boss) * 0.72f
-            targetEnemy != null -> enemyVisualScale(targetEnemy.category) * 0.36f
+            boss != null -> bossDrawScale(boss) * 0.72f
+            targetEnemy != null -> enemyVisualScale(targetEnemy.category) * 0.36f *
+                if (!targetEnemy.isGroundUnit) AIR_ENEMY_SIZE_ENHANCEMENT else 1.0f
             else -> 1.0f
         }
         val rSize = 38f * (s / 20f) * reticleFactor
