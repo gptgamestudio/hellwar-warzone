@@ -34,18 +34,24 @@ import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +61,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,10 +105,19 @@ fun MainMenuScreen(
     endlessRecord: EndlessSurvivalRecord = EndlessSurvivalRecord(),
     soundAndMusicEnabled: Boolean = true,
     onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
+    hasSavedProgress: Boolean = (
+        resumeCheckpoint != null ||
+            endlessResumeCheckpoint != null ||
+            highestStageNumber > 1 ||
+            endlessRecord.bestWaveAcrossEmpires > 0 ||
+            endlessRecord.cappedFourEmpireKills > 0
+        ),
+    onNewGame: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isRewardedReady by AdMobManager.isRewardedReady.collectAsState()
     val isRewardedFetching by AdMobManager.isRewardedFetching.collectAsState()
+    var showNewGameConfirmDialog by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF090D14))) {
         // Hero Cinematic Background: Combat helicopter in military hangar
@@ -254,6 +270,18 @@ fun MainMenuScreen(
 
             Spacer(modifier = Modifier.height(7.dp))
 
+            if (hasSavedProgress) {
+                MenuSecondaryButton(
+                    icon = Icons.Default.Refresh,
+                    title = stringResource(R.string.menu_new_game),
+                    subtitle = stringResource(R.string.menu_new_game_subtitle),
+                    accentColor = ThreatRed,
+                    onClick = { showNewGameConfirmDialog = true },
+                    tag = "menu_new_game"
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
             // 2. EMPIRE CAMPAIGN
             MenuSecondaryButton(
                 icon = Icons.Default.Public,
@@ -375,6 +403,64 @@ fun MainMenuScreen(
             }
 
             AdMobBannerBar()
+        }
+
+        if (showNewGameConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showNewGameConfirmDialog = false },
+                containerColor = CarbonSurface,
+                titleContentColor = AmberWarning,
+                textContentColor = Color.White,
+                title = {
+                    Text(
+                        text = stringResource(R.string.new_game_dialog_title),
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.new_game_dialog_message),
+                        fontSize = 13.sp,
+                        color = Color(0xFFCFD8DC)
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showNewGameConfirmDialog = false
+                            onNewGame()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ThreatRed),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_new_game_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.new_game_confirm),
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color.White
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showNewGameConfirmDialog = false },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("cancel_new_game_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.new_game_cancel),
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = CyberCyan
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("new_game_confirm_dialog")
+            )
         }
     }
 }

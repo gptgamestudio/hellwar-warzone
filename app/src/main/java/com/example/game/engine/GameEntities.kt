@@ -128,7 +128,7 @@ data class PlayerHelo(
     var maxArmor: Float = 35f,
     var shield: Float = 40f,
     var maxShield: Float = 40f,
-    var flightSpeed: Float = 30f,
+    var flightSpeed: Float = 35f,
 
     // Weapons Ammo and Timers
     var mgDamage: Float = 10f,
@@ -379,7 +379,9 @@ data class EnemyTarget(
     var jetBankSide: Float = 1f,
     var formationPattern: String = "STANDARD",
     var incomingEntryTimer: Float = 0f,
-    var visualEmpire: EmpireType = empire
+    var visualEmpire: EmpireType = empire,
+    var formationRow: Int = 0,
+    var laneAnchorX: Float = pos.x
 ) {
     fun reset(
         id: String,
@@ -397,7 +399,9 @@ data class EnemyTarget(
         isGroundUnit: Boolean,
         isAlerted: Boolean,
         formationSlot: Int = -1,
-        visualEmpire: EmpireType = empire
+        visualEmpire: EmpireType = empire,
+        formationRow: Int = 0,
+        laneAnchorX: Float = px
     ) {
         this.id = id
         this.empire = empire
@@ -437,6 +441,8 @@ data class EnemyTarget(
         this.jetBankSide = if (formationSlot % 2 == 0) 1f else -1f
         this.formationPattern = "STANDARD"
         this.incomingEntryTimer = 0f
+        this.formationRow = formationRow
+        this.laneAnchorX = laneAnchorX
     }
 }
 

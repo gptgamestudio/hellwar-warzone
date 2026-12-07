@@ -495,26 +495,30 @@ fun GamePlayScreen(
         }
     }
 
-    // Periodic milestone checkpoint auto-save while combat is active
+    // Periodic milestone checkpoint auto-save while combat or wave cooldown is active
     LaunchedEffect(
         engine,
         gameMode,
         hudState.barracksDestroyedCount,
         hudState.isHqBossDefeated,
+        hudState.campaignWave,
+        hudState.kills,
         hudState.currentWave,
         hudState.wavesCompleted,
         hudState.endlessBossesDefeated,
         hudState.bossEncounterState,
+        hudState.isWaveCooldownActive,
+        hudState.nextWaveCountdownSec,
         hudState.endlessTotalRegularKills / 10
     ) {
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            if (!engine.isGameOver && (hudState.currentWave > 1 || hudState.wavesCompleted > 0 || hudState.score > 0 || hudState.endlessTotalRegularKills > 0 || hudState.endlessBossesDefeated > 0)) {
+            if (!engine.isGameOver && (hudState.currentWave > 1 || hudState.wavesCompleted > 0 || hudState.score > 0 || hudState.kills > 0 || hudState.endlessTotalRegularKills > 0 || hudState.endlessBossesDefeated > 0 || hudState.isWaveCooldownActive)) {
                 publishEndlessProgress(engine, hudState.wavesCompleted)
                 onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
             }
         } else {
             if (!engine.isVictory && !engine.isGameOver &&
-                (hudState.barracksDestroyedCount > 0 || hudState.isHqBossDefeated)
+                (hudState.barracksDestroyedCount > 0 || hudState.isHqBossDefeated || hudState.campaignWave > 1 || hudState.kills > 0 || hudState.isWaveCooldownActive)
             ) {
                 onSaveCheckpoint(engine.exportCheckpoint())
             }

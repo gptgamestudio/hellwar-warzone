@@ -29,7 +29,12 @@ data class SortieCheckpoint(
     val hqUnlocked: Boolean,
     val hqHitsRemaining: Int,
     val overdriveCharge: Float = 0f,
-    val savedAtMs: Long = System.currentTimeMillis()
+    val savedAtMs: Long = System.currentTimeMillis(),
+    val campaignWave: Int = 1,
+    val campaignWaveEnemiesSpawned: Int = 0,
+    val campaignWaveEnemiesDefeated: Int = 0,
+    val campaignWaveTotalEnemies: Int = 5,
+    val waveCooldownRemainingSec: Float = 0f
 )
 
 data class EndlessCheckpoint(
@@ -59,7 +64,8 @@ data class EndlessCheckpoint(
     val activeBossMaxHealth: Float = 0f,
     val activeBossHitsRemaining: Int = 0,
     val bossRewardClaimed: Boolean = false,
-    val isRoadToMillion: Boolean = false
+    val isRoadToMillion: Boolean = false,
+    val waveCooldownRemainingSec: Float = 0f
 )
 
 /**
@@ -342,6 +348,11 @@ class CampaignProgressionManager(
             put("hqHitsRemaining", checkpoint.hqHitsRemaining)
             put("overdriveCharge", checkpoint.overdriveCharge.toDouble())
             put("savedAtMs", checkpoint.savedAtMs)
+            put("campaignWave", checkpoint.campaignWave)
+            put("campaignWaveEnemiesSpawned", checkpoint.campaignWaveEnemiesSpawned)
+            put("campaignWaveEnemiesDefeated", checkpoint.campaignWaveEnemiesDefeated)
+            put("campaignWaveTotalEnemies", checkpoint.campaignWaveTotalEnemies)
+            put("waveCooldownRemainingSec", checkpoint.waveCooldownRemainingSec.toDouble())
         }.toString()
 
         if (prefs != null) {
@@ -385,7 +396,12 @@ class CampaignProgressionManager(
                 hqUnlocked = obj.optBoolean("hqUnlocked", false),
                 hqHitsRemaining = obj.optInt("hqHitsRemaining", 1000),
                 overdriveCharge = obj.optDouble("overdriveCharge", 0.0).toFloat(),
-                savedAtMs = obj.optLong("savedAtMs", 0L)
+                savedAtMs = obj.optLong("savedAtMs", 0L),
+                campaignWave = obj.optInt("campaignWave", 1).coerceAtLeast(1),
+                campaignWaveEnemiesSpawned = obj.optInt("campaignWaveEnemiesSpawned", 0).coerceAtLeast(0),
+                campaignWaveEnemiesDefeated = obj.optInt("campaignWaveEnemiesDefeated", 0).coerceAtLeast(0),
+                campaignWaveTotalEnemies = obj.optInt("campaignWaveTotalEnemies", 5).coerceAtLeast(1),
+                waveCooldownRemainingSec = obj.optDouble("waveCooldownRemainingSec", 0.0).toFloat().coerceAtLeast(0f)
             )
         } catch (_: Throwable) {
             null
@@ -441,6 +457,7 @@ class CampaignProgressionManager(
             put("activeBossHitsRemaining", checkpoint.activeBossHitsRemaining)
             put("bossRewardClaimed", checkpoint.bossRewardClaimed)
             put("isRoadToMillion", checkpoint.isRoadToMillion)
+            put("waveCooldownRemainingSec", checkpoint.waveCooldownRemainingSec.toDouble())
         }.toString()
     }
 
@@ -496,7 +513,8 @@ class CampaignProgressionManager(
                 activeBossMaxHealth = obj.optDouble("activeBossMaxHealth", 0.0).toFloat().coerceAtLeast(0f),
                 activeBossHitsRemaining = obj.optInt("activeBossHitsRemaining", 0).coerceAtLeast(0),
                 bossRewardClaimed = obj.optBoolean("bossRewardClaimed", false),
-                isRoadToMillion = obj.optBoolean("isRoadToMillion", false)
+                isRoadToMillion = obj.optBoolean("isRoadToMillion", false),
+                waveCooldownRemainingSec = obj.optDouble("waveCooldownRemainingSec", 0.0).toFloat().coerceAtLeast(0f)
             )
         } catch (_: Throwable) {
             null
@@ -1034,6 +1052,37 @@ class CampaignProgressionManager(
             prefs.edit().remove("${KEY_ACTIVE_FLIGHT_SESSION}_$uid").apply()
         } else {
             memoryActiveFlightSessions.remove(uid)
+        }
+    }
+
+    /**
+     * Resets local Campaign checkpoints, active flight continuation state, and Endless checkpoints
+     * ONLY when the user explicitly confirms NEW GAME.
+     */
+    @Synchronized
+    fun resetForNewGame(uid: String) {
+        clearCheckpoint(uid)
+        clearEndlessCheckpoint(uid)
+        clearActiveFlightSession(uid)
+        if (prefs != null) {
+            val editor = prefs.edit()
+                .remove("${KEY_LOCAL_COMPLETED_STAGES}_$uid")
+                .remove("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid")
+                .remove("${KEY_ENDLESS_HIGHEST_WAVE}_$uid")
+                .remove("${KEY_ENDLESS_BEST_SCORE}_$uid")
+                .remove("${KEY_ENDLESS_TOTAL_WAVES}_$uid")
+                .remove("${KEY_ENDLESS_TOTAL_REGULAR_KILLS}_$uid")
+                .remove("${KEY_ENDLESS_TOTAL_BOSSES_DEFEATED}_$uid")
+            for (emp in EmpireType.entries) {
+                editor.remove(empireProgressKey(uid, emp))
+            }
+            editor.apply()
+        } else {
+            val prefix = "${uid}_"
+            memoryCompletedStages.removeAll { it.startsWith(prefix) }
+            memoryHighestAchievedEmpire.remove(uid)
+            memoryEndlessRecords.remove(uid)
+            memoryEmpireProgress.remove(uid)
         }
     }
 }

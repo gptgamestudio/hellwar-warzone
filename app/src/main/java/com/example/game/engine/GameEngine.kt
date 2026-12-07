@@ -144,7 +144,9 @@ data class GameHudState(
     val cameraZoom: Float = Camera3D.DEFAULT_ZOOM,
     val campaignWave: Int = 1,
     val stageWaveLabel: String = "WAVE 1: DISTANT RECON",
-    val isFinalBattle: Boolean = false
+    val isFinalBattle: Boolean = false,
+    val nextWaveCountdownSec: Int? = null,
+    val isWaveCooldownActive: Boolean = false
 )
 
 class GameEngine(
@@ -258,6 +260,16 @@ class GameEngine(
     private var missileRechargeTimer: Float = 0f
     private var mgCooldownTimer: Float = 0f
     private var muzzleFlashTimer: Float = 0f
+
+    // Campaign Discrete Wave Tracking (synchronized with 4.0s Wave Cooldown)
+    var campaignWaveNumber: Int = 1
+        private set
+    var campaignWaveTotalEnemies: Int = 5
+        private set
+    var campaignWaveEnemiesSpawned: Int = 0
+        private set
+    var campaignWaveEnemiesDefeated: Int = 0
+        private set
 
     fun zoomIn() {
         camera.zoomIn()
@@ -386,10 +398,12 @@ class GameEngine(
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
         const val INITIAL_EXPLORATION_DURATION_SEC = 15.0f
         const val ENDLESS_WAVES_PER_CYCLE = 14
+        const val WAVE_COOLDOWN_DURATION_SEC = 4.0f
+        const val AUTO_SCROLL_SPEED = 6.8f
         const val WAVE_1_ENEMY_COUNT = 5
-        const val WAVE_1_COOLDOWN_SEC = 0f
+        const val WAVE_1_COOLDOWN_SEC = WAVE_COOLDOWN_DURATION_SEC
         const val WAVE_2_ENEMY_COUNT = 10
-        const val WAVE_2_COOLDOWN_SEC = 0f
+        const val WAVE_2_COOLDOWN_SEC = WAVE_COOLDOWN_DURATION_SEC
         const val WAVE_3_ENEMY_COUNT = 5
         val ENDLESS_WAVE_SEQUENCE = intArrayOf(5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 10, 5, 5)
         const val ENDLESS_EXPLORATION_DURATION_SEC = 20.0f
@@ -401,15 +415,15 @@ class GameEngine(
         private const val BOSS_BOMB_PREP_SEC = 0.85f
         private const val BOSS_BOMB_RELEASE_SEC = 0.70f
         private const val PHASE_TIMER_EPSILON = 0.001f
-        const val MIN_AIRCRAFT_SEPARATION = 12.5f
+        const val MIN_AIRCRAFT_SEPARATION = 13.5f
         const val MIN_BOSS_AIRCRAFT_SEPARATION = 17.5f
-        const val MIN_PLAYER_AIRCRAFT_STANDOFF = 15.5f
-        const val DISTANT_SPAWN_MIN_AHEAD_Y = 46.0f
-        const val DISTANT_SPAWN_FLANK_X = 52.0f
+        const val MIN_PLAYER_AIRCRAFT_STANDOFF = 18.0f
+        const val DISTANT_SPAWN_MIN_AHEAD_Y = 48.0f
+        const val DISTANT_SPAWN_FLANK_X = 54.0f
         const val FORMATION_SLOT_COUNT = 5
-        // 5-unit formation offsets: 0,1 = Far-Left Wing, 2,3 = Far-Right Wing, 4 = Center Lead
-        val FORMATION_SLOT_OFFSETS_X = floatArrayOf(-34.0f, -23.0f, 34.0f, 23.0f, 0.0f)
-        val FORMATION_SLOT_OFFSETS_Y = floatArrayOf(4.0f, 16.0f, 4.0f, 16.0f, 0.0f)
+        // 5-unit baseline formation offsets across wide battlefield width: 0,1 = Far-Left Wing, 2,3 = Far-Right Wing, 4 = Center Lead
+        val FORMATION_SLOT_OFFSETS_X = floatArrayOf(-44.0f, -24.0f, 44.0f, 24.0f, 0.0f)
+        val FORMATION_SLOT_OFFSETS_Y = floatArrayOf(4.0f, 18.0f, 4.0f, 18.0f, 0.0f)
 
         val AIR_ONLY_ENEMY_CATEGORIES: List<EnemyCategory> = listOf(
             EnemyCategory.ATTACK_HELICOPTER,
@@ -449,7 +463,7 @@ class GameEngine(
             return ENDLESS_WAVE_SEQUENCE[idx]
         }
 
-        fun endlessCooldownAfterWaveSec(@Suppress("UNUSED_PARAMETER") waveInCycle: Int): Float = 0f
+        fun endlessCooldownAfterWaveSec(@Suppress("UNUSED_PARAMETER") waveInCycle: Int): Float = WAVE_COOLDOWN_DURATION_SEC
 
         fun endlessHpMultiplierForWave(wave: Int): Float {
             val safeWave = wave.coerceAtLeast(1)
@@ -705,7 +719,12 @@ class GameEngine(
                 )
             }
         } else {
+            campaignWaveNumber = 1
+            campaignWaveTotalEnemies = 5
+            campaignWaveEnemiesSpawned = 0
+            campaignWaveEnemiesDefeated = 0
             bossEncounterState = BossEncounterState.NORMAL_WAVE
+            bossStateTimer = 0f
             activeEndlessBossType = null
             bossAnnouncementTitle = null
             bossAnnouncementSubtitle = null
@@ -759,7 +778,16 @@ class GameEngine(
             bossHitsRemaining = activeBoss?.bossHitsRemaining ?: if (hq?.isBossDefeated == true) 0 else baseBossHitsForEmpire(selectedEmpire),
             hqUnlocked = hq?.isUnlocked == true,
             hqHitsRemaining = hq?.hitsRemaining ?: 1000,
-            overdriveCharge = player.overdriveCharge
+            overdriveCharge = player.overdriveCharge,
+            campaignWave = campaignWaveNumber.coerceAtLeast(1),
+            campaignWaveEnemiesSpawned = campaignWaveEnemiesSpawned.coerceAtLeast(0),
+            campaignWaveEnemiesDefeated = campaignWaveEnemiesDefeated.coerceAtLeast(0),
+            campaignWaveTotalEnemies = campaignWaveTotalEnemies.coerceAtLeast(1),
+            waveCooldownRemainingSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
+                bossStateTimer.coerceIn(0f, WAVE_COOLDOWN_DURATION_SEC)
+            } else {
+                0f
+            }
         )
     }
 
@@ -785,6 +813,11 @@ class GameEngine(
         creditsEarned = checkpoint.creditsEarned
         isGameOver = false
         isVictory = false
+
+        campaignWaveNumber = checkpoint.campaignWave.coerceAtLeast(1)
+        campaignWaveTotalEnemies = checkpoint.campaignWaveTotalEnemies.coerceAtLeast(5)
+        campaignWaveEnemiesDefeated = checkpoint.campaignWaveEnemiesDefeated.coerceIn(0, campaignWaveTotalEnemies)
+        campaignWaveEnemiesSpawned = maxOf(checkpoint.campaignWaveEnemiesSpawned, campaignWaveEnemiesDefeated)
 
         for (b in allBarracks) {
             val allowedByServer = campaignService == null || campaignService.isBarracksDestroyed(b.id)
@@ -812,8 +845,24 @@ class GameEngine(
             spawnEmpireBoss()
             val maxHits = activeBoss?.maxBossHits ?: baseBossHitsForEmpire(selectedEmpire)
             activeBoss?.bossHitsRemaining = checkpoint.bossHitsRemaining.coerceIn(1, maxHits)
+            bossEncounterState = BossEncounterState.NORMAL_WAVE
+            bossStateTimer = 0f
+            bossAnnouncementTitle = null
+            bossAnnouncementSubtitle = null
+        } else if (checkpoint.waveCooldownRemainingSec > 0.05f) {
+            for (e in enemies) recycleEnemy(e)
+            enemies.clear()
+            bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+            bossStateTimer = checkpoint.waveCooldownRemainingSec.coerceIn(0.1f, WAVE_COOLDOWN_DURATION_SEC)
+            val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
+            bossAnnouncementTitle = "WAVE CLEAR"
+            bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
         } else {
             bossSpawned = checkpoint.bossSpawned && (enemyHeadquarters?.isUnlocked == true)
+            bossEncounterState = BossEncounterState.NORMAL_WAVE
+            bossStateTimer = 0f
+            bossAnnouncementTitle = null
+            bossAnnouncementSubtitle = null
         }
 
         camera.x = player.pos.x
@@ -860,7 +909,12 @@ class GameEngine(
             activeBossMaxHealth = activeBoss?.maxHealth ?: 0f,
             activeBossHitsRemaining = activeBoss?.bossHitsRemaining ?: 0,
             bossRewardClaimed = endlessBossRewardClaimed,
-            isRoadToMillion = isRoadToMillion
+            isRoadToMillion = isRoadToMillion,
+            waveCooldownRemainingSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
+                bossStateTimer.coerceIn(0f, WAVE_COOLDOWN_DURATION_SEC)
+            } else {
+                0f
+            }
         )
     }
 
@@ -955,11 +1009,16 @@ class GameEngine(
                     bossEncounterState = BossEncounterState.NORMAL_WAVE
                     triggerEndlessBossIntro()
                 } else {
-                    bossEncounterState = BossEncounterState.NORMAL_WAVE
+                    bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+                    bossStateTimer = if (checkpoint.waveCooldownRemainingSec > 0.05f) {
+                        checkpoint.waveCooldownRemainingSec.coerceIn(0.1f, WAVE_COOLDOWN_DURATION_SEC)
+                    } else {
+                        WAVE_COOLDOWN_DURATION_SEC
+                    }
                     activeEndlessBossType = null
-                    bossAnnouncementTitle = null
-                    bossAnnouncementSubtitle = null
-                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
+                    bossAnnouncementTitle = "WAVE CLEAR"
+                    bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
                 }
             }
             BossEncounterState.BOSS_ACTIVE -> {
@@ -1116,19 +1175,21 @@ class GameEngine(
                 spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
             }
         } else {
-            // Distant staggered incoming Wave 1 squadron entering from forward boundary
+            // Distant staggered incoming Wave 1 squadron entering from forward boundary across full width
             val anchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[0], anchorY + 2f, alerted = true, formationSlot = 0, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.65f)
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[1], anchorY + 12f, alerted = true, formationSlot = 1, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.80f)
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[2], anchorY + 2f, alerted = true, formationSlot = 2, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.65f)
-            spawnEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[3], anchorY + 12f, alerted = true, formationSlot = 3, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.80f)
-            spawnEnemy(EnemyCategory.FIGHTER_AIRCRAFT, FORMATION_SLOT_OFFSETS_X[4], anchorY + 14f, alerted = true, formationSlot = 4, formationPattern = "${selectedEmpire.name}_INTERCEPT", incomingEntrySec = 0.70f)
+            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[0], anchorY + 2f, alerted = true, formationSlot = 0, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.55f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[0])
+            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[1], anchorY + 18f, alerted = true, formationSlot = 1, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.85f, formationRow = 1, laneAnchorX = FORMATION_SLOT_OFFSETS_X[1])
+            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[2], anchorY + 2f, alerted = true, formationSlot = 2, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.65f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[2])
+            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[3], anchorY + 18f, alerted = true, formationSlot = 3, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.95f, formationRow = 1, laneAnchorX = FORMATION_SLOT_OFFSETS_X[3])
+            spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, FORMATION_SLOT_OFFSETS_X[4], anchorY + 14f, alerted = true, formationSlot = 4, formationPattern = "${selectedEmpire.name}_INTERCEPT", incomingEntrySec = 0.72f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[4])
+            campaignWaveEnemiesSpawned = maxOf(campaignWaveEnemiesSpawned + 5, enemies.size)
+            campaignWaveTotalEnemies = maxOf(campaignWaveTotalEnemies, campaignWaveEnemiesSpawned)
             audioSystem?.playRadioEnemyDetection()
         }
     }
 
     fun update(delta: Float) {
-        if (isGameOver || isVictory) return
+        if (isPaused || isGameOver || isVictory) return
         val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
         updateStep(safeDelta)
     }
@@ -1174,9 +1235,9 @@ class GameEngine(
                         }
                         spawnHqPerimeterDefense(hq)
                     }
-                    // Heavy HQ garrison patrols while HQ stands
+                    // Heavy HQ garrison patrols while HQ stands (paused during wave cooldowns)
                     hqGuardSpawnTimer -= safeDelta
-                    if (hqGuardSpawnTimer <= 0f && enemies.size < MAX_ACTIVE_ENEMIES) {
+                    if (hqGuardSpawnTimer <= 0f && enemies.size < MAX_ACTIVE_ENEMIES && bossEncounterState == BossEncounterState.NORMAL_WAVE) {
                         hqGuardSpawnTimer = 4.2f
                         spawnHqPerimeterDefense(hq)
                     }
@@ -1188,7 +1249,7 @@ class GameEngine(
             }
         }
 
-        // 1. Update 4-Directional Player Movement
+        // 1. Update 4-Directional Player Movement + Automatic Forward Scroll
         updatePlayerMovement(safeDelta)
 
         // 2. Camera tracking with velocity look-ahead (respecting tactical camera shake toggle)
@@ -1218,9 +1279,11 @@ class GameEngine(
         // 6. Progressive Endless Environment & Hazards
         updateEnvironment(safeDelta)
 
-        // 6b. Endless Big Boss Encounter State Machine
+        // 6b. Unified Wave Cooldown & Endless Boss Encounter State Machine
         if (gameMode == GameMode.ENDLESS_SURVIVAL) {
             updateEndlessBossStateMachine(safeDelta)
+        } else if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
+            updateCampaignWaveCooldown(safeDelta)
         }
 
         // 7. Enemy AI & Spawner
@@ -1306,39 +1369,49 @@ class GameEngine(
 
         val reversingX = dirX * prevVelX < -0.1f
         val reversingY = dirY * prevVelY < -0.1f
-        val accelRateX = if (reversingX) 16.5f else 9.4f
+        val accelRateX = if (reversingX) 22.0f else 13.0f
         val accelAlphaX = 1f - kotlin.math.exp(-accelRateX * delta)
-        val decelAlpha = 1f - kotlin.math.exp(-7.8f * delta)
+        val decelAlpha = 1f - kotlin.math.exp(-15.5f * delta)
 
         if (dirX != 0f) {
             player.velocity.x += (targetVelX - player.velocity.x) * accelAlphaX
         } else {
             player.velocity.x *= (1f - decelAlpha)
-            if (kotlin.math.abs(player.velocity.x) < 0.06f) {
+            if (kotlin.math.abs(player.velocity.x) < 0.12f) {
                 player.velocity.x = 0f
             }
         }
 
         if (dirY != 0f) {
             val accelRateY = when {
-                reversingY -> 16.5f
-                dirY < 0f -> 10.6f
-                else -> 9.4f
+                reversingY -> 22.0f
+                dirY < 0f -> 14.5f
+                else -> 13.0f
             }
             val accelAlphaY = 1f - kotlin.math.exp(-accelRateY * delta)
             player.velocity.y += (targetVelY - player.velocity.y) * accelAlphaY
         } else {
             player.velocity.y *= (1f - decelAlpha)
-            if (kotlin.math.abs(player.velocity.y) < 0.06f) {
+            if (kotlin.math.abs(player.velocity.y) < 0.12f) {
                 player.velocity.y = 0f
             }
         }
 
-        // Frame-rate consistent integration (responsive semi-implicit step during active reversal)
+        // Frame-rate consistent integration + continuous delta-time automatic forward scrolling
         val stepVelX = if (reversingX) player.velocity.x else (prevVelX + player.velocity.x) * 0.5f
         val stepVelY = if (reversingY) player.velocity.y else (prevVelY + player.velocity.y) * 0.5f
         player.pos.x += stepVelX * delta
         player.pos.y += stepVelY * delta
+
+        val autoScrollStep = AUTO_SCROLL_SPEED * delta
+        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+            player.pos.y += autoScrollStep
+        } else {
+            val scrollCeilingY = (enemyHeadquarters?.pos?.y?.minus(42f) ?: (maxY - 24f)).coerceAtMost(maxY - 24f)
+            if (player.pos.y < scrollCeilingY) {
+                player.pos.y = minOf(scrollCeilingY, player.pos.y + autoScrollStep)
+            }
+        }
 
         // Open-world boundary clamping (unbounded +Y in Endless Survival)
         player.pos.x = player.pos.x.coerceIn(minX, maxX)
@@ -1709,11 +1782,15 @@ class GameEngine(
                 }
             }
         } else {
-            // Campaign progressive 6-wave spawner (distant entry only, scaled per barracks progress)
-            if (enemies.size < 8 && activeBoss == null) {
+            // Campaign progressive multi-wave spawner (paused during 4.0s WAVE_COOLDOWN)
+            val canSpawnCampaignEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                enemies.size < 8 &&
+                activeBoss == null &&
+                (campaignWaveEnemiesDefeated + enemies.size) < campaignWaveTotalEnemies
+            if (canSpawnCampaignEnemy) {
                 enemySpawnTimer -= delta
                 if (enemySpawnTimer <= 0f) {
-                    enemySpawnTimer = (2.2f - (diff * 1.05f)).coerceAtLeast(0.85f)
+                    enemySpawnTimer = (2.1f - (diff * 0.95f)).coerceAtLeast(0.85f)
                     spawnProgressiveEnemy()
                 }
             }
@@ -1804,6 +1881,8 @@ class GameEngine(
             val squadronAttackBoost = if (sin(squadronPhaseClock * 2.1f + slot * 0.75f) > -0.2f) 1.0f else 0.65f
             val canOpenFire = !peacefulPhase && enemy.incomingEntryTimer <= 0f
 
+            val theaterCenterX = (player.pos.x * 0.35f).coerceIn(minX + 54f, maxX - 54f)
+
             when (enemy.category) {
                 EnemyCategory.ATTACK_HELICOPTER -> {
                     enemy.rotorAngle = (enemy.rotorAngle + 35.0f * delta) % (kotlin.math.PI.toFloat() * 2f)
@@ -1811,31 +1890,38 @@ class GameEngine(
                     var sameSlotTier = 0
                     for (other in enemies) {
                         if (other === enemy) break
-                        if (other.category == EnemyCategory.ATTACK_HELICOPTER && other.formationSlot == slot) {
+                        if (!other.isGroundUnit &&
+                            (other.formationSlot == slot || kotlin.math.abs(other.laneAnchorX - enemy.laneAnchorX) < 12.0f)
+                        ) {
                             sameSlotTier++
                         }
                     }
-                    val baseLaneOffsetX = when (slot) {
-                        0 -> -32.0f
-                        1 -> -19.0f
-                        2 -> 32.0f
-                        3 -> 19.0f
-                        else -> 0.0f
+                    val baseLaneOffsetX = if (kotlin.math.abs(enemy.laneAnchorX) > 0.1f || slot == 4) {
+                        enemy.laneAnchorX.coerceIn(-46.0f, 46.0f)
+                    } else {
+                        when (slot) {
+                            0 -> -42.0f
+                            1 -> -22.0f
+                            2 -> 42.0f
+                            3 -> 22.0f
+                            else -> 0.0f
+                        }
                     }
                     // Heavy & Mini-Boss gunships hold slightly further forward standoff lane
                     val standoffBaseY = when {
-                        enemy.isMiniBoss -> 40.0f
-                        enemy.isHeavyUnit -> 37.0f
-                        else -> 31.0f
+                        enemy.isMiniBoss -> 42.0f
+                        enemy.isHeavyUnit -> 38.0f
+                        else -> 32.0f
                     }
-                    val baseRowOffsetY = when (slot) {
-                        0, 2 -> 0f
-                        1, 3 -> 13f
-                        else -> 4f
-                    } + sameSlotTier * 14.0f
+                    val baseRowOffsetY = (enemy.formationRow.coerceIn(0, 2) * 14.0f) +
+                        when (slot) {
+                            0, 2 -> 0f
+                            1, 3 -> 10f
+                            else -> 4f
+                        } + (sameSlotTier * 13.0f)
                     computeAircraftSeparation(enemy)
 
-                    // Empire-differentiated tactical flight behavior
+                    // Empire-differentiated tactical flight behavior with non-repetitive phase offsets
                     val empireSwayFreq = when (enemy.empire) {
                         EmpireType.DRAGON -> 1.65f
                         EmpireType.ALIEN -> 2.15f
@@ -1843,22 +1929,23 @@ class GameEngine(
                         EmpireType.HUMAN -> 1.35f
                     }
                     val empireSwayAmp = when (enemy.empire) {
-                        EmpireType.DRAGON -> 3.6f
-                        EmpireType.ALIEN -> 4.2f
-                        EmpireType.ORC -> 1.8f
-                        EmpireType.HUMAN -> 2.6f
+                        EmpireType.DRAGON -> 4.2f
+                        EmpireType.ALIEN -> 4.8f
+                        EmpireType.ORC -> 2.4f
+                        EmpireType.HUMAN -> 3.2f
                     }
-                    val pinchWave = sin(squadronPhaseClock * empireSwayFreq + slot * 0.6f) * empireSwayAmp
-                    val desiredY = player.pos.y + standoffBaseY + baseRowOffsetY + enemy.repositionOffsetY
+                    val pinchWave = sin(squadronPhaseClock * empireSwayFreq + slot * 0.85f) * empireSwayAmp
+                    val depthBreath = cos(squadronPhaseClock * 0.9f + enemy.formationRow * 1.1f + slot * 0.5f) * 2.5f
+                    val desiredY = player.pos.y + standoffBaseY + baseRowOffsetY + enemy.repositionOffsetY + depthBreath
                     val yDiff = desiredY - enemy.pos.y
-                    val maxApproachVy = if (enemy.isMiniBoss) 11.5f else 10.5f
-                    val targetVy = ((yDiff * 1.40f) + (sepOutY * 1.35f)).coerceIn(-maxApproachVy * alertBoost, maxApproachVy * alertBoost)
-                    val turnWave = sin(enemy.strafePhase * empireSwayFreq) * 2.2f
-                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 16.5f else 0f
-                    val desiredX = (player.pos.x + baseLaneOffsetX + enemy.repositionOffsetX + pinchWave + turnWave)
-                        .coerceIn(minX + 5f, maxX - 5f)
-                    val targetVx = (((desiredX - enemy.pos.x) * 1.55f) + evadeBurstX + (sepOutX * 1.35f))
-                        .coerceIn(-14.0f * alertBoost, 14.0f * alertBoost)
+                    val maxApproachVy = if (enemy.isMiniBoss) 11.5f else 10.8f
+                    val targetVy = ((yDiff * 1.45f) + (sepOutY * 1.45f)).coerceIn(-maxApproachVy * alertBoost, maxApproachVy * alertBoost)
+                    val turnWave = sin(enemy.strafePhase * empireSwayFreq + enemy.formationRow) * 2.6f
+                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 17.0f else 0f
+                    val desiredX = (theaterCenterX + baseLaneOffsetX + enemy.repositionOffsetX + pinchWave + turnWave)
+                        .coerceIn(minX + 6f, maxX - 6f)
+                    val targetVx = (((desiredX - enemy.pos.x) * 1.55f) + evadeBurstX + (sepOutX * 1.45f))
+                        .coerceIn(-15.0f * alertBoost, 15.0f * alertBoost)
                     val steer = 1f - kotlin.math.exp(-6.5f * delta)
                     enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
                     enemy.velocity.y += (targetVy - enemy.velocity.y) * steer
@@ -1970,18 +2057,22 @@ class GameEngine(
 
                 EnemyCategory.FIGHTER_AIRCRAFT -> {
                     val fighterIdx = aircraftSlotIndex(enemy)
-                    val laneOffsetX = when (slot) {
-                        0 -> -28.0f
-                        1 -> -16.0f
-                        2 -> 28.0f
-                        3 -> 16.0f
-                        else -> 0.0f
+                    val laneOffsetX = if (kotlin.math.abs(enemy.laneAnchorX) > 0.1f || slot == 4) {
+                        enemy.laneAnchorX.coerceIn(-46.0f, 46.0f)
+                    } else {
+                        when (slot) {
+                            0 -> -38.0f
+                            1 -> -20.0f
+                            2 -> 38.0f
+                            3 -> 20.0f
+                            else -> 0.0f
+                        }
                     }
                     computeAircraftSeparation(enemy)
 
-                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 15.0f else 0f
-                    val sweepArcX = cos(enemy.strafePhase * 2.1f + slot * 0.9f) * 5.2f
-                    val laneTargetX = (player.pos.x + laneOffsetX + enemy.repositionOffsetX * 0.6f + sweepArcX)
+                    val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 15.5f else 0f
+                    val sweepArcX = cos(enemy.strafePhase * 2.1f + slot * 0.9f) * 6.0f
+                    val laneTargetX = (theaterCenterX + laneOffsetX + enemy.repositionOffsetX * 0.7f + sweepArcX)
                         .coerceIn(minX + 5f, maxX - 5f)
                     val steer = 1f - kotlin.math.exp(-6.0f * delta)
 
@@ -1989,12 +2080,12 @@ class GameEngine(
                     when (enemy.fighterPassState) {
                         FighterPassState.INCOMING_PASS -> {
                             val targetVx = if (enemy.pos.y > player.pos.y + 8f) {
-                                (((laneTargetX - enemy.pos.x) * 1.45f) + evadeBurstX + sepOutX).coerceIn(-15f, 15f)
+                                (((laneTargetX - enemy.pos.x) * 1.45f) + evadeBurstX + sepOutX).coerceIn(-16f, 16f)
                             } else {
-                                (cos(enemy.strafePhase * 2.4f + fighterIdx * 0.8f) * 4.5f + evadeBurstX + sepOutX).coerceIn(-15f, 15f)
+                                (cos(enemy.strafePhase * 2.4f + fighterIdx * 0.8f) * 5.2f + evadeBurstX + sepOutX).coerceIn(-16f, 16f)
                             }
                             enemy.velocity.x += (targetVx - enemy.velocity.x) * steer
-                            val targetDiveVy = if (enemy.isHeavyUnit) -23.0f else -27.5f
+                            val targetDiveVy = if (enemy.isHeavyUnit) -22.5f else -26.5f
                             enemy.velocity.y += (targetDiveVy - enemy.velocity.y) * (1f - kotlin.math.exp(-4.0f * delta))
 
                             if (enemy.pos.y in (player.pos.y + 8f)..(player.pos.y + 20f) && kotlin.math.abs(dx) < 38f) {
@@ -2002,27 +2093,28 @@ class GameEngine(
                             }
                             if (enemy.pos.y < player.pos.y - 6f && enemy.fighterPassesRemaining > 0) {
                                 enemy.fighterPassState = FighterPassState.FLYBY_BANK
-                                enemy.jetBankSide = if (enemy.pos.x >= player.pos.x) 1f else -1f
+                                enemy.jetBankSide = if (enemy.pos.x >= theaterCenterX) 1f else -1f
                                 audioSystem?.playJetFlyby()
                             }
                         }
                         FighterPassState.FLYBY_BANK -> {
-                            val bankTargetVx = enemy.jetBankSide * 26.0f
-                            val bankTargetVy = 14.0f
+                            val bankTargetVx = enemy.jetBankSide * 27.0f + sepOutX
+                            val bankTargetVy = 14.5f + sepOutY * 0.5f
                             enemy.velocity.x += (bankTargetVx - enemy.velocity.x) * steer
                             enemy.velocity.y += (bankTargetVy - enemy.velocity.y) * steer
-                            if (enemy.pos.y >= player.pos.y + 6f || kotlin.math.abs(enemy.pos.x - player.pos.x) >= 34f) {
+                            if (enemy.pos.y >= player.pos.y + 6f || kotlin.math.abs(enemy.pos.x - theaterCenterX) >= 38f) {
                                 enemy.fighterPassState = FighterPassState.RETURN_LOOP
                             }
                         }
                         FighterPassState.RETURN_LOOP -> {
-                            val climbTargetX = (player.pos.x + enemy.jetBankSide * 18.0f + laneOffsetX * 0.35f)
+                            val climbTargetX = (theaterCenterX + enemy.jetBankSide * 24.0f + laneOffsetX * 0.45f)
                                 .coerceIn(minX + 6f, maxX - 6f)
-                            val returnVx = ((climbTargetX - enemy.pos.x) * 1.65f).coerceIn(-22f, 22f)
+                            val returnVx = ((climbTargetX - enemy.pos.x) * 1.65f + sepOutX * 0.6f).coerceIn(-23f, 23f)
                             val returnVy = 36.0f
                             enemy.velocity.x += (returnVx - enemy.velocity.x) * steer
                             enemy.velocity.y += (returnVy - enemy.velocity.y) * steer
-                            if (enemy.pos.y >= player.pos.y + 52f) {
+                            val loopApexY = player.pos.y + 50f + (slot * 3.0f)
+                            if (enemy.pos.y >= loopApexY) {
                                 enemy.fighterPassesRemaining = (enemy.fighterPassesRemaining - 1).coerceAtLeast(0)
                                 enemy.jetBankSide = -enemy.jetBankSide
                                 enemy.fighterPassState = FighterPassState.INCOMING_PASS
@@ -2216,6 +2308,8 @@ class GameEngine(
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                     waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
                     endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
+                } else {
+                    campaignWaveEnemiesSpawned = (campaignWaveEnemiesSpawned - 1).coerceAtLeast(campaignWaveEnemiesDefeated)
                 }
             } else if (enemy.pos.y < camera.y - 24.0f && enemy.category != EnemyCategory.FIGHTER_AIRCRAFT) {
                 recycleEnemy(enemy)
@@ -2223,6 +2317,45 @@ class GameEngine(
                 if (gameMode == GameMode.ENDLESS_SURVIVAL) {
                     waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
                     endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
+                } else {
+                    campaignWaveEnemiesSpawned = (campaignWaveEnemiesSpawned - 1).coerceAtLeast(campaignWaveEnemiesDefeated)
+                }
+            }
+        }
+        enforceLiveAircraftSeparation()
+    }
+
+    private fun enforceLiveAircraftSeparation() {
+        val minLiveSep = MIN_AIRCRAFT_SEPARATION * 0.80f // ~10.8 units guaranteed in live maneuvers
+        val minLiveSepSq = minLiveSep * minLiveSep
+        val airCount = enemies.size
+        if (airCount < 2) return
+        for (i in 0 until airCount) {
+            val a = enemies[i]
+            if (a.isGroundUnit) continue
+            for (j in i + 1 until airCount) {
+                val b = enemies[j]
+                if (b.isGroundUnit) continue
+                val dx = a.pos.x - b.pos.x
+                val dy = a.pos.y - b.pos.y
+                val distSq = dx * dx + dy * dy
+                if (distSq < minLiveSepSq) {
+                    val pushX: Float
+                    val pushY: Float
+                    if (distSq < 0.0004f) {
+                        val dir = if (a.id < b.id) 1f else -1f
+                        pushX = dir * (minLiveSep * 0.5f)
+                        pushY = 0f
+                    } else {
+                        val dist = kotlin.math.sqrt(distSq)
+                        val overlap = (minLiveSep - dist) * 0.52f
+                        pushX = (dx / dist) * overlap
+                        pushY = (dy / dist) * overlap
+                    }
+                    a.pos.x = (a.pos.x + pushX).coerceIn(minX + 4f, maxX - 4f)
+                    a.pos.y = clampEnemyY(a.pos.y + pushY)
+                    b.pos.x = (b.pos.x - pushX).coerceIn(minX + 4f, maxX - 4f)
+                    b.pos.y = clampEnemyY(b.pos.y - pushY)
                 }
             }
         }
@@ -2266,7 +2399,7 @@ class GameEngine(
                 } else {
                     val dist = kotlin.math.sqrt(distSq)
                     val overlapRatio = ((desiredDist - dist) / desiredDist).coerceIn(0f, 1f)
-                    val strength = 18.5f * overlapRatio
+                    val strength = 26.0f * overlapRatio
                     sx += (dx / dist) * strength
                     sy += (dy / dist) * strength
                 }
@@ -2296,16 +2429,18 @@ class GameEngine(
         val pdy = enemy.pos.y - player.pos.y
         val playerDistSq = pdx * pdx + pdy * pdy
         val playerClearSq = MIN_PLAYER_AIRCRAFT_STANDOFF * MIN_PLAYER_AIRCRAFT_STANDOFF
-        if (enemy.category == EnemyCategory.ATTACK_HELICOPTER && playerDistSq < playerClearSq) {
+        val needsPlayerStandoff = (enemy.category == EnemyCategory.ATTACK_HELICOPTER ||
+            (enemy.category == EnemyCategory.FIGHTER_AIRCRAFT && enemy.fighterPassState == FighterPassState.INCOMING_PASS && enemy.pos.y > player.pos.y - 4f))
+        if (needsPlayerStandoff && playerDistSq < playerClearSq) {
             if (playerDistSq < 0.0004f) {
                 sx += if (enemy.id < "M") -8f else 8f
                 sy += 8f
             } else {
                 val pDist = kotlin.math.sqrt(playerDistSq)
                 val overlapRatio = ((MIN_PLAYER_AIRCRAFT_STANDOFF - pDist) / MIN_PLAYER_AIRCRAFT_STANDOFF).coerceIn(0f, 1f)
-                val push = 10.5f * overlapRatio
+                val push = 12.0f * overlapRatio
                 sx += (pdx / pDist) * push
-                sy += ((pdy / pDist) * push).coerceAtLeast(3.5f * overlapRatio)
+                sy += ((pdy / pDist) * push).coerceAtLeast(4.5f * overlapRatio)
             }
         }
         sepOutX = sx.coerceIn(-16.0f, 16.0f)
@@ -2332,6 +2467,94 @@ class GameEngine(
         return bestSlot
     }
 
+    private enum class FormationPatternType {
+        VANGUARD_221,
+        WIDE_PHALANX,
+        STAGGERED_TWO_ROW,
+        ECHELON_SWEEP,
+        PINCER_FLANK
+    }
+
+    private data class FormationCoordinate(
+        val slot: Int,
+        val row: Int,
+        val laneOffsetX: Float,
+        val depthOffsetY: Float,
+        val entryDelaySec: Float
+    )
+
+    private fun selectFormationPattern(waveNumber: Int, waveTier: Int): FormationPatternType {
+        if (waveNumber == 1) return FormationPatternType.VANGUARD_221
+        val selector = (waveNumber + waveTier + selectedEmpire.ordinal) % 5
+        return when (selector) {
+            0 -> FormationPatternType.VANGUARD_221
+            1 -> FormationPatternType.WIDE_PHALANX
+            2 -> FormationPatternType.STAGGERED_TWO_ROW
+            3 -> FormationPatternType.ECHELON_SWEEP
+            else -> FormationPatternType.PINCER_FLANK
+        }
+    }
+
+    private fun buildFormationCoordinates(count: Int, pattern: FormationPatternType): List<FormationCoordinate> {
+        val safeCount = count.coerceIn(1, 10)
+        return List(safeCount) { i ->
+            val slot = i % FORMATION_SLOT_COUNT
+            val row = i / FORMATION_SLOT_COUNT
+            when (pattern) {
+                FormationPatternType.VANGUARD_221 -> {
+                    val x = FORMATION_SLOT_OFFSETS_X[slot]
+                    val y = FORMATION_SLOT_OFFSETS_Y[slot] + (row * 18.0f)
+                    FormationCoordinate(slot, row + (if (slot == 1 || slot == 3) 1 else 0), x, y, 0.55f + (i * 0.16f))
+                }
+                FormationPatternType.WIDE_PHALANX -> {
+                    val x = when (slot) {
+                        0 -> -44.0f
+                        1 -> -22.0f
+                        2 -> 44.0f
+                        3 -> 22.0f
+                        else -> 0.0f
+                    }
+                    val y = (row * 19.0f) + if (slot % 2 == 1) 14.0f else 0f
+                    FormationCoordinate(slot, row + (slot % 2), x, y, 0.55f + (row * 0.40f) + (slot * 0.14f))
+                }
+                FormationPatternType.STAGGERED_TWO_ROW -> {
+                    val x = when (slot) {
+                        0 -> -40.0f
+                        1 -> -16.0f
+                        2 -> 40.0f
+                        3 -> 16.0f
+                        else -> 0.0f
+                    }
+                    val actualRow = if (i % 2 == 0) 0 else 1
+                    val y = actualRow * 18.0f + (i / 4) * 14.0f
+                    FormationCoordinate(slot, actualRow, x, y, 0.50f + (actualRow * 0.45f) + (i * 0.12f))
+                }
+                FormationPatternType.ECHELON_SWEEP -> {
+                    val x = when (slot) {
+                        0 -> -44.0f
+                        1 -> -20.0f
+                        2 -> 42.0f
+                        3 -> 20.0f
+                        else -> 0.0f
+                    }
+                    val y = (i * 7.5f)
+                    FormationCoordinate(slot, (i / 2).coerceIn(0, 2), x, y, 0.50f + (i * 0.18f))
+                }
+                FormationPatternType.PINCER_FLANK -> {
+                    val x = when (slot) {
+                        0 -> -46.0f
+                        1 -> -26.0f
+                        2 -> 46.0f
+                        3 -> 26.0f
+                        else -> 0.0f
+                    }
+                    val y = if (slot == 4) 16.0f + (row * 16.0f) else (row * 16.0f) + (if (slot == 1 || slot == 3) 14.0f else 2f)
+                    FormationCoordinate(slot, if (slot == 4) 1 else (slot % 2), x, y, 0.55f + (i * 0.15f))
+                }
+            }
+        }
+    }
+
     private fun spawnSeparatedAirEnemy(
         category: EnemyCategory,
         rawX: Float,
@@ -2341,10 +2564,12 @@ class GameEngine(
         isHeavyUnit: Boolean = false,
         isMiniBoss: Boolean = false,
         formationPattern: String = "STANDARD",
-        incomingEntrySec: Float = 0.80f
+        incomingEntrySec: Float = 0.80f,
+        formationRow: Int = 0,
+        laneAnchorX: Float = rawX
     ): Boolean {
-        val candidateOffsets = floatArrayOf(0f, -12f, 12f, -24f, 24f, -36f, 36f)
-        val candidateYOffsets = floatArrayOf(0f, 6f, 6f, 10f, 10f, 14f, 14f)
+        val candidateOffsets = floatArrayOf(0f, 0f, 0f, -16f, 16f, -30f, 30f, -44f, 44f)
+        val candidateYOffsets = floatArrayOf(0f, 16f, 32f, 8f, 8f, 14f, 14f, 20f, 20f)
         val (clampedRawX, clampedRawY) = enforceDistantSpawnPosition(rawX, rawY)
         var bestX = clampedRawX
         var bestY = clampedRawY
@@ -2392,7 +2617,9 @@ class GameEngine(
             isHeavyUnit = isHeavyUnit,
             isMiniBoss = isMiniBoss,
             formationPattern = formationPattern,
-            incomingEntrySec = incomingEntrySec
+            incomingEntrySec = incomingEntrySec,
+            formationRow = formationRow,
+            laneAnchorX = laneAnchorX
         )
     }
 
@@ -2439,16 +2666,16 @@ class GameEngine(
         if (targetCount <= 0) return 0
 
         val waveTier = currentCombatWaveTier()
-        val baseAnchorX = player.pos.x.coerceIn(minX + 42f, maxX - 42f)
-        val baseAnchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + (Math.random().toFloat() * 6f)
+        val pattern = selectFormationPattern(currentWave, waveTier)
+        val coords = buildFormationCoordinates(targetCount, pattern)
+        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
+        val baseAnchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + 4f
 
         var spawned = 0
-        for (i in 0 until targetCount) {
-            val slot = if (targetCount >= FORMATION_SLOT_COUNT) i % FORMATION_SLOT_COUNT else nextBalancedFormationSlot()
-            val staggerY = FORMATION_SLOT_OFFSETS_Y[slot] + (i * 2.5f)
-            val sx = (baseAnchorX + FORMATION_SLOT_OFFSETS_X[slot]).coerceIn(minX + 5f, maxX - 5f)
-            val sy = baseAnchorY + staggerY
-            val category = categoryForWaveTier(waveTier, slot)
+        for ((i, coord) in coords.withIndex()) {
+            val sx = (baseAnchorX + coord.laneOffsetX).coerceIn(minX + 6f, maxX - 6f)
+            val sy = baseAnchorY + coord.depthOffsetY
+            val category = categoryForWaveTier(waveTier, coord.slot)
             val shouldBeMiniBoss = waveTier == 5 &&
                 i == 0 &&
                 endlessMiniBossWaveTrigger != currentWave &&
@@ -2459,11 +2686,13 @@ class GameEngine(
                     rawX = sx,
                     rawY = sy,
                     alerted = true,
-                    formationSlot = slot,
+                    formationSlot = coord.slot,
                     isHeavyUnit = isHeavy,
                     isMiniBoss = shouldBeMiniBoss,
-                    formationPattern = stageWaveLabelFor(waveTier),
-                    incomingEntrySec = 0.65f + (i * 0.12f)
+                    formationPattern = "${pattern.name}_${stageWaveLabelFor(waveTier)}",
+                    incomingEntrySec = coord.entryDelaySec,
+                    formationRow = coord.row,
+                    laneAnchorX = coord.laneOffsetX
                 )
             ) {
                 if (shouldBeMiniBoss) {
@@ -2482,14 +2711,69 @@ class GameEngine(
         return spawned
     }
 
+    private fun spawnCampaignWaveGroup(): Int {
+        if (gameMode != GameMode.CAMPAIGN ||
+            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+            activeBoss != null
+        ) return 0
+        val remainingToSpawn = (campaignWaveTotalEnemies - (campaignWaveEnemiesDefeated + enemies.size)).coerceAtLeast(0)
+        val targetCount = minOf(FORMATION_SLOT_COUNT, remainingToSpawn, (8 - enemies.size).coerceAtLeast(0))
+        if (targetCount <= 0) return 0
+
+        val waveTier = currentCombatWaveTier()
+        val pattern = selectFormationPattern(campaignWaveNumber, waveTier)
+        val coords = buildFormationCoordinates(targetCount, pattern)
+        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
+        val baseAnchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + 4f
+
+        var spawned = 0
+        for ((i, coord) in coords.withIndex()) {
+            val sx = (baseAnchorX + coord.laneOffsetX).coerceIn(minX + 6f, maxX - 6f)
+            val sy = baseAnchorY + coord.depthOffsetY
+            val shouldBeMiniBoss = waveTier == 5 && !campaignMiniBossSpawned && i == 0 && enemies.none { it.isMiniBoss }
+            val category = if (shouldBeMiniBoss) EnemyCategory.ATTACK_HELICOPTER else categoryForWaveTier(waveTier, coord.slot)
+            val isHeavy = shouldBeMiniBoss || (waveTier >= 5 && coord.slot % 2 == 0)
+            if (spawnSeparatedAirEnemy(
+                    category = category,
+                    rawX = sx,
+                    rawY = sy,
+                    alerted = true,
+                    formationSlot = coord.slot,
+                    isHeavyUnit = isHeavy,
+                    isMiniBoss = shouldBeMiniBoss,
+                    formationPattern = "${pattern.name}_${stageWaveLabelFor(waveTier)}",
+                    incomingEntrySec = coord.entryDelaySec,
+                    formationRow = coord.row,
+                    laneAnchorX = coord.laneOffsetX
+                )
+            ) {
+                campaignWaveEnemiesSpawned++
+                spawned++
+                if (shouldBeMiniBoss) {
+                    campaignMiniBossSpawned = true
+                    audioSystem?.playBossWarning()
+                    threatAlert = ThreatAlert("WAVE 5 MINI-BOSS: ${selectedEmpire.name} ELITE COMMANDER!", selectedEmpire.primaryColor, 3.5f)
+                }
+            }
+        }
+        if (spawned > 0) {
+            audioSystem?.playRadioEnemyDetection()
+        }
+        return spawned
+    }
+
     private fun spawnEndlessWaveEnemy() {
         spawnEndlessWaveGroup(maxGroupSize = 1)
     }
 
     private fun spawnProgressiveEnemy() {
+        if (bossEncounterState != BossEncounterState.NORMAL_WAVE) return
         val waveTier = currentCombatWaveTier()
         val slot = nextBalancedFormationSlot()
-        val spawnX = (player.pos.x + FORMATION_SLOT_OFFSETS_X[slot]).coerceIn(minX + 4f, maxX - 4f)
+        val laneOffset = FORMATION_SLOT_OFFSETS_X[slot]
+        val row = if (slot == 1 || slot == 3) 1 else 0
+        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
+        val spawnX = (baseAnchorX + laneOffset).coerceIn(minX + 5f, maxX - 5f)
         val spawnY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + FORMATION_SLOT_OFFSETS_Y[slot]
 
         val shouldBeMiniBoss = waveTier == 5 && !campaignMiniBossSpawned && enemies.none { it.isMiniBoss }
@@ -2504,12 +2788,17 @@ class GameEngine(
                 isHeavyUnit = isHeavy,
                 isMiniBoss = shouldBeMiniBoss,
                 formationPattern = stageWaveLabelFor(waveTier),
-                incomingEntrySec = 0.70f
-            ) && shouldBeMiniBoss
+                incomingEntrySec = 0.70f + (row * 0.25f),
+                formationRow = row,
+                laneAnchorX = laneOffset
+            )
         ) {
-            campaignMiniBossSpawned = true
-            audioSystem?.playBossWarning()
-            threatAlert = ThreatAlert("WAVE 5 MINI-BOSS: ${selectedEmpire.name} ELITE COMMANDER!", selectedEmpire.primaryColor, 3.5f)
+            campaignWaveEnemiesSpawned++
+            if (shouldBeMiniBoss) {
+                campaignMiniBossSpawned = true
+                audioSystem?.playBossWarning()
+                threatAlert = ThreatAlert("WAVE 5 MINI-BOSS: ${selectedEmpire.name} ELITE COMMANDER!", selectedEmpire.primaryColor, 3.5f)
+            }
         }
     }
 
@@ -2522,7 +2811,9 @@ class GameEngine(
         isHeavyUnit: Boolean = false,
         isMiniBoss: Boolean = false,
         formationPattern: String = "STANDARD",
-        incomingEntrySec: Float = 0.80f
+        incomingEntrySec: Float = 0.80f,
+        formationRow: Int = 0,
+        laneAnchorX: Float = x
     ): Boolean {
         if (category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT) {
             return false
@@ -2575,6 +2866,8 @@ class GameEngine(
             else -> category.scoreVal
         }
         val resolvedSlot = if (formationSlot in 0 until FORMATION_SLOT_COUNT) formationSlot else nextBalancedFormationSlot()
+        val resolvedLaneAnchor = laneAnchorX.coerceIn(-46.0f, 46.0f)
+        val resolvedRow = formationRow.coerceIn(0, 2)
         val visualCharacterEmpire = currentEndlessCharacterEmpire()
         val pooled = enemyPool.removeFirstOrNull()
         val enemy = if (pooled != null) {
@@ -2594,7 +2887,9 @@ class GameEngine(
                 isGroundUnit = isGround,
                 isAlerted = alerted,
                 formationSlot = resolvedSlot,
-                visualEmpire = visualCharacterEmpire
+                visualEmpire = visualCharacterEmpire,
+                formationRow = resolvedRow,
+                laneAnchorX = resolvedLaneAnchor
             )
             pooled.isHeavyUnit = isHeavyUnit
             pooled.isMiniBoss = isMiniBoss
@@ -2621,7 +2916,9 @@ class GameEngine(
                 jetBankSide = if (resolvedSlot % 2 == 0) 1f else -1f,
                 formationPattern = formationPattern,
                 incomingEntryTimer = incomingEntrySec.coerceAtLeast(0f),
-                visualEmpire = visualCharacterEmpire
+                visualEmpire = visualCharacterEmpire,
+                formationRow = resolvedRow,
+                laneAnchorX = resolvedLaneAnchor
             )
         }
         enemies.add(enemy)
@@ -2782,11 +3079,15 @@ class GameEngine(
                     enemySpawnTimer = (endlessSpawnIntervalSec * (1f - difficultyFactor * 0.35f)).coerceAtLeast(0.30f)
                     syncMusicContext()
                     audioSystem?.playRadioWaveTransition()
-                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
+                    if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS && enemies.isEmpty()) {
+                        triggerEndlessBossIntro()
+                    } else {
+                        spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
+                    }
                 } else {
-                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceAtLeast(1)
-                    bossAnnouncementTitle = "COMBAT COOLDOWN"
-                    bossAnnouncementSubtitle = "WAVE $currentWave (${waveTotalEnemies} HOSTILES) IN ${secsLeft}s"
+                    val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
+                    bossAnnouncementTitle = "WAVE CLEAR"
+                    bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
                 }
             }
             BossEncounterState.BOSS_INTRO -> {
@@ -3574,11 +3875,12 @@ class GameEngine(
     }
 
     private fun isEndlessPeacefulPhase(): Boolean =
-        gameMode == GameMode.ENDLESS_SURVIVAL && (
-            bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
-                bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
-                bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
-                bossEncounterState == BossEncounterState.NEXT_WAVE
+        bossEncounterState == BossEncounterState.WAVE_COOLDOWN || (
+            gameMode == GameMode.ENDLESS_SURVIVAL && (
+                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                    bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
+                    bossEncounterState == BossEncounterState.NEXT_WAVE
+                )
             )
 
     private fun clearEnemyProjectiles() {
@@ -4414,6 +4716,12 @@ class GameEngine(
                         )
                     }
                     endlessBestScore = maxOf(endlessBestScore, score)
+                } else {
+                    if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                        campaignWaveEnemiesDefeated < campaignWaveTotalEnemies
+                    ) {
+                        campaignWaveEnemiesDefeated++
+                    }
                 }
                 player.overdriveCharge = (player.overdriveCharge + 8f).coerceAtMost(100f)
                 createExplosion(enemy.pos, enemy.empire.primaryColor, count = 22, speed = 10f)
@@ -4449,6 +4757,16 @@ class GameEngine(
             enemies.isEmpty()
         ) {
             completeCurrentEndlessWave()
+        }
+
+        if (gameMode == GameMode.CAMPAIGN &&
+            bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+            activeBoss == null &&
+            enemyHeadquarters?.isUnlocked != true &&
+            campaignWaveEnemiesDefeated >= campaignWaveTotalEnemies &&
+            enemies.isEmpty()
+        ) {
+            completeCurrentCampaignWave()
         }
     }
 
@@ -4603,6 +4921,57 @@ class GameEngine(
         updateHud()
     }
 
+    private fun completeCurrentCampaignWave() {
+        if (gameMode != GameMode.CAMPAIGN ||
+            isGameOver ||
+            isVictory ||
+            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+            activeBoss != null ||
+            enemies.isNotEmpty()
+        ) {
+            return
+        }
+        val clearedWave = campaignWaveNumber
+        campaignWaveNumber = clearedWave + 1
+        campaignWaveTotalEnemies = 5 + ((campaignWaveNumber - 1) % 4)
+        campaignWaveEnemiesSpawned = 0
+        campaignWaveEnemiesDefeated = 0
+        enemySpawnTimer = 0.35f
+        clearEnemyProjectiles()
+
+        bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+        bossStateTimer = WAVE_COOLDOWN_DURATION_SEC
+        bossAnnouncementTitle = "WAVE $clearedWave CLEARED"
+        bossAnnouncementSubtitle = "NEXT WAVE IN: 4"
+        threatAlert = ThreatAlert(
+            "${selectedEmpire.name} WAVE $clearedWave CLEARED! NEXT WAVE IN 4s",
+            Color(0xFF00E676),
+            3.5f
+        )
+        audioSystem?.playRadioWaveCleared()
+        syncMusicContext()
+        updateHud()
+    }
+
+    private fun updateCampaignWaveCooldown(delta: Float) {
+        if (gameMode != GameMode.CAMPAIGN || bossEncounterState != BossEncounterState.WAVE_COOLDOWN) return
+        bossStateTimer -= delta
+        if (bossStateTimer <= PHASE_TIMER_EPSILON) {
+            bossStateTimer = 0f
+            bossEncounterState = BossEncounterState.NORMAL_WAVE
+            bossAnnouncementTitle = null
+            bossAnnouncementSubtitle = null
+            enemySpawnTimer = 0.45f
+            syncMusicContext()
+            audioSystem?.playRadioWaveTransition()
+            spawnCampaignWaveGroup()
+        } else {
+            val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
+            bossAnnouncementTitle = "WAVE CLEAR"
+            bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
+        }
+    }
+
     private fun completeCurrentEndlessWave() {
         if (gameMode != GameMode.ENDLESS_SURVIVAL ||
             isGameOver ||
@@ -4652,14 +5021,16 @@ class GameEngine(
         waveEnemiesDefeated = 0
         waveTransitionTimer = 0f
         enemySpawnTimer = 0.4f
-        bossEncounterState = BossEncounterState.NORMAL_WAVE
-        bossStateTimer = 0f
-        bossAnnouncementTitle = null
-        bossAnnouncementSubtitle = null
+        clearEnemyProjectiles()
+
+        bossEncounterState = BossEncounterState.WAVE_COOLDOWN
+        bossStateTimer = WAVE_COOLDOWN_DURATION_SEC
+        bossAnnouncementTitle = "WAVE $completedWave CLEARED"
+        bossAnnouncementSubtitle = "NEXT WAVE IN: 4"
         threatAlert = ThreatAlert(
-            "${currentEmp.name} WAVE $completedWave CLEARED! INCOMING WAVE $nextWave (${waveTotalEnemies} HOSTILES)",
+            "${currentEmp.name} WAVE $completedWave CLEARED! NEXT WAVE IN 4s",
             Color(0xFF00E676),
-            3.0f
+            3.5f
         )
         audioSystem?.playRadioWaveCleared()
         syncMusicContext()
@@ -4982,7 +5353,13 @@ class GameEngine(
             cameraZoom = camera.zoom,
             campaignWave = currentCombatWaveTier(),
             stageWaveLabel = stageWaveLabelFor(currentCombatWaveTier()),
-            isFinalBattle = isFinalBattleActive()
+            isFinalBattle = isFinalBattleActive(),
+            nextWaveCountdownSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
+                kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
+            } else {
+                null
+            },
+            isWaveCooldownActive = (bossEncounterState == BossEncounterState.WAVE_COOLDOWN)
         )
     }
 
@@ -5120,17 +5497,17 @@ class GameEngine(
     }
 
     private fun spawnBarracksDefenders(barracks: EnemyBarracks) {
-        if (barracks.isDestroyed || barracks.defendersSpawned) return
+        if (barracks.isDestroyed || barracks.defendersSpawned || bossEncounterState == BossEncounterState.WAVE_COOLDOWN) return
         barracks.defendersSpawned = true
         val defenders = barracks.defenderTypes
         val waveTier = currentCombatWaveTier()
         val spawnBaseY = maxOf(barracks.pos.y + 8.0f, player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y)
         if (defenders.size >= 2) {
-            spawnSeparatedAirEnemy(defenders[0], barracks.pos.x - 16.0f, spawnBaseY, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5)
-            spawnSeparatedAirEnemy(defenders[1], barracks.pos.x + 16.0f, spawnBaseY + 6.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5)
+            spawnSeparatedAirEnemy(defenders[0], barracks.pos.x - 24.0f, spawnBaseY, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 0, laneAnchorX = -24.0f)
+            spawnSeparatedAirEnemy(defenders[1], barracks.pos.x + 24.0f, spawnBaseY + 14.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 1, laneAnchorX = 24.0f)
         }
         if (defenders.size >= 3 && barracks.index % 2 == 0) {
-            spawnSeparatedAirEnemy(defenders[2], barracks.pos.x, spawnBaseY + 14.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5)
+            spawnSeparatedAirEnemy(defenders[2], barracks.pos.x, spawnBaseY + 24.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 1, laneAnchorX = 0.0f)
         }
     }
 
@@ -5171,7 +5548,7 @@ class GameEngine(
                         2.0f
                     )
                 }
-                if (enemies.size < MAX_ACTIVE_ENEMIES) {
+                if (enemies.size < MAX_ACTIVE_ENEMIES && bossEncounterState == BossEncounterState.NORMAL_WAVE) {
                     val distantY = maxOf(b.pos.y + 12f, player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y)
                     spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, b.pos.x, distantY, alerted = true)
                 }
@@ -5203,13 +5580,14 @@ class GameEngine(
                 h.state = HazardState.DORMANT
             }
 
-            val isEndlessPeacefulPhase = gameMode == GameMode.ENDLESS_SURVIVAL && (
-                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
-                    bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
-                    bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
-                    bossEncounterState == BossEncounterState.NEXT_WAVE
+            val isPeacefulCooldownPhase = bossEncounterState == BossEncounterState.WAVE_COOLDOWN || (
+                gameMode == GameMode.ENDLESS_SURVIVAL && (
+                    bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                        bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
+                        bossEncounterState == BossEncounterState.NEXT_WAVE
+                    )
                 )
-            if (h.state == HazardState.ACTIVE && !isEndlessPeacefulPhase) {
+            if (h.state == HazardState.ACTIVE && !isPeacefulCooldownPhase) {
                 val dist = (Vector3D(h.pos.x, h.pos.y, player.pos.z) - player.pos).length()
                 if (dist < h.radius) {
                     applyPlayerIncomingDamage(rawDamage = h.damage, hitWeight = 1)

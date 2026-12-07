@@ -385,31 +385,31 @@ class ExampleUnitTest {
 
     @Test
     fun `verify four playable helicopter classes have unique specifications and roles`() {
-        // 1. Scout Helicopter: High speed (30 m/s), high agility, light armor (35)
+        // 1. Scout Helicopter: High speed (35 m/s), high agility, light armor (35)
         val scout = com.example.game.model.HelicopterClass.SCOUT
-        assertEquals(30f, scout.baseSpeed, 0.01f)
+        assertEquals(35f, scout.baseSpeed, 0.01f)
         assertEquals(75f, scout.baseHealth, 0.01f)
         assertEquals(35f, scout.baseArmor, 0.01f)
         assertEquals(12, scout.baseRocketCapacity)
 
         // 2. Heavy Gunship: Heavy armor (100), heavy HP (150), large payload (24 rockets)
         val heavy = com.example.game.model.HelicopterClass.HEAVY_GUNSHIP
-        assertEquals(19f, heavy.baseSpeed, 0.01f)
+        assertEquals(23f, heavy.baseSpeed, 0.01f)
         assertEquals(150f, heavy.baseHealth, 0.01f)
         assertEquals(100f, heavy.baseArmor, 0.01f)
         assertEquals(24, heavy.baseRocketCapacity)
         assertEquals(12, heavy.baseMissileCapacity)
 
-        // 3. Stealth Helicopter: Moderate speed (26 m/s), low radar profile
+        // 3. Stealth Helicopter: Moderate speed (30 m/s), low radar profile
         val stealth = com.example.game.model.HelicopterClass.STEALTH
-        assertEquals(26f, stealth.baseSpeed, 0.01f)
+        assertEquals(30f, stealth.baseSpeed, 0.01f)
         assertEquals(90f, stealth.baseHealth, 0.01f)
         assertEquals(50f, stealth.baseArmor, 0.01f)
         assertEquals(16, stealth.baseRocketCapacity)
 
         // 4. Ultimate War Helicopter: Apex predator with plasma weapon capabilities and 120 shield
         val ultimate = com.example.game.model.HelicopterClass.ULTIMATE_WAR
-        assertEquals(28f, ultimate.baseSpeed, 0.01f)
+        assertEquals(33f, ultimate.baseSpeed, 0.01f)
         assertEquals(130f, ultimate.baseHealth, 0.01f)
         assertEquals(85f, ultimate.baseArmor, 0.01f)
         assertEquals(120f, ultimate.baseShield, 0.01f)

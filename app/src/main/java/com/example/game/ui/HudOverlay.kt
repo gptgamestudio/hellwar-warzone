@@ -671,7 +671,42 @@ private fun TopCenterBossHud(
     val announcementTitle = hudState.bossAnnouncementTitle
     val boss = hudState.bossEntity
 
-    if (announcementTitle != null) {
+    if (hudState.isWaveCooldownActive || hudState.bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
+        val countdownSec = hudState.nextWaveCountdownSec ?: 4
+        val titleText = announcementTitle ?: "WAVE CLEAR"
+        val countdownText = "NEXT WAVE IN: $countdownSec"
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = modifier
+                .widthIn(max = 260.dp)
+                .background(Color(0xE00A1420), RoundedCornerShape(10.dp))
+                .border(1.5.dp, HealthGreen, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = if (compactVertical) 5.dp else 8.dp)
+                .testTag("wave_cooldown_banner")
+        ) {
+            Text(
+                text = titleText,
+                color = HealthGreen,
+                fontSize = if (compactVertical) 10.sp else 11.5.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = countdownText,
+                color = AmberWarning,
+                fontSize = if (compactVertical) 11.sp else 13.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("wave_cooldown_countdown_text")
+            )
+        }
+    } else if (announcementTitle != null) {
         val tag = when (hudState.bossEncounterState) {
             BossEncounterState.BOSS_INTRO -> "boss_intro_banner"
             BossEncounterState.BOSS_DEFEATED -> "boss_defeated_banner"

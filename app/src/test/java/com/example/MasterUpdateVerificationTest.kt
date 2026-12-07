@@ -181,6 +181,19 @@ class MasterUpdateVerificationTest {
                 expectedCumKills += expectedWaveCount
                 assertEquals(expectedCumKills, engine.endlessCycleKills)
                 assertEquals(expectedCumKills, engine.endlessTotalRegularKills)
+
+                if (idx < expectedSequence.lastIndex) {
+                    assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
+                    assertEquals(4, engine.hudState.value.nextWaveCountdownSec)
+                    var cooldownGuard = 0
+                    while (engine.bossEncounterState == BossEncounterState.WAVE_COOLDOWN && cooldownGuard < 40) {
+                        fakeNowMs += 150L
+                        engine.player.invulnerableTimer = 1.0f
+                        engine.update(0.15f)
+                        cooldownGuard++
+                    }
+                    assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+                }
             }
 
             assertEquals(100, engine.endlessCycleKills)

@@ -72,8 +72,8 @@ class JoystickAndCameraUnitTest {
 
         val phonePlayerRatio = phonePlayer.screenPos.y / 1080f
         val hdPlayerRatio = hdPlayer.screenPos.y / 720f
-        assertTrue("Phone landscape player Y ratio out of bounds (lowered): $phonePlayerRatio", phonePlayerRatio in 0.74f..0.78f)
-        assertTrue("720p landscape player Y ratio out of bounds (lowered): $hdPlayerRatio", hdPlayerRatio in 0.74f..0.78f)
+        assertTrue("Phone landscape player Y ratio out of bounds (lowered): $phonePlayerRatio", phonePlayerRatio in 0.78f..0.83f)
+        assertTrue("720p landscape player Y ratio out of bounds (lowered): $hdPlayerRatio", hdPlayerRatio in 0.78f..0.83f)
 
         val phoneHorizonRatio = phoneHorizon!!.screenPos.y / 1080f
         val hdHorizonRatio = hdHorizon!!.screenPos.y / 720f

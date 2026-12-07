@@ -201,17 +201,26 @@ class EndlessBossChallengeTest {
         assertTrue("Initial Wave 1 burst must stay compact (was $initialCount)", initialCount in 1..5)
         assertTrue("Must never spawn 10+ or 100 enemies at once", initialCount < 10)
 
-        // Advance to Wave 2 (10 enemies total with maxActive = 8) across the 0.4s wave transition delay to verify 5 -> 8 growth
+        // Advance to Wave 2 (10 enemies total with maxActive = 8) across the unified 4.0s WAVE_COOLDOWN phase
         for (e in engine.enemies) e.health = 0f
         engine.player.invulnerableTimer = 1.0f
         engine.update(0.10f)
+        assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
+        assertEquals(4, engine.hudState.value.nextWaveCountdownSec)
+        assertTrue(engine.hudState.value.isWaveCooldownActive)
+
         var wave2WaitGuard = 0
-        while (engine.enemies.isEmpty() && wave2WaitGuard < 20) {
+        while (engine.bossEncounterState == BossEncounterState.WAVE_COOLDOWN && wave2WaitGuard < 50) {
             engine.player.invulnerableTimer = 1.0f
             engine.update(0.10f)
+            assertTrue(
+                "No enemies may spawn prematurely during 4s WAVE_COOLDOWN",
+                engine.bossEncounterState != BossEncounterState.WAVE_COOLDOWN || engine.enemies.isEmpty()
+            )
             wave2WaitGuard++
         }
         assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
+        assertFalse(engine.hudState.value.isWaveCooldownActive)
         assertEquals(2, engine.currentWave)
         assertEquals(10, engine.waveTotalEnemies)
         val wave2InitialCount = engine.enemies.size
@@ -931,10 +940,21 @@ class EndlessBossChallengeTest {
                     assertEquals(baseKillsBeforeCycle + expectedCycleKills, engine.endlessTotalRegularKills)
 
                     if (expectedCycleKills < 100) {
+                        assertEquals(BossEncounterState.WAVE_COOLDOWN, engine.bossEncounterState)
+                        assertTrue(engine.currentPhaseTimerRemainingSec in 3.6f..4.0f)
+                        assertEquals(4, engine.hudState.value.nextWaveCountdownSec)
+                        assertTrue(engine.enemies.isEmpty())
+                        assertNull("$empire Boss must NOT spawn at $expectedCycleKills/100 kills", engine.activeBoss)
+
+                        var cooldownTicks = 0
+                        while (engine.bossEncounterState == BossEncounterState.WAVE_COOLDOWN && cooldownTicks < 40) {
+                            engine.player.invulnerableTimer = 1.0f
+                            engine.update(0.15f)
+                            cooldownTicks++
+                        }
                         assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
                         assertEquals(expectedWaveNum + 1, engine.currentWave)
                         assertEquals(cycleSequence[seqIdx + 1], engine.waveTotalEnemies)
-                        assertNull("$empire Boss must NOT spawn at $expectedCycleKills/100 kills", engine.activeBoss)
                     } else {
                         assertEquals(100, engine.endlessCycleKills)
                         assertEquals(100, engine.endlessCycleSpawned)

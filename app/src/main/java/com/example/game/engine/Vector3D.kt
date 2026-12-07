@@ -81,17 +81,17 @@ class Camera3D(
     ) {
         val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
 
-        // Smooth aerial camera tracking with wider battlefield follow framing & velocity look-ahead
-        val leadX = (velX * 0.14f).coerceIn(-4.5f, 4.5f)
-        val leadY = (velY * 0.05f).coerceIn(-3.0f, 1.4f)
-        val leadZ = (velZ * 0.16f).coerceIn(-0.8f, 1.0f)
-        val speedZoomZ = (kotlin.math.abs(velY) * 0.03f).coerceIn(0f, 1.0f)
+        // Smooth aerial camera tracking with wider battlefield follow framing & subtle velocity look-ahead
+        val leadX = (velX * 0.12f).coerceIn(-4.0f, 4.0f)
+        val leadY = (velY * 0.03f).coerceIn(-2.0f, 0.9f)
+        val leadZ = (velZ * 0.14f).coerceIn(-0.8f, 0.9f)
+        val speedZoomZ = (kotlin.math.abs(velY) * 0.025f).coerceIn(0f, 0.9f)
         val targetCamX = targetX + leadX
         val targetCamY = targetY + DEFAULT_FOLLOW_Y + leadY
         val targetCamZ = (targetZ + FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ).coerceIn(36.0f, 51.0f)
 
         val smoothX = 1f - kotlin.math.exp(-7.5f * safeDelta)
-        val smoothY = 1f - kotlin.math.exp(-8.0f * safeDelta)
+        val smoothY = 1f - kotlin.math.exp(-8.5f * safeDelta)
         val smoothZ = 1f - kotlin.math.exp(-4.8f * safeDelta)
         val smoothZoom = 1f - kotlin.math.exp(-10.0f * safeDelta)
 
@@ -147,8 +147,8 @@ class Camera3D(
         if (!scale.isFinite()) return null
 
         val projX = (screenWidth / 2f) + (relX * scale)
-        // Position player helicopter cleanly lower on screen so center battle area, enemies, and Big Boss stay clear above it
-        val projY = (screenHeight * 0.768f) - (height * scale)
+        // Position player helicopter comfortably lower on screen (~79% down) for wide upper combat visibility without bottom tail clipping
+        val projY = (screenHeight * 0.780f) - (height * scale)
         if (!projX.isFinite() || !projY.isFinite()) return null
 
         return ProjectedPoint(

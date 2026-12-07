@@ -699,6 +699,32 @@ private fun AuthenticatedGameNavigation(
                 onToggleSoundAndMusic = { enabled ->
                     settingsManager.setSoundAndMusicEnabled(enabled)
                 },
+                hasSavedProgress = (
+                    savedCheckpoint != null ||
+                        savedEndlessCheckpoint != null ||
+                        savedEndlessCheckpoints.isNotEmpty() ||
+                        roadToMillionStageNumber > 1 ||
+                        effectiveEndlessRecord.bestWaveAcrossEmpires > 0 ||
+                        effectiveEndlessRecord.cappedFourEmpireKills > 0 ||
+                        progressionManager.loadHighestAchievedCampaignEmpire(user.uid) != null
+                    ),
+                onNewGame = {
+                    progressionManager.resetForNewGame(user.uid)
+                    savedCheckpoint = null
+                    activeResumeCheckpoint = null
+                    savedEndlessCheckpoint = null
+                    savedEndlessCheckpoints = emptyMap()
+                    activeEndlessResumeCheckpoint = null
+                    localEndlessRecord = progressionManager.loadEndlessRecord(user.uid)
+                    pendingReconnectSession = null
+                    selectedEmpire = EmpireType.DRAGON
+                    activeEndlessSaveEmpire = EmpireType.DRAGON
+                    activeGameMode = GameMode.CAMPAIGN
+                    isRoadToMillionMode = false
+                    progressionTick++
+                    sortieSessionId++
+                    currentScreen = GameScreen.GAMEPLAY
+                },
                 modifier = modifier
             )
         }

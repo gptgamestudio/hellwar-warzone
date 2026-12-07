@@ -29,4 +29,10 @@
     <string name="settings_privacy_policy">PRIVACY POLICY</string>
     <string name="settings_privacy_policy_url">https://gptgamestudio.github.io/hellwar-warzone/privacy.html</string>
     <string name="settings_privacy_policy_error">Open privacy policy in browser: https://gptgamestudio.github.io/hellwar-warzone/privacy.html</string>
+    <string name="menu_new_game">NEW GAME</string>
+    <string name="menu_new_game_subtitle">Reset saved stage &amp; wave progress and start Stage 1</string>
+    <string name="new_game_dialog_title">START NEW GAME?</string>
+    <string name="new_game_dialog_message">Starting a New Game will reset your saved stage, wave checkpoints, and continuation progress and deploy from Stage 1. Continue?</string>
+    <string name="new_game_confirm">START STAGE 1</string>
+    <string name="new_game_cancel">CANCEL</string>
 </resources>
