@@ -268,13 +268,3 @@ data class LeaderboardEntry(
     val isCurrentPlayer: Boolean = false
 )
 
-data class WarOrder(
-    val id: String,
-    val title: String,
-    val empire: EmpireType,
-    val requirement: String,
-    val current: Int,
-    val target: Int,
-    val rewardCredits: Int,
-    val isCompleted: Boolean = false
-)

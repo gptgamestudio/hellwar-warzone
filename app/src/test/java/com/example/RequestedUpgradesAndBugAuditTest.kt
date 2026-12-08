@@ -22,11 +22,8 @@ import com.example.game.engine.Vector3D
 import com.example.game.model.EmpireType
 import com.example.game.model.HelicopterClass
 import com.example.game.network.ActiveFlightSession
-import com.example.game.network.CampaignEmpireProgress
 import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
-import com.example.game.network.GlobalCampaignState
-import com.example.game.network.SortieCheckpoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -101,8 +98,7 @@ class RequestedUpgradesAndBugAuditTest {
                 name = empire.bossName,
                 pos = Vector3D(0f, 44f, 12.2f),
                 health = 12000f,
-                maxHealth = 12000f,
-                isFinalBoss = (empire == EmpireType.HUMAN)
+                maxHealth = 12000f
             )
 
             // Air enemies receive +75% enhancement over base air draw scale
@@ -119,8 +115,7 @@ class RequestedUpgradesAndBugAuditTest {
             // Big Boss receives +50% enhancement over base boss scale (5.25f * 1.50f = 7.875f)
             assertEquals(5.25f * 1.50f, renderer.bossDrawScale(boss), 0.001f)
 
-            val mode = if (idx % 2 == 0) GameMode.CAMPAIGN else GameMode.ENDLESS_SURVIVAL
-            val engine = GameEngine(selectedEmpire = empire, gameMode = mode)
+            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             engine.enemies.clear()
             engine.enemies.add(heli)
             engine.enemies.add(jet)
@@ -140,8 +135,12 @@ class RequestedUpgradesAndBugAuditTest {
 
     @Test
     fun navigationDodgeAttackAndEnemyAiTacticsRemainIntact() {
-        val engine = GameEngine(selectedEmpire = EmpireType.ORC, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.ORC, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.isAutoFiring = false
+        repeat(160) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+        }
         engine.enemies.clear()
 
         // Smooth delta-time navigation in all 4 directions
@@ -187,7 +186,7 @@ class RequestedUpgradesAndBugAuditTest {
         val seenVisualEmpires = mutableListOf<EmpireType>()
 
         for (stageCycle in 0 until 4) {
-            val expectedCharacter = CampaignProgressionManager.STAGE_ORDER[stageCycle]
+            val expectedCharacter = CampaignProgressionManager.EMPIRE_ORDER[stageCycle]
             assertEquals(expectedCharacter, engine.currentEndlessCharacterEmpire())
 
             // Advance past exploration/cooldown until regular wave enemies spawn
@@ -255,95 +254,38 @@ class RequestedUpgradesAndBugAuditTest {
     }
 
     @Test
-    fun offlineDisconnectAndPlayerBreakPreserveAchievedStages_andEnforceContinuationBackOnline() {
+    fun offlineDisconnectAndLegacyCampaignSessionMigrateCleanlyAndEnforceEndlessContinuation() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = CampaignProgressionManager(prefs = prefs)
-        val uid = "pilot_offline_test"
+        val uidLegacy = "pilot_legacy_campaign_migrate"
 
-        // 1. Achieve Stage 3 (ORC) in Campaign with mid-stage checkpoint (35/50 barracks)
-        val orcCheckpoint = SortieCheckpoint(
-            empire = EmpireType.ORC,
-            stageNumber = 3,
-            playerX = 4f,
-            playerY = 180f,
-            hearts = 4,
-            hitsRemainingInHeart = 7,
-            score = 15400,
-            kills = 48,
-            creditsEarned = 1200,
-            destroyedBarracksIds = (1..35).map { "BARRACKS_ORC_$it" }.toSet(),
-            bossSpawned = false,
-            bossDefeated = false,
-            bossHitsRemaining = 1150,
-            hqUnlocked = false,
-            hqHitsRemaining = 1000
-        )
-        manager.saveCheckpoint(uid, orcCheckpoint)
-        manager.saveHighestAchievedCampaignEmpire(uid, EmpireType.ORC)
-        manager.saveActiveFlightSession(
-            uid,
-            ActiveFlightSession(
-                gameMode = GameMode.CAMPAIGN,
-                empire = EmpireType.ORC,
-                stageNumber = 3,
-                isRoadToMillion = false,
-                wasInterruptedInBattle = true
-            )
-        )
+        // 1. Legacy persisted CAMPAIGN ActiveFlightSession must migrate safely into ENDLESS_SURVIVAL without crash or loss
+        val legacyJson = org.json.JSONObject().apply {
+            put("gameMode", "CAMPAIGN")
+            put("empire", EmpireType.ORC.name)
+            put("stageNumber", 3)
+            put("isRoadToMillion", false)
+            put("wasInterruptedInBattle", true)
+            put("updatedAtMs", 1000L)
+        }.toString()
+        prefs.edit().putString("active_flight_session_json_$uidLegacy", legacyJson).commit()
 
-        val interruptedCampaignSession = manager.loadActiveFlightSession(uid)!!
-        assertTrue(interruptedCampaignSession.wasInterruptedInBattle)
-        assertEquals(EmpireType.ORC, manager.loadHighestAchievedCampaignEmpire(uid))
+        val migratedSession = manager.loadActiveFlightSession(uidLegacy)
+        assertNotNull(migratedSession)
+        assertEquals(GameMode.ENDLESS_SURVIVAL, migratedSession!!.gameMode)
+        assertEquals(EmpireType.ORC, migratedSession.empire)
+        assertTrue(migratedSession.wasInterruptedInBattle)
 
-        // Offline / pre-sync connected state (isServerConnected = false): must wait & NEVER downgrade checkpoint
-        val disconnectedState = GlobalCampaignState(isServerConnected = false)
-        assertNull(
-            "Campaign reconnect resolver must wait for server sync instead of regressing to Stage 1",
-            StageContinuationResolver.resolveInterruptedReconnect(
-                uid = uid,
-                session = interruptedCampaignSession,
-                progressionManager = manager,
-                campaignState = disconnectedState,
-                roadToMillionEmpire = EmpireType.DRAGON
-            )
+        val migratedReconnect = StageContinuationResolver.resolveInterruptedReconnect(
+            uid = uidLegacy,
+            session = migratedSession,
+            progressionManager = manager
         )
+        assertNotNull(migratedReconnect)
+        assertEquals(GameMode.ENDLESS_SURVIVAL, migratedReconnect!!.gameMode)
+        assertEquals(EmpireType.ORC, migratedReconnect.targetEmpire)
 
-        // Returning back online: Firestore reports DRAGON & ALIEN HQ destroyed -> Stage 3 ORC unlocked
-        val syncedStage3State = GlobalCampaignState(
-            isServerConnected = true,
-            dragonProgress = CampaignEmpireProgress(EmpireType.DRAGON, 50, 50, true, isHeadquartersDestroyed = true),
-            alienProgress = CampaignEmpireProgress(EmpireType.ALIEN, 50, 50, true, isHeadquartersDestroyed = true),
-            orcProgress = CampaignEmpireProgress(EmpireType.ORC, 35, 50, false, isHeadquartersDestroyed = false)
-        )
-        val reconnectDecision = StageContinuationResolver.resolveInterruptedReconnect(
-            uid = uid,
-            session = interruptedCampaignSession,
-            progressionManager = manager,
-            campaignState = syncedStage3State,
-            roadToMillionEmpire = EmpireType.DRAGON
-        )
-        assertNotNull(reconnectDecision)
-        assertEquals(GameMode.CAMPAIGN, reconnectDecision!!.gameMode)
-        assertEquals(EmpireType.ORC, reconnectDecision.targetEmpire)
-        assertNotNull(reconnectDecision.sortieCheckpoint)
-        assertEquals(35, reconnectDecision.sortieCheckpoint!!.destroyedBarracksIds.size)
-        assertEquals(3, reconnectDecision.sortieCheckpoint!!.stageNumber)
-
-        // Even after player takes a manual break to Menu (wasInterruptedInBattle = false),
-        // resolving Campaign continue still restores exact Stage 3 ORC checkpoint.
-        manager.clearInterruptedFlightFlag(uid)
-        assertFalse(manager.loadActiveFlightSession(uid)!!.wasInterruptedInBattle)
-        assertEquals(
-            EmpireType.ORC,
-            StageContinuationResolver.resolveCampaignContinueEmpire(
-                uid = uid,
-                checkpoint = manager.loadCheckpoint(uid),
-                campaignState = syncedStage3State,
-                progressionManager = manager
-            )
-        )
-
-        // 2. Test Endless (Road to 1,000,000 & 4-Empire Selector) offline drop & enforced continuation
+        // 2. Test Endless Battle 4-Empire checkpoint offline drop & enforced continuation
         val uidEndless = "pilot_endless_offline"
         val alienEndlessCp = EndlessCheckpoint(
             currentWave = 9,
@@ -360,8 +302,7 @@ class RequestedUpgradesAndBugAuditTest {
             waveTotalEnemies = 5,
             totalRegularKills = 62,
             cycleKills = 62,
-            bossesDefeated = 1,
-            isRoadToMillion = true
+            bossesDefeated = 1
         )
         manager.saveEndlessCheckpoint(uidEndless, alienEndlessCp)
         manager.saveActiveFlightSession(
@@ -369,28 +310,30 @@ class RequestedUpgradesAndBugAuditTest {
             ActiveFlightSession(
                 gameMode = GameMode.ENDLESS_SURVIVAL,
                 empire = EmpireType.ALIEN,
-                stageNumber = 2,
-                isRoadToMillion = true,
                 wasInterruptedInBattle = true
             )
         )
 
         val loadedEndlessCp = manager.loadEndlessCheckpoint(uidEndless, EmpireType.ALIEN)
         assertNotNull(loadedEndlessCp)
-        assertTrue("isRoadToMillion must persist through EndlessCheckpoint", loadedEndlessCp!!.isRoadToMillion)
+        assertEquals(9, loadedEndlessCp!!.currentWave)
 
         val endlessReconnect = StageContinuationResolver.resolveInterruptedReconnect(
             uid = uidEndless,
             session = manager.loadActiveFlightSession(uidEndless)!!,
-            progressionManager = manager,
-            campaignState = GlobalCampaignState(isServerConnected = true),
-            roadToMillionEmpire = EmpireType.ALIEN
+            progressionManager = manager
         )
         assertNotNull(endlessReconnect)
         assertEquals(GameMode.ENDLESS_SURVIVAL, endlessReconnect!!.gameMode)
         assertEquals(EmpireType.ALIEN, endlessReconnect.targetEmpire)
-        assertTrue(endlessReconnect.isRoadToMillion)
         assertEquals(9, endlessReconnect.endlessCheckpoint?.currentWave)
         assertEquals(1, endlessReconnect.endlessCheckpoint?.bossesDefeated)
+
+        // Manual break (clearing interrupted flag) preserves Endless checkpoint while cancelling forced auto-resume
+        manager.clearInterruptedFlightFlag(uidEndless)
+        val pausedSession = manager.loadActiveFlightSession(uidEndless)!!
+        assertFalse(pausedSession.wasInterruptedInBattle)
+        assertNull(StageContinuationResolver.resolveInterruptedReconnect(uidEndless, pausedSession, manager))
+        assertNotNull(manager.loadEndlessCheckpoint(uidEndless, EmpireType.ALIEN))
     }
 }

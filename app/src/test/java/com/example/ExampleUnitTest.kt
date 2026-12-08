@@ -9,6 +9,7 @@ import com.example.game.model.EmpireType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -198,12 +199,17 @@ class ExampleUnitTest {
             humanEngine.update(0.1f)
         }
         assertTrue("New chunks must be generated as player advances", humanEngine.furthestGeneratedY > 80f)
-        assertTrue("Decorative structures behind camera should be culled", humanEngine.structures.filter { it.type != com.example.game.engine.StructureType.BARRACKS_FORT && it.type != com.example.game.engine.StructureType.HEADQUARTERS_FORT }.none { it.pos.y < humanEngine.camera.y - 80f })
+        assertTrue("Decorative structures behind camera should be culled", humanEngine.structures.none { it.pos.y < humanEngine.camera.y - 80f })
     }
 
     @Test
     fun `verify environmental hazard warning and damage trigger`() {
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.NORMAL_WAVE.name
+            )
+        )
         val initialHp = engine.player.health
 
         // Place a lava geyser directly on player X,Y coordinates
@@ -264,11 +270,15 @@ class ExampleUnitTest {
     @Test
     fun `verify Dragon Emperor Ignis Rex weak point and phase transitions`() {
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
-        engine.spawnEmpireBoss()
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         val boss = engine.activeBoss
         assertNotNull("Dragon Emperor must be spawned", boss)
         assertEquals(EmpireType.DRAGON, boss!!.empire)
-        assertEquals("Ignis Rex: Dragon Emperor", boss.name)
+        assertEquals("Ignis Rex — The World Burner", boss.name)
         assertNotNull("Dragon must have Dragon Heart Core weak point", boss.weakPoint)
         assertEquals("Dragon Heart Core", boss.weakPoint?.name)
         assertEquals(2.2f, boss.weakPoint?.damageMultiplier ?: 0f, 0.01f)
@@ -305,11 +315,15 @@ class ExampleUnitTest {
     @Test
     fun `verify Alien Overlord Overseer Prime plasma cannons and energy shield`() {
         val engine = GameEngine(selectedEmpire = EmpireType.ALIEN)
-        engine.spawnEmpireBoss()
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         val boss = engine.activeBoss
         assertNotNull("Alien Overlord must be spawned", boss)
         assertEquals(EmpireType.ALIEN, boss!!.empire)
-        assertEquals("Overseer Prime: Alien Mothership", boss.name)
+        assertEquals("Overseer Prime — Mothership Dreadnought", boss.name)
         assertEquals("Alien mothership has 650 energy shield", 650f, boss.maxShield, 0.01f)
         assertEquals(2, boss.subsystems.size)
         assertTrue("Has Port Plasma Cannon", boss.subsystems.any { it.name == "PORT PLASMA CANNON" })
@@ -332,11 +346,15 @@ class ExampleUnitTest {
     @Test
     fun `verify Orc Warlord Gashrak sky fortress and rear boiler exhaust`() {
         val engine = GameEngine(selectedEmpire = EmpireType.ORC)
-        engine.spawnEmpireBoss()
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         val boss = engine.activeBoss
         assertNotNull("Orc Warlord must be spawned", boss)
         assertEquals(EmpireType.ORC, boss!!.empire)
-        assertEquals("Warlord Gashrak: Ironclad Sky Fortress", boss.name)
+        assertEquals("Warlord Gashrak's Sky Fortress", boss.name)
         assertNotNull("Orc zeppelin has rear boiler weak point", boss.weakPoint)
         assertEquals("Boiler Exhaust Vent", boss.weakPoint?.name)
         assertEquals(2.5f, boss.weakPoint?.damageMultiplier ?: 0f, 0.01f)
@@ -350,37 +368,36 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `verify Human Supreme Commander Project Titan destructible pods and victory progression`() {
+    fun `verify Human Supreme Commander Project Titan destructible pods and endless cycle progression`() {
         val engine = GameEngine(selectedEmpire = EmpireType.HUMAN)
-        engine.spawnEmpireBoss()
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         val boss = engine.activeBoss
         assertNotNull("Human Supreme Commander must be spawned", boss)
         assertEquals(EmpireType.HUMAN, boss!!.empire)
-        assertEquals("Project Titan: Supreme Gunship", boss.name)
+        assertEquals("Project Titan — Strategic Fortress Carrier", boss.name)
         assertEquals(3, boss.subsystems.size)
         assertTrue("Has 30mm Rotary Vulcan", boss.subsystems.any { it.name == "30MM ROTARY VULCAN" })
         assertTrue("Has Port Stinger Pod", boss.subsystems.any { it.name == "PORT STINGER POD" })
         assertTrue("Has Starboard Stinger Pod", boss.subsystems.any { it.name == "STARBOARD STINGER POD" })
 
         val initialScore = engine.score
-        val initialCredits = engine.creditsEarned
-        assertFalse(engine.isVictory)
+        assertFalse(engine.isGameOver)
 
-        // Destroy boss
+        // Destroy boss -> triggers Endless BOSS_DEFEATED phase, awards +25,000 pts, and continues endless battle
         boss.health = 50f
         boss.shield = 0f
         boss.bossHitsRemaining = 1
         engine.applyDamageToBoss(100f, boss.pos)
 
-        // Verify boss defeat unlocks final 1000-hit Main HQ siege, then HQ destruction awards Victory
         assertTrue("Boss health reaches 0", boss.health <= 0f)
-        assertTrue("HQ Boss-defeated gate must open", engine.enemyHeadquarters?.isBossDefeated == true)
+        assertEquals("Endless bosses defeated count increments", 1, engine.endlessBossesDefeated)
+        assertEquals(com.example.game.engine.BossEncounterState.BOSS_DEFEATED, engine.bossEncounterState)
         assertEquals("Boss score awarded +25,000 pts", initialScore + 25000, engine.score)
-        assertEquals("Boss credits awarded +5,000 CR", initialCredits + 5000, engine.creditsEarned)
-        assertFalse("Stage victory awaits Main HQ destruction", engine.isVictory)
-
-        engine.destroyHeadquarters()
-        assertTrue("Mission victory awarded once Main HQ is destroyed", engine.isVictory)
+        assertFalse("Endless battle continues without game over", engine.isGameOver)
     }
 
     @Test
@@ -532,90 +549,26 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `verify open world theater 50 enemy barracks generation and distribution`() {
-        for (empire in EmpireType.values()) {
-            val engine = GameEngine(selectedEmpire = empire)
-            assertEquals("Must generate exactly 50 barracks", 50, engine.allBarracks.size)
-
-            val indices = engine.allBarracks.map { it.index }.toSet()
-            assertEquals("Barracks indices must be 1 to 50 unique", 50, indices.size)
-            assertTrue("Indices contain 1", indices.contains(1))
-            assertTrue("Indices contain 50", indices.contains(50))
-
-            // Verify barracks physical structures registered in terrain
-            val barracksStructs = engine.structures.filter { it.type == com.example.game.engine.StructureType.BARRACKS_FORT }
-            assertEquals("All 50 barracks have registered 3D fort structures", 50, barracksStructs.size)
-
-            // Verify barracks are distributed widely across open-world coordinates
-            val minBarracksX = engine.allBarracks.minOf { it.pos.x }
-            val maxBarracksX = engine.allBarracks.maxOf { it.pos.x }
-            assertTrue("Barracks must span wide lateral open-world territory (X span > 200)", (maxBarracksX - minBarracksX) > 200f)
-
-            // Verify Headquarters exists and is initially locked
-            assertNotNull("Empire headquarters must exist", engine.enemyHeadquarters)
-            assertFalse("Headquarters must be locked at mission start", engine.enemyHeadquarters!!.isUnlocked)
-            assertEquals("Barracks destroyed count starts at 0", 0, engine.barracksDestroyedCount)
-        }
-    }
-
-    @Test
-    fun `verify barracks destruction progression credits reward and HQ unlock at 50 barracks`() {
-        val engine = GameEngine(selectedEmpire = EmpireType.HUMAN)
-        val initialCredits = engine.creditsEarned
-        val initialScore = engine.score
-
-        // Destroy barracks 1
-        val firstBarracks = engine.allBarracks[0]
-        assertFalse(firstBarracks.isDestroyed)
-        engine.damageBarracks(firstBarracks, 350f)
-
-        assertTrue("First barracks must be marked destroyed", firstBarracks.isDestroyed)
-        assertEquals(1, engine.barracksDestroyedCount)
-        assertTrue("Credits must be awarded for destroying barracks", engine.creditsEarned > initialCredits)
-        assertTrue("Score must increase", engine.score > initialScore)
-        assertFalse("HQ must remain locked while barracks < 50", engine.enemyHeadquarters!!.isUnlocked)
-
-        // Destroy all remaining barracks up to 49
-        for (i in 1..48) {
-            engine.damageBarracks(engine.allBarracks[i], 350f)
-        }
-        assertEquals(49, engine.barracksDestroyedCount)
-        assertFalse("HQ must still be locked at 49 barracks", engine.enemyHeadquarters!!.isUnlocked)
-
-        // Destroy the 50th barracks
-        val fiftiethBarracks = engine.allBarracks[49]
-        engine.damageBarracks(fiftiethBarracks, 350f)
-        assertEquals(50, engine.barracksDestroyedCount)
-
-        // Verify HQ is unlocked while Boss remains inside until Danger Zone entry
-        assertTrue("Enemy headquarters forcefield must be unlocked when all 50 barracks destroyed", engine.enemyHeadquarters!!.isUnlocked)
-        assertEquals("Boss waits inside Main HQ while player is far from Danger Zone", null, engine.activeBoss)
-
-        val hq = engine.enemyHeadquarters!!
-        engine.player.pos = Vector3D(hq.pos.x, hq.pos.y - 60f, 9.5f)
-        engine.update(0.1f)
-
-        assertNotNull("Supreme Empire Boss must emerge upon entering HQ Danger Zone", engine.activeBoss)
-        assertTrue("Boss spawned flag must be true", engine.bossSpawned)
-    }
-
-    @Test
-    fun `verify headquarters annihilation triggers supreme victory`() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
-        val hq = engine.enemyHeadquarters!!
-        hq.isUnlocked = true
-
-        assertFalse("Game must not be victory at start", engine.isVictory)
-        engine.destroyHeadquarters()
-
-        assertTrue("Headquarters must be destroyed", hq.isDestroyed)
-        assertTrue("Victory state must be achieved upon HQ destruction", engine.isVictory)
-        assertTrue("Victory announcement must be displayed", engine.threatAlert?.message?.contains("SUPREME VICTORY") == true)
-    }
-
-    @Test
     fun `verify open world active enemy troop deployment`() {
         val engine = GameEngine(selectedEmpire = EmpireType.HUMAN)
+        repeat(160) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+        }
+        assertTrue("Wave 1 deploys attack helicopters", engine.enemies.any { it.category == EnemyCategory.ATTACK_HELICOPTER })
+
+        // Wave 7 (Tier 4 Combined Assault) deploys both Attack Helicopters and Fighter Aircraft cleanly
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                currentWave = 7,
+                waveTotalEnemies = 15,
+                bossEncounterState = com.example.game.engine.BossEncounterState.NORMAL_WAVE.name
+            )
+        )
+        repeat(20) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+        }
         assertTrue("Must deploy attack helicopters", engine.enemies.any { it.category == EnemyCategory.ATTACK_HELICOPTER })
         assertTrue("Must deploy fighter aircraft", engine.enemies.any { it.category == EnemyCategory.FIGHTER_AIRCRAFT })
         assertTrue(
@@ -723,8 +676,12 @@ class ExampleUnitTest {
     @Test
     fun `verify long session combat prevents entity and projectile overload`() {
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                bossEncounterState = com.example.game.engine.BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         engine.player.isAutoFiring = true
-        engine.spawnEmpireBoss()
 
         // Simulate 3,600 frames (~60s at 60 FPS) of intense sustained combat
         for (frame in 0 until 3600) {
@@ -812,44 +769,42 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `verify strict sequential stage unlocking without advance stage skip`() {
+    fun `verify all four empires are unlocked and selectable independently in endless mode`() {
         val mgr = com.example.game.network.CampaignProgressionManager(prefs = null)
-        val uid = "pilot_seq"
-
-        assertTrue("Stage 1 DRAGON unlocked initially", mgr.isStageUnlocked(EmpireType.DRAGON, null, uid))
-        assertFalse("Stage 2 ALIEN locked initially", mgr.isStageUnlocked(EmpireType.ALIEN, null, uid))
-        assertFalse("Stage 3 ORC locked initially", mgr.isStageUnlocked(EmpireType.ORC, null, uid))
-        assertFalse("Stage 4 HUMAN locked initially", mgr.isStageUnlocked(EmpireType.HUMAN, null, uid))
-
-        mgr.markStageCompleted(uid, EmpireType.DRAGON)
-        assertTrue("Stage 2 ALIEN unlocked after clearing Stage 1", mgr.isStageUnlocked(EmpireType.ALIEN, null, uid))
-        assertFalse("Stage 3 ORC remains locked", mgr.isStageUnlocked(EmpireType.ORC, null, uid))
+        assertEquals(4, com.example.game.network.CampaignProgressionManager.EMPIRE_ORDER.size)
+        for (empire in EmpireType.entries) {
+            val engine = GameEngine(selectedEmpire = empire)
+            assertEquals(com.example.game.engine.GameMode.ENDLESS_SURVIVAL, engine.gameMode)
+            assertEquals(empire, engine.selectedEmpire)
+            assertNull(mgr.loadEndlessCheckpoint("pilot_seq", empire))
+        }
     }
 
     @Test
-    fun `verify sortie checkpoint export restore and 100-100-1000 hit targets with flare and overdrive`() {
+    fun `verify endless checkpoint export restore with flare and overdrive`() {
         val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
-
-        // Verify Barracks = 100 hits max, HQ = 1000 hits max
-        val b0 = engine.allBarracks[0]
-        assertEquals(100, b0.hitsRemaining)
-        assertEquals(1000, engine.enemyHeadquarters!!.hitsRemaining)
-
-        // Destroy 3 barracks cleanly
-        engine.damageBarracks(engine.allBarracks[0], 100f)
-        engine.damageBarracks(engine.allBarracks[1], 100f)
-        engine.damageBarracks(engine.allBarracks[2], 100f)
-        engine.player.pos = Vector3D(14f, 180f, 9.5f)
+        engine.restoreFromEndlessCheckpoint(
+            engine.exportEndlessCheckpoint().copy(
+                currentWave = 3,
+                wavesCompleted = 2,
+                playerX = 14f,
+                playerY = 180f,
+                totalRegularKills = 27,
+                cycleKills = 27,
+                bossEncounterState = com.example.game.engine.BossEncounterState.NORMAL_WAVE.name
+            )
+        )
         repeat(15) {
             engine.player.invulnerableTimer = 0f
             engine.applyPlayerHit(1)
         } // drops from 5/10 to 4/5 hearts, 5 hits left
-        val cp = engine.exportCheckpoint()
+        val cp = engine.exportEndlessCheckpoint()
 
-        // Restore into a fresh engine instance (simulating Dashboard -> CONTINUE STAGE)
+        // Restore into a fresh engine instance (simulating Menu/Theater -> RESUME)
         val resumedEngine = GameEngine(selectedEmpire = EmpireType.DRAGON)
-        resumedEngine.restoreFromCheckpoint(cp)
-        assertEquals(3, resumedEngine.barracksDestroyedCount)
+        resumedEngine.restoreFromEndlessCheckpoint(cp)
+        assertEquals(3, resumedEngine.currentWave)
+        assertEquals(27, resumedEngine.endlessTotalRegularKills)
         assertEquals(14f, resumedEngine.player.pos.x, 0.01f)
         assertEquals(180f, resumedEngine.player.pos.y, 0.01f)
         assertEquals(4, resumedEngine.player.hearts)
@@ -918,54 +873,7 @@ class ExampleUnitTest {
         assertTrue(next.unlockedHelicopters.contains(com.example.game.model.HelicopterClass.HEAVY_GUNSHIP.id))
     }
 
-    @Test
-    fun `verify locked headquarters cannot be falsely destroyed before unlocking`() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON)
-        val hq = engine.enemyHeadquarters!!
-        assertFalse("HQ starts locked", hq.isUnlocked)
 
-        engine.destroyHeadquarters()
-
-        assertFalse("Locked HQ must remain intact", hq.isDestroyed)
-        assertFalse("Victory must remain false when HQ is locked", engine.isVictory)
-    }
-
-    @Test
-    fun `verify live server stage status strictly overrides local completion cache`() {
-        val mgr = com.example.game.network.CampaignProgressionManager(prefs = null)
-        val uid = "pilot_live_strict"
-        mgr.markStageCompleted(uid, EmpireType.DRAGON)
-
-        val liveFalseState = com.example.game.network.GlobalCampaignState(
-            dragonProgress = com.example.game.network.CampaignEmpireProgress(
-                empire = EmpireType.DRAGON,
-                destroyedCount = 12,
-                isHeadquartersUnlocked = false,
-                isHeadquartersDestroyed = false
-            ),
-            isServerConnected = true
-        )
-        assertFalse(
-            "Connected server false must remain false even if local cache had true",
-            mgr.isStageCompleted(EmpireType.DRAGON, liveFalseState, uid)
-        )
-        assertFalse(
-            "Stage 2 must remain locked when live server reports Stage 1 HQ intact",
-            mgr.isStageUnlocked(EmpireType.ALIEN, liveFalseState, uid)
-        )
-
-        val liveTrueState = liveFalseState.copy(
-            dragonProgress = liveFalseState.dragonProgress.copy(
-                destroyedCount = 50,
-                isHeadquartersUnlocked = true,
-                isHeadquartersDestroyed = true
-            )
-        )
-        assertTrue(
-            "Connected server true must unlock next stage",
-            mgr.isStageUnlocked(EmpireType.ALIEN, liveTrueState, uid)
-        )
-    }
 
     @Test
     fun `verify shield and armor mitigation protects hearts under incoming damage`() {

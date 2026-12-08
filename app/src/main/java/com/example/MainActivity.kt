@@ -55,13 +55,10 @@ import com.example.game.network.NetworkMonitor
 import com.example.game.network.OnlineStatus
 import com.example.game.network.PreparedRewardSession
 import com.example.game.network.RewardedSettlementOutcome
-import com.example.game.network.SortieCheckpoint
 import com.example.game.network.WarNetCampaignService
 import com.example.game.network.attemptAutoSignIn
 import com.example.game.network.authStateFlow
 import com.example.game.network.signOutFromGoogle
-import com.example.game.ui.CampaignScreen
-import com.example.game.ui.CommandScreen
 import com.example.game.ui.ConnectionGateScreen
 import com.example.game.ui.EndlessTheaterScreen
 import com.example.game.ui.GamePlayScreen
@@ -80,9 +77,7 @@ enum class GameScreen {
     MAIN_MENU,
     ENDLESS_SELECT,
     GAMEPLAY,
-    CAMPAIGN,
     GARAGE,
-    COMMAND,
     LEADERBOARD,
     SETTINGS
 }
@@ -326,22 +321,15 @@ private fun AuthenticatedGameNavigation(
     }
 
     var currentScreen by rememberSaveable(user.uid) { mutableStateOf(GameScreen.MAIN_MENU) }
-    var activeGameMode by rememberSaveable(user.uid) { mutableStateOf(GameMode.CAMPAIGN) }
-    var isRoadToMillionMode by rememberSaveable(user.uid) { mutableStateOf(false) }
     var garageInitialTab by rememberSaveable(user.uid) { mutableIntStateOf(0) }
     var progressionTick by remember { mutableIntStateOf(0) }
-    val highestUnlockedEmpire = remember(campaignState, progressionTick, user.uid) {
-        progressionManager.getHighestUnlockedEmpire(campaignState, user.uid)
-    }
     val initialStickyEmpire = remember(user.uid) {
-        progressionManager.loadHighestAchievedCampaignEmpire(user.uid)
+        progressionManager.loadLastEndlessEmpire(user.uid)
             ?: progressionManager.loadActiveFlightSession(user.uid)?.empire
-            ?: highestUnlockedEmpire
+            ?: EmpireType.DRAGON
     }
     var selectedEmpire by rememberSaveable(user.uid) { mutableStateOf(initialStickyEmpire) }
-    var activeEndlessSaveEmpire by rememberSaveable(user.uid) { mutableStateOf(EmpireType.DRAGON) }
-    var savedCheckpoint by remember(user.uid) { mutableStateOf(progressionManager.loadCheckpoint(user.uid)) }
-    var activeResumeCheckpoint by remember(user.uid) { mutableStateOf<SortieCheckpoint?>(null) }
+    var activeEndlessSaveEmpire by rememberSaveable(user.uid) { mutableStateOf(initialStickyEmpire) }
     var savedEndlessCheckpoints by remember(user.uid) { mutableStateOf(progressionManager.loadAllEndlessCheckpoints(user.uid)) }
     var savedEndlessCheckpoint by remember(user.uid) { mutableStateOf(progressionManager.loadEndlessCheckpoint(user.uid)) }
     var activeEndlessResumeCheckpoint by remember(user.uid) { mutableStateOf<EndlessCheckpoint?>(null) }
@@ -353,18 +341,6 @@ private fun AuthenticatedGameNavigation(
         mutableStateOf(
             progressionManager.loadActiveFlightSession(user.uid)?.takeIf { it.wasInterruptedInBattle }
         )
-    }
-
-    // Persist highest confirmed Campaign stage once server state connects so offline drops never reset it
-    LaunchedEffect(campaignState.isServerConnected, highestUnlockedEmpire, user.uid) {
-        if (campaignState.isServerConnected) {
-            progressionManager.saveHighestAchievedCampaignEmpire(user.uid, highestUnlockedEmpire)
-            val currentIdx = CampaignProgressionManager.STAGE_ORDER.indexOf(selectedEmpire)
-            val unlockedIdx = CampaignProgressionManager.STAGE_ORDER.indexOf(highestUnlockedEmpire)
-            if (currentScreen != GameScreen.GAMEPLAY && unlockedIdx > currentIdx) {
-                selectedEmpire = highestUnlockedEmpire
-            }
-        }
     }
 
     LaunchedEffect(currentScreen) {
@@ -386,7 +362,7 @@ private fun AuthenticatedGameNavigation(
                 )
             }
         }
-        val cappedFourEmpireKills = EmpireType.entries.sumOf { mergedEmpires.getValue(it).cappedChallengeKills }
+        val uncappedFourEmpireKills = EmpireType.entries.sumOf { mergedEmpires.getValue(it).regularKills.coerceAtLeast(0) }
         val totalBosses = EmpireType.entries.sumOf { mergedEmpires.getValue(it).bossesDefeated }
         EndlessSurvivalRecord(
             highestWave = maxOf(
@@ -404,15 +380,11 @@ private fun AuthenticatedGameNavigation(
                 cloudUiState.endlessStats.totalWavesCompleted,
                 mergedEmpires.values.sumOf { it.totalWavesCompleted }
             ),
-            totalRegularKills = cappedFourEmpireKills,
+            totalRegularKills = uncappedFourEmpireKills,
             totalBossesDefeated = totalBosses,
             empireProgress = mergedEmpires
         )
     }
-    val roadToMillionEmpire = remember(effectiveEndlessRecord, progressionTick, user.uid) {
-        progressionManager.getHighestUnlockedRoadToMillionEmpire(effectiveEndlessRecord)
-    }
-    val roadToMillionStageNumber = progressionManager.getStageNumber(roadToMillionEmpire)
 
     val effectiveHangarState = remember(cloudUiState, localHangarCache) {
         if (cloudUiState.isLoadedFromCloud || cloudUiState.isLocalFallbackActive) {
@@ -450,19 +422,16 @@ private fun AuthenticatedGameNavigation(
     }
 
     val refreshProgression: () -> Unit = {
-        savedCheckpoint = progressionManager.loadCheckpoint(user.uid)
         savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
         savedEndlessCheckpoint = progressionManager.loadEndlessCheckpoint(user.uid)
         localEndlessRecord = progressionManager.loadEndlessRecord(user.uid)
         progressionTick++
     }
 
-    // Enforce continuing the exact stage where the player helicopter left off upon returning online
+    // Enforce continuing the exact Endless empire & wave checkpoint where the player left off upon returning online
     LaunchedEffect(
         pendingReconnectSession,
         onlineStatus,
-        campaignState.isServerConnected,
-        roadToMillionEmpire,
         user.uid
     ) {
         val interrupted = pendingReconnectSession ?: return@LaunchedEffect
@@ -471,22 +440,12 @@ private fun AuthenticatedGameNavigation(
         val resolution = StageContinuationResolver.resolveInterruptedReconnect(
             uid = user.uid,
             session = interrupted,
-            progressionManager = progressionManager,
-            campaignState = campaignState,
-            roadToMillionEmpire = roadToMillionEmpire
+            progressionManager = progressionManager
         ) ?: return@LaunchedEffect
 
-        activeGameMode = resolution.gameMode
-        isRoadToMillionMode = resolution.isRoadToMillion
         selectedEmpire = resolution.targetEmpire
-        if (resolution.gameMode == GameMode.ENDLESS_SURVIVAL) {
-            activeEndlessSaveEmpire = resolution.targetEmpire
-            activeResumeCheckpoint = null
-            activeEndlessResumeCheckpoint = resolution.endlessCheckpoint
-        } else {
-            activeEndlessResumeCheckpoint = null
-            activeResumeCheckpoint = resolution.sortieCheckpoint
-        }
+        activeEndlessSaveEmpire = resolution.targetEmpire
+        activeEndlessResumeCheckpoint = resolution.endlessCheckpoint
         pendingReconnectSession = null
         sortieSessionId++
         currentScreen = GameScreen.GAMEPLAY
@@ -614,68 +573,30 @@ private fun AuthenticatedGameNavigation(
         GameScreen.MAIN_MENU -> {
             MainMenuScreen(
                 profile = syncedProfile,
-                resumeCheckpoint = savedCheckpoint,
-                highestUnlockedEmpire = roadToMillionEmpire,
-                highestStageNumber = roadToMillionStageNumber,
-                endlessResumeCheckpoint = savedEndlessCheckpoint,
-                endlessRecord = effectiveEndlessRecord,
-                onContinueEndless = {
-                    val endlessCp = progressionManager.loadEndlessCheckpoint(user.uid)
-                    val targetEmpire = endlessCp?.activeEmpire ?: roadToMillionEmpire
-                    activeGameMode = GameMode.ENDLESS_SURVIVAL
-                    isRoadToMillionMode = endlessCp?.isRoadToMillion ?: false
-                    selectedEmpire = targetEmpire
-                    activeEndlessSaveEmpire = targetEmpire
-                    activeResumeCheckpoint = null
+                selectedEmpire = selectedEmpire,
+                onSelectEmpire = { empire -> selectedEmpire = empire },
+                onDeployEndless = { empire ->
+                    val endlessCp = progressionManager.loadEndlessCheckpoint(user.uid, empire)
+                    selectedEmpire = empire
+                    activeEndlessSaveEmpire = empire
                     activeEndlessResumeCheckpoint = endlessCp
                     pendingReconnectSession = null
                     sortieSessionId++
                     currentScreen = GameScreen.GAMEPLAY
                 },
-                onContinueSortie = {
-                    coroutineScope.launch {
-                        val effectiveState = if (campaignState.isServerConnected) {
-                            campaignState
-                        } else {
-                            campaignService.syncFromCloud(displayCallsign).getOrNull() ?: campaignState
-                        }
-                        val cp = progressionManager.loadCheckpoint(user.uid)
-                        val resolvedEmpire = StageContinuationResolver.resolveCampaignContinueEmpire(
-                            uid = user.uid,
-                            checkpoint = cp,
-                            campaignState = effectiveState,
-                            progressionManager = progressionManager
-                        )
-                        activeGameMode = GameMode.CAMPAIGN
-                        isRoadToMillionMode = false
-                        activeEndlessResumeCheckpoint = null
-                        selectedEmpire = resolvedEmpire
-                        activeResumeCheckpoint = if (cp != null && cp.empire == resolvedEmpire) cp else null
-                        pendingReconnectSession = null
-                        sortieSessionId++
-                        currentScreen = GameScreen.GAMEPLAY
-                    }
-                },
-                onPlayWar = {
-                    val savedSession = progressionManager.loadActiveFlightSession(user.uid)
-                        ?.takeIf { it.gameMode == GameMode.ENDLESS_SURVIVAL && it.isRoadToMillion }
-                    val targetEmpire = StageContinuationResolver.higherStage(
-                        roadToMillionEmpire,
-                        savedSession?.empire,
-                        progressionManager
-                    )
-                    val roadCp = progressionManager.loadEndlessCheckpoint(user.uid, targetEmpire)
-                    activeGameMode = GameMode.ENDLESS_SURVIVAL
-                    isRoadToMillionMode = true
+                endlessResumeCheckpoint = savedEndlessCheckpoint,
+                checkpointsByEmpire = savedEndlessCheckpoints,
+                endlessRecord = effectiveEndlessRecord,
+                onContinueEndless = {
+                    val endlessCp = progressionManager.loadEndlessCheckpoint(user.uid)
+                    val targetEmpire = endlessCp?.activeEmpire ?: selectedEmpire
                     selectedEmpire = targetEmpire
                     activeEndlessSaveEmpire = targetEmpire
-                    activeResumeCheckpoint = null
-                    activeEndlessResumeCheckpoint = roadCp
+                    activeEndlessResumeCheckpoint = endlessCp
                     pendingReconnectSession = null
                     sortieSessionId++
                     currentScreen = GameScreen.GAMEPLAY
                 },
-                onEmpireCampaign = { currentScreen = GameScreen.CAMPAIGN },
                 onEndlessBattle = {
                     savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
                     currentScreen = GameScreen.ENDLESS_SELECT
@@ -688,7 +609,6 @@ private fun AuthenticatedGameNavigation(
                     garageInitialTab = 1
                     currentScreen = GameScreen.GARAGE
                 },
-                onWarCommand = { currentScreen = GameScreen.COMMAND },
                 onLeaderboard = { currentScreen = GameScreen.LEADERBOARD },
                 onSettings = { currentScreen = GameScreen.SETTINGS },
                 onWatchSupplyAd = {
@@ -698,32 +618,6 @@ private fun AuthenticatedGameNavigation(
                 soundAndMusicEnabled = tacticalSettings.soundAndMusicEnabled,
                 onToggleSoundAndMusic = { enabled ->
                     settingsManager.setSoundAndMusicEnabled(enabled)
-                },
-                hasSavedProgress = (
-                    savedCheckpoint != null ||
-                        savedEndlessCheckpoint != null ||
-                        savedEndlessCheckpoints.isNotEmpty() ||
-                        roadToMillionStageNumber > 1 ||
-                        effectiveEndlessRecord.bestWaveAcrossEmpires > 0 ||
-                        effectiveEndlessRecord.cappedFourEmpireKills > 0 ||
-                        progressionManager.loadHighestAchievedCampaignEmpire(user.uid) != null
-                    ),
-                onNewGame = {
-                    progressionManager.resetForNewGame(user.uid)
-                    savedCheckpoint = null
-                    activeResumeCheckpoint = null
-                    savedEndlessCheckpoint = null
-                    savedEndlessCheckpoints = emptyMap()
-                    activeEndlessResumeCheckpoint = null
-                    localEndlessRecord = progressionManager.loadEndlessRecord(user.uid)
-                    pendingReconnectSession = null
-                    selectedEmpire = EmpireType.DRAGON
-                    activeEndlessSaveEmpire = EmpireType.DRAGON
-                    activeGameMode = GameMode.CAMPAIGN
-                    isRoadToMillionMode = false
-                    progressionTick++
-                    sortieSessionId++
-                    currentScreen = GameScreen.GAMEPLAY
                 },
                 modifier = modifier
             )
@@ -735,22 +629,16 @@ private fun AuthenticatedGameNavigation(
                 endlessRecord = effectiveEndlessRecord,
                 checkpointsByEmpire = savedEndlessCheckpoints,
                 onDeployEmpire = { empire ->
-                    activeGameMode = GameMode.ENDLESS_SURVIVAL
-                    isRoadToMillionMode = false
                     selectedEmpire = empire
                     activeEndlessSaveEmpire = empire
-                    activeResumeCheckpoint = null
                     activeEndlessResumeCheckpoint = null
                     sortieSessionId++
                     currentScreen = GameScreen.GAMEPLAY
                 },
                 onResumeEmpire = { empire ->
                     val endlessCp = progressionManager.loadEndlessCheckpoint(user.uid, empire)
-                    activeGameMode = GameMode.ENDLESS_SURVIVAL
-                    isRoadToMillionMode = false
                     selectedEmpire = empire
                     activeEndlessSaveEmpire = empire
-                    activeResumeCheckpoint = null
                     activeEndlessResumeCheckpoint = endlessCp
                     sortieSessionId++
                     currentScreen = GameScreen.GAMEPLAY
@@ -761,42 +649,16 @@ private fun AuthenticatedGameNavigation(
         }
 
         GameScreen.GAMEPLAY -> {
-            key(activeGameMode, selectedEmpire, sortieSessionId) {
+            key(selectedEmpire, sortieSessionId) {
                 GamePlayScreen(
                     selectedEmpire = selectedEmpire,
                     profile = syncedProfile,
-                    resumeCheckpoint = activeResumeCheckpoint,
                     adContinueQuota = adContinueQuota,
-                    onSaveCheckpoint = { cp ->
-                        progressionManager.saveCheckpoint(user.uid, cp)
-                        savedCheckpoint = cp
-                    },
-                    onClearCheckpoint = {
-                        progressionManager.clearCheckpoint(user.uid)
-                        savedCheckpoint = null
-                    },
                     onWatchAdContinue = triggerRewardedContinueAd,
-                    onStageCompleted = { clearedEmpire ->
-                        progressionManager.markStageCompleted(user.uid, clearedEmpire)
-                        refreshProgression()
-                    },
-                    onAutoDeployNextStage = { nextEmpire ->
-                        progressionManager.markStageCompleted(user.uid, selectedEmpire)
-                        progressionManager.clearCheckpoint(user.uid)
-                        savedCheckpoint = null
-                        activeResumeCheckpoint = null
-                        selectedEmpire = nextEmpire
-                        sortieSessionId++
-                        refreshProgression()
-                    },
-                    onClaimDebriefAdBonus = { onGranted, onStatus ->
-                        triggerRewardedSupplyDrop(onGranted, onStatus)
-                    },
                     onReturnToMenu = {
                         refreshProgression()
                         currentScreen = GameScreen.MAIN_MENU
                     },
-                    gameMode = activeGameMode,
                     resumeEndlessCheckpoint = activeEndlessResumeCheckpoint,
                     initialEndlessRecord = effectiveEndlessRecord,
                     onSaveEndlessCheckpoint = { endlessCp ->
@@ -849,64 +711,13 @@ private fun AuthenticatedGameNavigation(
                         }
                         res
                     },
-                    isRoadToMillionMode = isRoadToMillionMode,
-                    onRoadEmpireCompleted = { event ->
-                        progressionManager.clearEndlessCheckpoint(user.uid, event.completedEmpire)
-                        localEndlessRecord = progressionManager.saveEmpireEndlessRecord(
-                            uid = user.uid,
-                            empire = event.completedEmpire,
-                            highestWaveReached = event.highestWave,
-                            survivalScore = event.bestScore,
-                            completedWavesCount = event.wavesCompleted,
-                            totalRegularKills = event.regularKills,
-                            cycleKills = event.cycleKills,
-                            totalBossesDefeated = event.bossesDefeated
-                        )
-                        if (event.nextEmpire != null) {
-                            activeEndlessSaveEmpire = event.nextEmpire
-                        }
-                        savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
-                        savedEndlessCheckpoint = progressionManager.loadEndlessCheckpoint(user.uid)
-                        progressionTick++
-                    },
-                    roadNextEmpireSeedProvider = { candidate ->
-                        val latestLocal = progressionManager.loadEndlessRecord(user.uid)
-                        val mergedByEmp = EmpireType.entries.associateWith { emp ->
-                            val loc = latestLocal.progressFor(emp)
-                            val cld = cloudUiState.endlessStats.empireStats[emp]
-                            if (cld == null) {
-                                loc
-                            } else {
-                                loc.copy(
-                                    regularKills = maxOf(loc.regularKills, cld.totalKills),
-                                    highestWave = maxOf(loc.highestWave, cld.highestWave),
-                                    bestSurvivalScore = maxOf(loc.bestSurvivalScore, cld.bestSurvivalScore),
-                                    totalWavesCompleted = maxOf(loc.totalWavesCompleted, cld.totalWavesCompleted)
-                                )
-                            }
-                        }
-                        val candProg = mergedByEmp.getValue(candidate)
-                        val otherCapped = EmpireType.entries
-                            .filter { it != candidate }
-                            .sumOf { mergedByEmp.getValue(it).cappedChallengeKills }
-                        com.example.game.engine.RoadEmpireSeed(
-                            regularKills = candProg.regularKills,
-                            cycleKills = candProg.cycleKills,
-                            bossesDefeated = candProg.bossesDefeated,
-                            otherEmpiresCappedKills = otherCapped
-                        )
-                    },
                     onFlightInterruptedChanged = { interrupted ->
                         if (interrupted) {
                             progressionManager.saveActiveFlightSession(
                                 user.uid,
                                 ActiveFlightSession(
-                                    gameMode = activeGameMode,
-                                    empire = if (activeGameMode == GameMode.ENDLESS_SURVIVAL) activeEndlessSaveEmpire else selectedEmpire,
-                                    stageNumber = progressionManager.getStageNumber(
-                                        if (activeGameMode == GameMode.ENDLESS_SURVIVAL) activeEndlessSaveEmpire else selectedEmpire
-                                    ),
-                                    isRoadToMillion = isRoadToMillionMode,
+                                    gameMode = GameMode.ENDLESS_SURVIVAL,
+                                    empire = activeEndlessSaveEmpire,
                                     wasInterruptedInBattle = true
                                 )
                             )
@@ -914,17 +725,12 @@ private fun AuthenticatedGameNavigation(
                             progressionManager.clearInterruptedFlightFlag(user.uid)
                         }
                     },
-                    onStageLeftOffUpdated = { mode, empire, isRoad ->
-                        if (mode == GameMode.CAMPAIGN) {
-                            progressionManager.saveHighestAchievedCampaignEmpire(user.uid, empire)
-                        }
+                    onStageLeftOffUpdated = { empire ->
                         progressionManager.saveActiveFlightSession(
                             user.uid,
                             ActiveFlightSession(
-                                gameMode = mode,
+                                gameMode = GameMode.ENDLESS_SURVIVAL,
                                 empire = empire,
-                                stageNumber = progressionManager.getStageNumber(empire),
-                                isRoadToMillion = isRoad,
                                 wasInterruptedInBattle = true
                             )
                         )
@@ -932,32 +738,6 @@ private fun AuthenticatedGameNavigation(
                     modifier = modifier
                 )
             }
-        }
-
-        GameScreen.CAMPAIGN -> {
-            BackHandler { currentScreen = GameScreen.MAIN_MENU }
-            CampaignScreen(
-                currentEmpire = highestUnlockedEmpire,
-                uid = user.uid,
-                resumeCheckpoint = savedCheckpoint,
-                onSelectEmpire = { selectedEmpire = it },
-                onDeploy = { empire ->
-                    val cp = progressionManager.loadCheckpoint(user.uid)
-                    val targetEmpire = cp?.empire ?: empire
-                    if (progressionManager.isStageUnlocked(targetEmpire, campaignState, user.uid)) {
-                        activeGameMode = GameMode.CAMPAIGN
-                        isRoadToMillionMode = false
-                        selectedEmpire = targetEmpire
-                        activeResumeCheckpoint = if (cp != null && cp.empire == targetEmpire) cp else null
-                        activeEndlessResumeCheckpoint = null
-                        pendingReconnectSession = null
-                        sortieSessionId++
-                        currentScreen = GameScreen.GAMEPLAY
-                    }
-                },
-                onBack = { currentScreen = GameScreen.MAIN_MENU },
-                modifier = modifier
-            )
         }
 
         GameScreen.GARAGE -> {
@@ -1031,20 +811,12 @@ private fun AuthenticatedGameNavigation(
             )
         }
 
-        GameScreen.COMMAND -> {
-            BackHandler { currentScreen = GameScreen.MAIN_MENU }
-            CommandScreen(
-                campaignState = campaignState,
-                onBack = { currentScreen = GameScreen.MAIN_MENU },
-                modifier = modifier
-            )
-        }
-
         GameScreen.LEADERBOARD -> {
             BackHandler { currentScreen = GameScreen.MAIN_MENU }
             LeaderboardScreen(
                 profile = syncedProfile,
                 campaignState = campaignState,
+                endlessRecord = effectiveEndlessRecord,
                 onBack = { currentScreen = GameScreen.MAIN_MENU },
                 modifier = modifier
             )
@@ -1067,84 +839,26 @@ private fun AuthenticatedGameNavigation(
 }
 
 internal data class ReconnectContinuationDecision(
-    val gameMode: GameMode,
+    val gameMode: GameMode = GameMode.ENDLESS_SURVIVAL,
     val targetEmpire: EmpireType,
-    val isRoadToMillion: Boolean,
-    val sortieCheckpoint: SortieCheckpoint? = null,
     val endlessCheckpoint: EndlessCheckpoint? = null
 )
 
 internal object StageContinuationResolver {
 
-    fun higherStage(
-        a: EmpireType,
-        b: EmpireType?,
-        @Suppress("UNUSED_PARAMETER") progressionManager: CampaignProgressionManager
-    ): EmpireType {
-        if (b == null) return a
-        val idxA = CampaignProgressionManager.STAGE_ORDER.indexOf(a)
-        val idxB = CampaignProgressionManager.STAGE_ORDER.indexOf(b)
-        return if (idxB > idxA) b else a
-    }
-
-    fun resolveCampaignContinueEmpire(
-        uid: String,
-        checkpoint: SortieCheckpoint?,
-        campaignState: GlobalCampaignState,
-        progressionManager: CampaignProgressionManager
-    ): EmpireType {
-        val highestSynced = progressionManager.getHighestUnlockedEmpire(campaignState, uid)
-        if (checkpoint != null && progressionManager.isStageUnlocked(checkpoint.empire, campaignState, uid)) {
-            return checkpoint.empire
-        }
-        val sticky = progressionManager.loadHighestAchievedCampaignEmpire(uid)
-        if (sticky != null && progressionManager.isStageUnlocked(sticky, campaignState, uid)) {
-            return higherStage(highestSynced, sticky, progressionManager)
-        }
-        return highestSynced
-    }
-
     fun resolveInterruptedReconnect(
         uid: String,
         session: ActiveFlightSession,
-        progressionManager: CampaignProgressionManager,
-        campaignState: GlobalCampaignState,
-        roadToMillionEmpire: EmpireType
+        progressionManager: CampaignProgressionManager
     ): ReconnectContinuationDecision? {
         if (!session.wasInterruptedInBattle) return null
-        return if (session.gameMode == GameMode.ENDLESS_SURVIVAL) {
-            val exactEmpire = if (session.isRoadToMillion) {
-                higherStage(roadToMillionEmpire, session.empire, progressionManager)
-            } else {
-                session.empire
-            }
-            val cp = progressionManager.loadEndlessCheckpoint(uid, exactEmpire)
-                ?: progressionManager.loadEndlessCheckpoint(uid, session.empire)
-            val finalEmpire = cp?.activeEmpire ?: exactEmpire
-            val finalRoad = cp?.isRoadToMillion ?: session.isRoadToMillion
-            ReconnectContinuationDecision(
-                gameMode = GameMode.ENDLESS_SURVIVAL,
-                targetEmpire = finalEmpire,
-                isRoadToMillion = finalRoad,
-                endlessCheckpoint = cp
-            )
-        } else {
-            // Campaign mode must wait for Firestore sync so 50-barracks & HQ completion state are never wiped
-            if (!campaignState.isServerConnected) return null
-            val cp = progressionManager.loadCheckpoint(uid)
-            val highestUnlocked = progressionManager.getHighestUnlockedEmpire(campaignState, uid)
-            val targetEmpire = when {
-                cp != null && progressionManager.isStageUnlocked(cp.empire, campaignState, uid) -> cp.empire
-                progressionManager.isStageUnlocked(session.empire, campaignState, uid) -> session.empire
-                else -> highestUnlocked
-            }
-            val validCp = if (cp != null && cp.empire == targetEmpire) cp else null
-            ReconnectContinuationDecision(
-                gameMode = GameMode.CAMPAIGN,
-                targetEmpire = targetEmpire,
-                isRoadToMillion = false,
-                sortieCheckpoint = validCp
-            )
-        }
+        val cp = progressionManager.loadEndlessCheckpoint(uid, session.empire)
+            ?: progressionManager.loadEndlessCheckpoint(uid)
+        val finalEmpire = cp?.activeEmpire ?: session.empire
+        return ReconnectContinuationDecision(
+            gameMode = GameMode.ENDLESS_SURVIVAL,
+            targetEmpire = finalEmpire,
+            endlessCheckpoint = cp
+        )
     }
 }

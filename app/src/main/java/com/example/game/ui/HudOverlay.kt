@@ -107,12 +107,9 @@ fun HudOverlay(
     onRestartSortie: () -> Unit,
     modifier: Modifier = Modifier,
     onPauseStateChange: (Boolean) -> Unit = {},
-    onClaimDebriefAdBonus: ((onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
     onSaveAndReturnToDashboard: () -> Unit = onReturnToMenu,
     adContinueQuota: AdContinueQuota = AdContinueQuota(0),
     onWatchAdContinue: ((onContinued: () -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
-    nextStageEmpire: EmpireType? = null,
-    onAutoDeployNextStage: ((EmpireType) -> Unit)? = null,
     hapticsEnabled: Boolean = true,
     soundAndMusicEnabled: Boolean = true,
     onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
@@ -125,8 +122,7 @@ fun HudOverlay(
     musicVolume: Float = 1f,
     onMusicVolumeChange: ((Float) -> Unit)? = null,
     sfxVolume: Float = 1f,
-    onSfxVolumeChange: ((Float) -> Unit)? = null,
-    isRoadToMillionMode: Boolean = false
+    onSfxVolumeChange: ((Float) -> Unit)? = null
 ) {
     var showPauseDialog by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -139,70 +135,38 @@ fun HudOverlay(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val compactVertical = maxHeight < 290.dp
-        val joystickSize = if (compactVertical) 82.dp else 96.dp
-        val weaponButtonSize = if (compactVertical) 56.dp else 62.dp
+        val compactVertical = maxHeight < 380.dp
+        val joystickSize = if (compactVertical) 78.dp else 96.dp
+        val weaponButtonSize = if (compactVertical) 54.dp else 62.dp
 
-        // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Score + Endless Challenge Counters
+        // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Score + Endless Battle Counters
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 16.dp, top = if (compactVertical) 8.dp else 14.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactVertical) 2.dp else 4.dp)
+                .padding(start = 16.dp, top = if (compactVertical) 4.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 3.dp)
         ) {
-            if (hudState.gameMode == GameMode.ENDLESS_SURVIVAL) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CompactHealthHud(
-                        hearts = hudState.hearts,
-                        maxHearts = hudState.maxHearts,
-                        hitsRemainingInHeart = hudState.hitsRemainingInHeart,
-                        hitsPerHeart = hudState.hitsPerHeart,
-                        compactVertical = compactVertical
-                    )
-                    CompactScoreHud(
-                        score = hudState.score,
-                        compactVertical = compactVertical
-                    )
-                }
-            } else {
-                CompactHealthHud(
-                    hearts = hudState.hearts,
-                    maxHearts = hudState.maxHearts,
-                    hitsRemainingInHeart = hudState.hitsRemainingInHeart,
-                    hitsPerHeart = hudState.hitsPerHeart,
-                    compactVertical = compactVertical
-                )
+            CompactHealthHud(
+                hearts = hudState.hearts,
+                maxHearts = hudState.maxHearts,
+                hitsRemainingInHeart = hudState.hitsRemainingInHeart,
+                hitsPerHeart = hudState.hitsPerHeart,
+                compactVertical = compactVertical
+            )
+            CompactScoreHud(
+                score = hudState.score,
+                compactVertical = compactVertical
+            )
 
-                CompactScoreHud(
-                    score = hudState.score,
-                    compactVertical = compactVertical
-                )
-            }
-
-            if (hudState.gameMode == GameMode.ENDLESS_SURVIVAL) {
-                EndlessChallengeHud(
-                    activeEmpire = hudState.activeEmpire,
-                    totalRegularKills = hudState.endlessTotalRegularKills,
-                    challengeTarget = hudState.endlessChallengeTarget,
-                    aggregateKills = hudState.endlessAggregateKills,
-                    aggregateTarget = hudState.endlessAggregateTarget,
-                    cycleKills = hudState.endlessCycleKills,
-                    cycleTarget = hudState.endlessCycleTarget,
-                    bossesDefeated = hudState.endlessBossesDefeated,
-                    compactVertical = compactVertical
-                )
-            } else {
-                CampaignWaveHud(
-                    stageNumber = hudState.stageNumber,
-                    stageWaveLabel = hudState.stageWaveLabel,
-                    isFinalBattle = hudState.isFinalBattle,
-                    activeEmpire = hudState.activeEmpire,
-                    compactVertical = compactVertical
-                )
-            }
+            EndlessChallengeHud(
+                activeEmpire = hudState.activeEmpire,
+                currentWave = hudState.currentWave,
+                totalRegularKills = hudState.endlessTotalRegularKills,
+                cycleKills = hudState.endlessCycleKills,
+                cycleTarget = hudState.endlessCycleTarget,
+                bossesDefeated = hudState.endlessBossesDefeated,
+                compactVertical = compactVertical
+            )
         }
 
         // TOP-CENTER: Big Boss Introduction / Boss Health Bar / Boss Defeated Banner
@@ -240,8 +204,8 @@ fun HudOverlay(
         }
 
         // PERMANENT LEFT-SIDE ZOOM OUT & RIGHT-SIDE ZOOM IN BUTTONS (fixed HUD controls)
-        val controlsEnabled = !showPauseDialog && !hudState.isGameOver && !hudState.isVictory
-        val zoomBottomClearance = joystickSize + if (compactVertical) 18.dp else 24.dp
+        val controlsEnabled = !showPauseDialog && !hudState.isGameOver
+        val zoomBottomClearance = joystickSize + if (compactVertical) 14.dp else 22.dp
         TacticalZoomControlButton(
             label = stringResource(com.example.R.string.hud_zoom_out),
             contentDesc = stringResource(com.example.R.string.hud_zoom_out_desc),
@@ -281,7 +245,7 @@ fun HudOverlay(
             isEnabled = controlsEnabled,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = if (compactVertical) 10.dp else 14.dp)
+                .padding(start = 16.dp, bottom = if (compactVertical) 8.dp else 14.dp)
         )
 
         // LOWER-RIGHT: Side-by-Side Circular Weapon Controls (Normal Bullet Fire Left, Manual Unlimited Rocket Right)
@@ -315,7 +279,6 @@ fun HudOverlay(
         // Pause Modal Dialog
         if (showPauseDialog) {
             TacticalPauseDialog(
-                gameMode = hudState.gameMode,
                 currentWave = hudState.currentWave,
                 soundAndMusicEnabled = soundAndMusicEnabled,
                 onToggleSoundAndMusic = onToggleSoundAndMusic,
@@ -349,42 +312,22 @@ fun HudOverlay(
             )
         }
 
-        // Game Over (5-Heart Exhausted -> Watch Ad Continue? YES/NO) or Victory (Campaign only)
+        // Game Over (5-Heart Exhausted -> Watch Ad Continue? YES/NO)
         if (hudState.isGameOver) {
             DefeatContinueDialog(
                 score = hudState.score,
                 kills = hudState.kills,
                 credits = hudState.creditsEarned,
                 empire = hudState.activeEmpire,
-                stageNumber = hudState.stageNumber,
-                gameMode = hudState.gameMode,
                 currentWave = hudState.currentWave,
                 wavesCompleted = hudState.wavesCompleted,
                 endlessBestWave = hudState.endlessBestWave,
                 endlessBestScore = hudState.endlessBestScore,
                 endlessTotalRegularKills = hudState.endlessTotalRegularKills,
-                endlessChallengeTarget = hudState.endlessChallengeTarget,
-                endlessAggregateKills = hudState.endlessAggregateKills,
-                endlessAggregateTarget = hudState.endlessAggregateTarget,
                 endlessBossesDefeated = hudState.endlessBossesDefeated,
                 endlessSyncStatus = hudState.endlessSyncStatus,
                 adContinueQuota = adContinueQuota,
                 onWatchAdContinue = onWatchAdContinue,
-                onRestart = onRestartSortie,
-                onReturnToHangar = onReturnToMenu
-            )
-        } else if (hudState.isVictory && (hudState.gameMode == GameMode.CAMPAIGN || isRoadToMillionMode)) {
-            MissionDebriefingDialog(
-                isVictory = true,
-                score = hudState.score,
-                kills = hudState.kills,
-                credits = hudState.creditsEarned,
-                empire = hudState.activeEmpire,
-                stageNumber = hudState.stageNumber,
-                isRoadToMillionVictory = isRoadToMillionMode && hudState.gameMode == GameMode.ENDLESS_SURVIVAL,
-                nextStageEmpire = nextStageEmpire,
-                onAutoDeployNextStage = onAutoDeployNextStage,
-                onClaimSupplyBonus = onClaimDebriefAdBonus,
                 onRestart = onRestartSortie,
                 onReturnToHangar = onReturnToMenu
             )
@@ -506,6 +449,7 @@ private fun CompactScoreHud(
         text = "SCORE $formattedScore",
         color = MilitaryGold,
         fontSize = if (compactVertical) 8.5.sp else 10.sp,
+        lineHeight = if (compactVertical) 10.sp else 12.sp,
         fontWeight = FontWeight.ExtraBold,
         fontFamily = FontFamily.Monospace,
         maxLines = 1,
@@ -526,10 +470,8 @@ private fun CompactScoreHud(
 @Composable
 private fun EndlessChallengeHud(
     activeEmpire: EmpireType,
+    currentWave: Int,
     totalRegularKills: Int,
-    challengeTarget: Int,
-    aggregateKills: Int,
-    aggregateTarget: Int,
     cycleKills: Int,
     cycleTarget: Int,
     bossesDefeated: Int,
@@ -538,20 +480,15 @@ private fun EndlessChallengeHud(
 ) {
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val formattedKills = remember(totalRegularKills) { formatter.format(totalRegularKills) }
-    val formattedTarget = remember(challengeTarget) { formatter.format(challengeTarget) }
-    val formattedAggKills = remember(aggregateKills) { formatter.format(aggregateKills) }
-    val formattedAggTarget = remember(aggregateTarget) { formatter.format(aggregateTarget) }
-    val isEmpireConquered = totalRegularKills >= challengeTarget
-    val isAggregateComplete = aggregateKills >= aggregateTarget
     val cyclePct = (cycleKills.toFloat() / cycleTarget.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
-            .widthIn(max = 150.dp)
+            .widthIn(max = 156.dp)
             .background(Color(0x990A131E), RoundedCornerShape(8.dp))
             .border(
                 width = 1.dp,
-                color = if (isEmpireConquered) MilitaryGold.copy(alpha = 0.85f) else activeEmpire.primaryColor.copy(alpha = 0.65f),
+                color = activeEmpire.primaryColor.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 6.dp, vertical = if (compactVertical) 2.dp else 4.dp)
@@ -559,9 +496,22 @@ private fun EndlessChallengeHud(
         verticalArrangement = Arrangement.spacedBy(if (compactVertical) 1.dp else 2.dp)
     ) {
         Text(
-            text = "${activeEmpire.name}: $formattedKills / $formattedTarget",
-            color = if (isEmpireConquered) MilitaryGold else Color.White,
+            text = "${activeEmpire.name} • WAVE $currentWave",
+            color = CyberCyan,
+            fontSize = if (compactVertical) 7.5.sp else 8.sp,
+            lineHeight = if (compactVertical) 9.sp else 10.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("hud_wave_stage_badge")
+        )
+        Text(
+            text = "KILLS: $formattedKills",
+            color = Color.White,
             fontSize = if (compactVertical) 8.sp else 8.5.sp,
+            lineHeight = if (compactVertical) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
@@ -577,6 +527,7 @@ private fun EndlessChallengeHud(
                 text = "Next Boss: $cycleKills / $cycleTarget",
                 color = if (cycleKills >= cycleTarget) ThreatRed else AmberWarning,
                 fontSize = if (compactVertical) 8.sp else 8.5.sp,
+                lineHeight = if (compactVertical) 9.5.sp else 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -586,8 +537,9 @@ private fun EndlessChallengeHud(
             if (bossesDefeated > 0) {
                 Text(
                     text = "B:$bossesDefeated",
-                    color = CyberCyan,
+                    color = MilitaryGold,
                     fontSize = if (compactVertical) 7.5.sp else 8.5.sp,
+                    lineHeight = if (compactVertical) 9.sp else 10.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
@@ -597,7 +549,7 @@ private fun EndlessChallengeHud(
         }
         Box(
             modifier = Modifier
-                .width(if (compactVertical) 114.dp else 128.dp)
+                .width(if (compactVertical) 114.dp else 132.dp)
                 .height(3.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(Color(0x55FFFFFF))
@@ -611,54 +563,6 @@ private fun EndlessChallengeHud(
                     )
             )
         }
-        Text(
-            text = "4-Empire: $formattedAggKills / $formattedAggTarget",
-            color = if (isAggregateComplete) MilitaryGold else CyberCyan,
-            fontSize = if (compactVertical) 7.5.sp else 8.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("endless_aggregate_kills_text")
-        )
-    }
-}
-
-@Composable
-private fun CampaignWaveHud(
-    stageNumber: Int,
-    stageWaveLabel: String,
-    isFinalBattle: Boolean,
-    activeEmpire: EmpireType,
-    compactVertical: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val badgeBorder = if (isFinalBattle) ThreatRed else activeEmpire.primaryColor.copy(alpha = 0.72f)
-    val badgeText = if (isFinalBattle) {
-        "${stringResource(com.example.R.string.hud_final_battle)} • $stageWaveLabel"
-    } else {
-        "S$stageNumber • $stageWaveLabel"
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .widthIn(max = 152.dp)
-            .background(Color(0x990A131E), RoundedCornerShape(7.dp))
-            .border(1.dp, badgeBorder, RoundedCornerShape(7.dp))
-            .padding(horizontal = 6.dp, vertical = if (compactVertical) 2.dp else 3.dp)
-            .testTag("hud_wave_stage_badge")
-    ) {
-        Text(
-            text = badgeText,
-            color = if (isFinalBattle) AmberWarning else Color.White,
-            fontSize = if (compactVertical) 7.5.sp else 8.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -1223,7 +1127,6 @@ private fun ManualRocketFireButton(
 
 @Composable
 private fun TacticalPauseDialog(
-    gameMode: GameMode = GameMode.CAMPAIGN,
     currentWave: Int = 1,
     soundAndMusicEnabled: Boolean = true,
     onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
@@ -1255,7 +1158,7 @@ private fun TacticalPauseDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "ENDLESS WAVE $currentWave PAUSED" else "SORTIE PAUSED",
+                    text = "ENDLESS WAVE $currentWave PAUSED",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
@@ -1263,7 +1166,7 @@ private fun TacticalPauseDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "CHECKPOINT & RECORDS SAVED LOCALLY" else "WAR-NET BATTLE LINK ON STANDBY",
+                    text = "CHECKPOINT & RECORDS SAVED LOCALLY",
                     fontSize = 10.sp,
                     color = Color(0xFF90A4AE),
                     fontFamily = FontFamily.Monospace
@@ -1370,7 +1273,7 @@ private fun TacticalPauseDialog(
                     Icon(Icons.Default.Refresh, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "RESTART ENDLESS" else "RESTART SORTIE",
+                        text = "RESTART ENDLESS",
                         fontSize = 11.5.sp,
                         color = AmberWarning,
                         fontWeight = FontWeight.Bold
@@ -1379,7 +1282,7 @@ private fun TacticalPauseDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(onClick = onQuit, modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF37474F))) {
                     Text(
-                        text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "SAVE & RETURN TO MENU" else "ABORT TO HANGAR",
+                        text = "SAVE & RETURN TO MENU",
                         fontSize = 11.5.sp,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
@@ -1487,16 +1390,11 @@ private fun DefeatContinueDialog(
     kills: Int,
     credits: Int,
     empire: EmpireType,
-    stageNumber: Int,
-    gameMode: GameMode = GameMode.CAMPAIGN,
     currentWave: Int = 1,
     wavesCompleted: Int = 0,
     endlessBestWave: Int = 0,
     endlessBestScore: Int = 0,
     endlessTotalRegularKills: Int = 0,
-    endlessChallengeTarget: Int = GameEngine.EMPIRE_ENDLESS_CHALLENGE_TARGET,
-    endlessAggregateKills: Int = 0,
-    endlessAggregateTarget: Int = GameEngine.ENDLESS_CHALLENGE_TARGET,
     endlessBossesDefeated: Int = 0,
     endlessSyncStatus: EndlessSyncStatus = EndlessSyncStatus.IDLE,
     adContinueQuota: AdContinueQuota,
@@ -1528,42 +1426,29 @@ private fun DefeatContinueDialog(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                        "WAVE $currentWave ($wavesCompleted CLEARED) // ${empire.title}"
-                    } else {
-                        "STAGE $stageNumber // ${empire.title}"
-                    },
+                    text = "WAVE $currentWave ($wavesCompleted CLEARED) // ${empire.title}",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = empire.primaryColor,
                     fontFamily = FontFamily.Monospace
                 )
 
-                if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                    val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "BEST WAVE: $endlessBestWave • BEST SCORE: $endlessBestScore • BOSSES: $endlessBossesDefeated",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = CyberCyan,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "${empire.name} KILLS: ${nf.format(endlessTotalRegularKills)} / ${nf.format(endlessChallengeTarget)}",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MilitaryGold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = "4-EMPIRE TOTAL: ${nf.format(endlessAggregateKills)} / ${nf.format(endlessAggregateTarget)}",
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = CyberCyan,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
+                val nf = remember { NumberFormat.getIntegerInstance(Locale.US) }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "BEST WAVE: $endlessBestWave • BEST SCORE: $endlessBestScore • BOSSES: $endlessBossesDefeated",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CyberCyan,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = "${empire.name} ENDLESS KILLS: ${nf.format(endlessTotalRegularKills)}",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MilitaryGold,
+                    fontFamily = FontFamily.Monospace
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1581,7 +1466,7 @@ private fun DefeatContinueDialog(
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "VERIFIED CR" else "CREDITS",
+                            text = "VERIFIED CR",
                             fontSize = 8.5.sp,
                             color = Color(0xFF90A4AE)
                         )
@@ -1589,7 +1474,7 @@ private fun DefeatContinueDialog(
                     }
                 }
 
-                if (gameMode == GameMode.ENDLESS_SURVIVAL && endlessSyncStatus == EndlessSyncStatus.PENDING_OFFLINE) {
+                if (endlessSyncStatus == EndlessSyncStatus.PENDING_OFFLINE) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "CLOUD SYNC PENDING (OFFLINE — CREDITS REQUIRE SERVER VALIDATION)",
@@ -1675,187 +1560,11 @@ private fun DefeatContinueDialog(
                     Icon(Icons.Default.Refresh, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (gameMode == GameMode.ENDLESS_SURVIVAL) "RESTART ENDLESS" else "RESTART STAGE",
+                        text = "RESTART ENDLESS",
                         fontSize = 11.sp,
                         color = AmberWarning,
                         fontWeight = FontWeight.Bold
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MissionDebriefingDialog(
-    isVictory: Boolean,
-    score: Int,
-    kills: Int,
-    credits: Int,
-    empire: EmpireType,
-    stageNumber: Int = 1,
-    isRoadToMillionVictory: Boolean = false,
-    nextStageEmpire: EmpireType? = null,
-    onAutoDeployNextStage: ((EmpireType) -> Unit)? = null,
-    onClaimSupplyBonus: ((onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
-    onRestart: () -> Unit,
-    onReturnToHangar: () -> Unit
-) {
-    var bonusClaimed by remember { mutableStateOf(false) }
-    var bonusStatus by remember { mutableStateOf<String?>(null) }
-    var countdown by remember { mutableIntStateOf(3) }
-    var autoDeployCancelled by remember { mutableStateOf(false) }
-
-    if (isVictory && nextStageEmpire != null && onAutoDeployNextStage != null && !autoDeployCancelled) {
-        LaunchedEffect(nextStageEmpire) {
-            while (countdown > 0) {
-                delay(1000L)
-                countdown -= 1
-            }
-            onAutoDeployNextStage(nextStageEmpire)
-        }
-    }
-
-    Dialog(onDismissRequest = {}) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFF0C131D),
-            border = androidx.compose.foundation.BorderStroke(2.dp, if (isVictory) HealthGreen else ThreatRed),
-            modifier = Modifier.fillMaxWidth().padding(10.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = when {
-                        isRoadToMillionVictory -> "STAGE 1 COMPLETE — 1,000,000!"
-                        nextStageEmpire == null -> "ALL 4 EMPIRES CONQUERED!"
-                        else -> "STAGE $stageNumber CLEARED!"
-                    },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
-                    color = HealthGreen
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = if (isRoadToMillionVictory) "ROAD TO 1,000,000 • FINAL BATTLE WON" else "${empire.title} HQ ANNIHILATED",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = empire.primaryColor,
-                    fontFamily = FontFamily.Monospace
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().background(Color(0xFF151F2C), RoundedCornerShape(10.dp)).padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("FINAL SCORE", fontSize = 8.5.sp, color = Color(0xFF90A4AE))
-                        Text("$score", fontSize = 14.sp, fontWeight = FontWeight.Black, color = AmberWarning)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("HOSTILES", fontSize = 8.5.sp, color = Color(0xFF90A4AE))
-                        Text("$kills", fontSize = 14.sp, fontWeight = FontWeight.Black, color = Color.White)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("WAR CREDITS", fontSize = 8.5.sp, color = Color(0xFF90A4AE))
-                        Text("+$credits CR", fontSize = 13.5.sp, fontWeight = FontWeight.Black, color = MilitaryGold)
-                    }
-                }
-
-                if (nextStageEmpire != null && onAutoDeployNextStage != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (autoDeployCancelled) {
-                            "NEXT STAGE UNLOCKED: ${nextStageEmpire.title}"
-                        } else {
-                            "AUTO-DEPLOYING STAGE ${stageNumber + 1} IN ${countdown}s..."
-                        },
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CyberCyan,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            autoDeployCancelled = true
-                            onAutoDeployNextStage(nextStageEmpire)
-                        },
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("auto_deploy_next_stage_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = HealthGreen)
-                    ) {
-                        Text("DEPLOY STAGE ${stageNumber + 1}: ${nextStageEmpire.name}", fontSize = 11.5.sp, color = Color.Black, fontWeight = FontWeight.Black)
-                    }
-                }
-
-                if (onClaimSupplyBonus != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            if (!bonusClaimed) {
-                                autoDeployCancelled = true
-                                onClaimSupplyBonus(
-                                    { bonus ->
-                                        bonusClaimed = true
-                                        bonusStatus = "+$bonus CR CREDITED TO ACCOUNT"
-                                    },
-                                    { msg -> bonusStatus = msg }
-                                )
-                            }
-                        },
-                        enabled = !bonusClaimed,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (bonusClaimed) Color(0xFF1B5E20) else Color(0xFF162436)
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MilitaryGold),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("debrief_rewarded_ad_button")
-                    ) {
-                        Text(
-                            text = bonusStatus
-                                ?: if (bonusClaimed) "SUPPLY BONUS CREDITED"
-                                else "WATCH AD: CLAIM +${com.example.game.ads.AdMobManager.REWARDED_CREDITS_BONUS} CR",
-                            color = MilitaryGold,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Button(
-                    onClick = {
-                        autoDeployCancelled = true
-                        onRestart()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberWarning)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isRoadToMillionVictory) "REPLAY STAGE 1" else "REPLAY STAGE", fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        autoDeployCancelled = true
-                        onReturnToHangar()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E2836))
-                ) {
-                    Text("RETURN TO DASHBOARD", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }

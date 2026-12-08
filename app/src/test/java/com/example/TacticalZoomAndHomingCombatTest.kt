@@ -158,7 +158,7 @@ class TacticalZoomAndHomingCombatTest {
         val drawScope = CanvasDrawScope()
         val density = Density(1f)
 
-        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.update(0.05f)
 
         composeRule.setContent {
@@ -214,7 +214,7 @@ class TacticalZoomAndHomingCombatTest {
         // Render battlefield cleanly across zoom extremes and all four empires
         for (zoomLevel in listOf(Camera3D.MIN_ZOOM, Camera3D.DEFAULT_ZOOM, Camera3D.MAX_ZOOM)) {
             for (empire in EmpireType.entries) {
-                val testEngine = GameEngine(selectedEmpire = empire, gameMode = GameMode.CAMPAIGN)
+                val testEngine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
                 testEngine.camera.setZoomImmediate(zoomLevel)
                 val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap.asImageBitmap())
@@ -229,16 +229,7 @@ class TacticalZoomAndHomingCombatTest {
     @Test
     fun item3_enemySpawnFormation_placesTwoFarLeftTwoFarRightOneCenterAcrossEmpires() {
         for (empire in EmpireType.entries) {
-            // 1. Campaign initial 5-ship forward squadron (last 5 spawned after barracks perimeter patrols)
-            val campaign = GameEngine(selectedEmpire = empire, gameMode = GameMode.CAMPAIGN)
-            val campaignSquadron = campaign.enemies.takeLast(5)
-            assertExact221Formation(
-                enemies = campaignSquadron,
-                playerX = campaign.player.pos.x,
-                label = "Campaign-$empire"
-            )
-
-            // 2. Endless Wave 1 spawns ONLY the 5-ship squadron after 15s initial exploration
+            // Endless Wave 1 spawns the 5-ship squadron after 15s initial exploration
             val endless = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             var guard = 0
             while (endless.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 180) {
@@ -279,11 +270,15 @@ class TacticalZoomAndHomingCombatTest {
 
     @Test
     fun item4_coordinatedEnemyAiRepositionsActivelyAndAttacksWithoutClustering() {
-        val engine = GameEngine(selectedEmpire = EmpireType.ORC, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.ORC, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.isAutoFiring = false
-        val squadronOnly = engine.enemies.takeLast(5)
-        engine.enemies.clear()
-        engine.enemies.addAll(squadronOnly)
+        var guard = 0
+        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 180) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+            guard++
+        }
+        assertEquals(BossEncounterState.NORMAL_WAVE, engine.bossEncounterState)
 
         val initialSnapshot = engine.enemies.associate { it.id to it.pos.copy() }
         assertEquals(5, initialSnapshot.size)
@@ -321,8 +316,14 @@ class TacticalZoomAndHomingCombatTest {
     @Test
     fun item5_playerAndEnemyAndBossRocketsHomeOntoAssignedTargets() {
         // 1. Player MRL rockets acquire and curve onto laterally offset enemy
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.isAutoFiring = false
+        var guard = 0
+        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 180) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+            guard++
+        }
         engine.enemies.clear()
         engine.rockets.clear()
 
@@ -387,8 +388,14 @@ class TacticalZoomAndHomingCombatTest {
     @Test
     fun item6_evasiveMovementAndHomingHitMissExplosionAndFlareBehavior() {
         // A. Airborne enemy initiates lateral & vertical evasion when player rocket approaches
-        val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.isAutoFiring = false
+        var guard = 0
+        while (engine.bossEncounterState != BossEncounterState.NORMAL_WAVE && guard < 180) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+            guard++
+        }
         engine.enemies.clear()
         engine.rockets.clear()
 

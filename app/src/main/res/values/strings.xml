@@ -22,17 +22,9 @@
     <string name="hud_zoom_in">ZOOM IN</string>
     <string name="hud_zoom_out_desc">Zoom out battlefield camera</string>
     <string name="hud_zoom_in_desc">Zoom in battlefield camera</string>
-    <string name="hud_final_battle">FINAL BATTLE</string>
-    <string name="hud_final_boss_tag">FINAL BOSS</string>
     <string name="pause_music_volume_label">MUSIC VOL</string>
     <string name="pause_sfx_volume_label">SFX VOL</string>
     <string name="settings_privacy_policy">PRIVACY POLICY</string>
     <string name="settings_privacy_policy_url">https://gptgamestudio.github.io/hellwar-warzone/privacy.html</string>
     <string name="settings_privacy_policy_error">Open privacy policy in browser: https://gptgamestudio.github.io/hellwar-warzone/privacy.html</string>
-    <string name="menu_new_game">NEW GAME</string>
-    <string name="menu_new_game_subtitle">Reset saved stage &amp; wave progress and start Stage 1</string>
-    <string name="new_game_dialog_title">START NEW GAME?</string>
-    <string name="new_game_dialog_message">Starting a New Game will reset your saved stage, wave checkpoints, and continuation progress and deploy from Stage 1. Continue?</string>
-    <string name="new_game_confirm">START STAGE 1</string>
-    <string name="new_game_cancel">CANCEL</string>
 </resources>

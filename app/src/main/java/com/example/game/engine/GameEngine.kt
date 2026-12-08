@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.Color
 import com.example.game.audio.CombatAudioSystem
 import com.example.game.audio.MusicPhase
 import com.example.game.model.EmpireType
-import com.example.game.network.BarracksDestructionResult
 import com.example.game.network.WarNetCampaignService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +14,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class GameMode {
-    CAMPAIGN,
     ENDLESS_SURVIVAL
 }
 
@@ -41,24 +39,6 @@ data class EndlessBossDefeatedEvent(
     val totalRegularKills: Int,
     val scoreAwarded: Int,
     val survivalScore: Int
-)
-
-data class RoadEmpireCompletionEvent(
-    val completedEmpire: EmpireType,
-    val nextEmpire: EmpireType?,
-    val regularKills: Int,
-    val cycleKills: Int,
-    val bossesDefeated: Int,
-    val highestWave: Int,
-    val bestScore: Int,
-    val wavesCompleted: Int
-)
-
-data class RoadEmpireSeed(
-    val regularKills: Int = 0,
-    val cycleKills: Int = 0,
-    val bossesDefeated: Int = 0,
-    val otherEmpiresCappedKills: Int = 0
 )
 
 data class GameHudState(
@@ -96,9 +76,7 @@ data class GameHudState(
     val isAutoFiring: Boolean = false,
     val activeThreat: ThreatAlert? = null,
     val isGameOver: Boolean = false,
-    val isVictory: Boolean = false,
     val activeEmpire: EmpireType = EmpireType.DRAGON,
-    val stageNumber: Int = 1,
 
     // Fleet Info
     val helicopterClass: com.example.game.model.HelicopterClass = com.example.game.model.HelicopterClass.SCOUT,
@@ -107,18 +85,8 @@ data class GameHudState(
     val bossEntity: BossCombatEntity? = null,
     val creditsEarned: Int = 0,
 
-    // Open-World 50 Barracks & Headquarters Mission Progression
-    val barracksDestroyedCount: Int = 0,
-    val totalBarracks: Int = 50,
-    val isHeadquartersUnlocked: Boolean = false,
-    val isHqBossDefeated: Boolean = false,
-    val isDangerZoneTriggered: Boolean = false,
-    val hqHitsRemaining: Int = 1000,
-    val hqMaxHits: Int = 1000,
-    val headquartersPos: Vector3D? = null,
-
-    // Endless Survival Mode State
-    val gameMode: GameMode = GameMode.CAMPAIGN,
+    // Endless Battle State (Uncapped progression + 100-Kill Big Boss Cycle)
+    val gameMode: GameMode = GameMode.ENDLESS_SURVIVAL,
     val currentWave: Int = 1,
     val wavesCompleted: Int = 0,
     val waveEnemiesRemaining: Int = 0,
@@ -127,11 +95,7 @@ data class GameHudState(
     val endlessBestScore: Int = 0,
     val endlessSyncStatus: EndlessSyncStatus = EndlessSyncStatus.IDLE,
 
-    // Endless 4-Empire x 250,000 Enemy Challenge & 100-Kill Big Boss Cycle State
     val endlessTotalRegularKills: Int = 0,
-    val endlessChallengeTarget: Int = GameEngine.EMPIRE_ENDLESS_CHALLENGE_TARGET,
-    val endlessAggregateKills: Int = 0,
-    val endlessAggregateTarget: Int = GameEngine.ENDLESS_CHALLENGE_TARGET,
     val endlessCycleKills: Int = 0,
     val endlessCycleRemaining: Int = GameEngine.ENDLESS_BOSS_CYCLE_KILLS,
     val endlessCycleTarget: Int = GameEngine.ENDLESS_BOSS_CYCLE_KILLS,
@@ -142,9 +106,7 @@ data class GameHudState(
     val bossAnnouncementTitle: String? = null,
     val bossAnnouncementSubtitle: String? = null,
     val cameraZoom: Float = Camera3D.DEFAULT_ZOOM,
-    val campaignWave: Int = 1,
     val stageWaveLabel: String = "WAVE 1: DISTANT RECON",
-    val isFinalBattle: Boolean = false,
     val nextWaveCountdownSec: Int? = null,
     val isWaveCooldownActive: Boolean = false
 )
@@ -158,18 +120,14 @@ class GameEngine(
     val campaignService: WarNetCampaignService? = null,
     initialScreenShakeEnabled: Boolean = true,
     private val initialAutoFire: Boolean = false,
-    val gameMode: GameMode = GameMode.CAMPAIGN,
+    val gameMode: GameMode = GameMode.ENDLESS_SURVIVAL,
     private val onEndlessWaveCompleted: ((EndlessWaveCompletionEvent) -> Unit)? = null,
     private val onEndlessBossDefeated: ((EndlessBossDefeatedEvent) -> Unit)? = null,
     initialEndlessMaxActiveEnemies: Int = 10,
     initialEndlessSpawnIntervalSec: Float = 0.65f,
     private val initialEndlessRegularKills: Int = 0,
     private val initialEndlessCycleKills: Int = 0,
-    private val initialEndlessBossesDefeated: Int = 0,
-    private val otherEmpiresCappedKills: Int = 0,
-    val isRoadToMillionMode: Boolean = false,
-    private val onRoadEmpireCompleted: ((RoadEmpireCompletionEvent) -> Unit)? = null,
-    private val roadNextEmpireSeedProvider: ((EmpireType) -> RoadEmpireSeed)? = null
+    private val initialEndlessBossesDefeated: Int = 0
 ) {
     val player = PlayerHelo()
     val camera = Camera3D()
@@ -217,18 +175,12 @@ class GameEngine(
     var activeBoss: BossCombatEntity? = null
     var furthestGeneratedY: Float = 0f
 
-    // 50 Enemy Barracks Objectives & Headquarters (Open-World Mission Architecture)
-    val allBarracks = mutableListOf<EnemyBarracks>()
-    var enemyHeadquarters: EnemyHeadquarters? = null
-    var barracksDestroyedCount: Int = 0
-
     // Game stats
     var score: Int = 0
     var kills: Int = 0
     var creditsEarned: Int = 0
     var missionProgress: Float = 0f
     var isGameOver: Boolean = false
-    var isVictory: Boolean = false
     var isPaused: Boolean = false
     var threatAlert: ThreatAlert? = null
 
@@ -252,24 +204,11 @@ class GameEngine(
     private var bossFireBreathCooldown: Float = 0f
     var bossSpawned: Boolean = false
     private var waveNumber: Int = 1
-    private var lastAnnouncedCombatWave: Int = 1
-    private var campaignMiniBossSpawned: Boolean = false
     private var endlessMiniBossWaveTrigger: Int = 0
-    private var hqGuardSpawnTimer: Float = 0f
     private var rocketRechargeTimer: Float = 0f
     private var missileRechargeTimer: Float = 0f
     private var mgCooldownTimer: Float = 0f
     private var muzzleFlashTimer: Float = 0f
-
-    // Campaign Discrete Wave Tracking (synchronized with 4.0s Wave Cooldown)
-    var campaignWaveNumber: Int = 1
-        private set
-    var campaignWaveTotalEnemies: Int = 5
-        private set
-    var campaignWaveEnemiesSpawned: Int = 0
-        private set
-    var campaignWaveEnemiesDefeated: Int = 0
-        private set
 
     fun zoomIn() {
         camera.zoomIn()
@@ -333,14 +272,6 @@ class GameEngine(
     val currentPhaseTimerRemainingSec: Float
         get() = bossStateTimer.coerceAtLeast(0f)
     private var endlessBossRewardClaimed: Boolean = false
-    private var empireMilestone250kAnnounced: Boolean = false
-    private var millionMilestoneAnnounced: Boolean = false
-    private var roadOtherEmpiresCappedKills: Int = otherEmpiresCappedKills.coerceAtLeast(0)
-    private var roadCompletionNotifiedEmpires = mutableSetOf<EmpireType>()
-    var isRoadToMillionFinalBattle: Boolean = false
-        private set
-    var isRoadToMillionCompleted: Boolean = false
-        private set
     private var lastStepDelta: Float = 0.016f
     private var bossAnnouncementTitle: String? = null
     private var bossAnnouncementSubtitle: String? = null
@@ -355,27 +286,15 @@ class GameEngine(
     val bulletPoolSize: Int get() = bulletPool.size
     val particlePoolSize: Int get() = particlePool.size
 
-    /** Difficulty escalates continuously across barracks (Campaign) or waves/boss cycles (Endless). */
+    /** Difficulty escalates continuously across waves and Big Boss cycles. */
     val difficultyFactor: Float
-        get() = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            (((currentWave - 1) + endlessBossesDefeated * 2) / 18f).coerceIn(0f, 1f)
-        } else {
-            (barracksDestroyedCount / 50f).coerceIn(0f, 1f)
-        }
+        get() = (((currentWave - 1) + endlessBossesDefeated * 2) / 18f).coerceIn(0f, 1f)
 
     val currentWaveHpMultiplier: Float
-        get() = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            endlessHpMultiplierForWave(currentWave)
-        } else {
-            1.0f + (difficultyFactor * 0.65f)
-        }
+        get() = endlessHpMultiplierForWave(currentWave)
 
     val currentWaveDamageMultiplier: Float
-        get() = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            endlessDamageMultiplierForWave(currentWave)
-        } else {
-            1.0f
-        }
+        get() = endlessDamageMultiplierForWave(currentWave)
 
     private val _hudState = MutableStateFlow(GameHudState())
     val hudState: StateFlow<GameHudState> = _hudState.asStateFlow()
@@ -390,11 +309,8 @@ class GameEngine(
         const val MAX_ENEMY_POOL = 32
         const val MAX_HAZARDS = 16
         const val MAX_STRUCTURES = 140
-        const val HQ_DANGER_ZONE_RADIUS = 110f
         private const val HUD_SYNC_INTERVAL = 0.04f
 
-        const val EMPIRE_ENDLESS_CHALLENGE_TARGET = 250_000
-        const val ENDLESS_CHALLENGE_TARGET = 1_000_000
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
         const val INITIAL_EXPLORATION_DURATION_SEC = 15.0f
         const val ENDLESS_WAVES_PER_CYCLE = 14
@@ -637,99 +553,67 @@ class GameEngine(
         squadronPhaseClock = 0f
         hudSyncTimer = 0f
         bossFireBreathCooldown = 0f
-        hqGuardSpawnTimer = 0f
         rocketRechargeTimer = 0f
         missileRechargeTimer = 0f
         waveNumber = 1
-        lastAnnouncedCombatWave = 1
-        campaignMiniBossSpawned = false
         endlessMiniBossWaveTrigger = 0
         bossSpawned = false
         isGameOver = false
-        isVictory = false
-        isRoadToMillionFinalBattle = false
-        isRoadToMillionCompleted = false
         lastStepDelta = 0.016f
 
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            currentWave = 1
-            endlessCycleWaveIndex = 1
-            wavesCompleted = 0
-            waveEnemiesSpawned = 0
-            waveEnemiesDefeated = 0
-            waveTransitionTimer = 0f
-            enemySpawnTimer = 0.4f
-            completedWaveNumbers.clear()
-            creditedWaveNumbers.clear()
-            endlessCategoryDeck.clear()
-            endlessTotalRegularKills = if (preserveEndlessCumulative) {
-                maxOf(initialEndlessRegularKills, endlessTotalRegularKills).coerceAtLeast(0)
-            } else {
-                initialEndlessRegularKills.coerceAtLeast(0)
-            }
-            kills = endlessTotalRegularKills
-            endlessCycleKills = if (preserveEndlessCumulative) {
-                endlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
-            } else {
-                initialEndlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
-            }
-            endlessCycleSpawned = endlessCycleKills
-            waveTotalEnemies = if (endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS) {
-                minOf(WAVE_1_ENEMY_COUNT, (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(1))
-            } else {
-                WAVE_1_ENEMY_COUNT
-            }
-            endlessBossesDefeated = if (preserveEndlessCumulative) {
-                maxOf(initialEndlessBossesDefeated, endlessBossesDefeated).coerceAtLeast(0)
-            } else {
-                initialEndlessBossesDefeated.coerceAtLeast(0)
-            }
-            endlessBossRotationIndex = selectedEmpire.ordinal
-            activeEndlessBossType = null
-            endlessBossRewardClaimed = false
-            empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
-            millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
-            if (!preserveEndlessCumulative) {
-                roadOtherEmpiresCappedKills = otherEmpiresCappedKills.coerceAtLeast(0)
-                roadCompletionNotifiedEmpires.clear()
-            }
-            allBarracks.clear()
-            enemyHeadquarters = null
-            barracksDestroyedCount = 0
-
-            if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
-                bossEncounterState = BossEncounterState.NORMAL_WAVE
-                bossStateTimer = 0f
-                bossAnnouncementTitle = null
-                bossAnnouncementSubtitle = null
-                threatAlert = ThreatAlert(
-                    "ENDLESS WAR — ${selectedEmpire.title} (250,000 KILL CHALLENGE)",
-                    selectedEmpire.primaryColor,
-                    4.0f
-                )
-            } else {
-                bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
-                bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
-                bossAnnouncementTitle = "INITIAL EXPLORATION"
-                bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE 1 IN 15s (${WAVE_1_ENEMY_COUNT} HOSTILES)"
-                threatAlert = ThreatAlert(
-                    "ENDLESS WAR — ${selectedEmpire.title} • 15s INITIAL EXPLORATION",
-                    selectedEmpire.primaryColor,
-                    4.0f
-                )
-            }
+        currentWave = 1
+        endlessCycleWaveIndex = 1
+        wavesCompleted = 0
+        waveEnemiesSpawned = 0
+        waveEnemiesDefeated = 0
+        waveTransitionTimer = 0f
+        enemySpawnTimer = 0.4f
+        completedWaveNumbers.clear()
+        creditedWaveNumbers.clear()
+        endlessCategoryDeck.clear()
+        endlessTotalRegularKills = if (preserveEndlessCumulative) {
+            maxOf(initialEndlessRegularKills, endlessTotalRegularKills).coerceAtLeast(0)
         } else {
-            campaignWaveNumber = 1
-            campaignWaveTotalEnemies = 5
-            campaignWaveEnemiesSpawned = 0
-            campaignWaveEnemiesDefeated = 0
+            initialEndlessRegularKills.coerceAtLeast(0)
+        }
+        kills = endlessTotalRegularKills
+        endlessCycleKills = if (preserveEndlessCumulative) {
+            endlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
+        } else {
+            initialEndlessCycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
+        }
+        endlessCycleSpawned = endlessCycleKills
+        waveTotalEnemies = if (endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS) {
+            minOf(WAVE_1_ENEMY_COUNT, (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(1))
+        } else {
+            WAVE_1_ENEMY_COUNT
+        }
+        endlessBossesDefeated = if (preserveEndlessCumulative) {
+            maxOf(initialEndlessBossesDefeated, endlessBossesDefeated).coerceAtLeast(0)
+        } else {
+            initialEndlessBossesDefeated.coerceAtLeast(0)
+        }
+        endlessBossRotationIndex = selectedEmpire.ordinal
+        activeEndlessBossType = null
+        endlessBossRewardClaimed = false
+
+        if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
             bossEncounterState = BossEncounterState.NORMAL_WAVE
             bossStateTimer = 0f
-            activeEndlessBossType = null
             bossAnnouncementTitle = null
             bossAnnouncementSubtitle = null
             threatAlert = ThreatAlert(
-                "STAGE ${getStageNumber(selectedEmpire)}: DESTROY 50 BARRACKS TO UNLOCK HQ",
+                "ENDLESS BATTLE — ${selectedEmpire.title}",
+                selectedEmpire.primaryColor,
+                4.0f
+            )
+        } else {
+            bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
+            bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
+            bossAnnouncementTitle = "INITIAL EXPLORATION"
+            bossAnnouncementSubtitle = "AIRSPACE CLEAR • WAVE 1 IN 15s (${WAVE_1_ENEMY_COUNT} HOSTILES)"
+            threatAlert = ThreatAlert(
+                "ENDLESS BATTLE — ${selectedEmpire.title} • 15s INITIAL EXPLORATION",
                 selectedEmpire.primaryColor,
                 4.0f
             )
@@ -745,143 +629,19 @@ class GameEngine(
         updateHud()
     }
 
-    private fun getStageNumber(empire: EmpireType): Int {
-        return com.example.game.network.CampaignProgressionManager.STAGE_ORDER.indexOf(empire)
-            .let { if (it >= 0) it + 1 else 1 }
-    }
-
     /**
-     * Alternates enemy helicopters/jets and Big Bosses across all 4 Empires for every finished stage/boss cycle.
+     * Alternates enemy helicopters/jets and Big Bosses across all 4 Empires for every finished boss cycle.
      */
     fun currentEndlessCharacterEmpire(): EmpireType {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL) return selectedEmpire
-        val order = com.example.game.network.CampaignProgressionManager.STAGE_ORDER
+        val order = com.example.game.network.CampaignProgressionManager.EMPIRE_ORDER
         val startIdx = order.indexOf(selectedEmpire).coerceAtLeast(0)
         return order[(startIdx + endlessBossesDefeated.coerceAtLeast(0)) % order.size]
-    }
-
-    fun exportCheckpoint(): com.example.game.network.SortieCheckpoint {
-        val hq = enemyHeadquarters
-        return com.example.game.network.SortieCheckpoint(
-            empire = selectedEmpire,
-            stageNumber = getStageNumber(selectedEmpire),
-            playerX = player.pos.x,
-            playerY = player.pos.y,
-            hearts = player.hearts.coerceIn(1, player.maxHearts),
-            hitsRemainingInHeart = player.hitsRemainingInHeart.coerceIn(1, player.hitsPerHeart),
-            score = score,
-            kills = kills,
-            creditsEarned = creditsEarned,
-            destroyedBarracksIds = allBarracks.filter { it.isDestroyed }.map { it.id }.toSet(),
-            bossSpawned = bossSpawned,
-            bossDefeated = hq?.isBossDefeated == true,
-            bossHitsRemaining = activeBoss?.bossHitsRemaining ?: if (hq?.isBossDefeated == true) 0 else baseBossHitsForEmpire(selectedEmpire),
-            hqUnlocked = hq?.isUnlocked == true,
-            hqHitsRemaining = hq?.hitsRemaining ?: 1000,
-            overdriveCharge = player.overdriveCharge,
-            campaignWave = campaignWaveNumber.coerceAtLeast(1),
-            campaignWaveEnemiesSpawned = campaignWaveEnemiesSpawned.coerceAtLeast(0),
-            campaignWaveEnemiesDefeated = campaignWaveEnemiesDefeated.coerceAtLeast(0),
-            campaignWaveTotalEnemies = campaignWaveTotalEnemies.coerceAtLeast(1),
-            waveCooldownRemainingSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
-                bossStateTimer.coerceIn(0f, WAVE_COOLDOWN_DURATION_SEC)
-            } else {
-                0f
-            }
-        )
-    }
-
-    fun restoreFromCheckpoint(checkpoint: com.example.game.network.SortieCheckpoint) {
-        if (checkpoint.empire != selectedEmpire) {
-            selectedEmpire = checkpoint.empire
-            resetBattle()
-        }
-        player.pos = Vector3D(
-            checkpoint.playerX.coerceIn(minX, maxX),
-            checkpoint.playerY.coerceIn(minY, maxY),
-            9.5f
-        )
-        player.velocity = Vector3D(0f, 0f, 0f)
-        player.hearts = checkpoint.hearts.coerceIn(1, player.maxHearts)
-        player.hitsRemainingInHeart = checkpoint.hitsRemainingInHeart.coerceIn(1, player.hitsPerHeart)
-        player.health = player.maxHealth * (player.hitsRemainingInHeart.toFloat() / player.hitsPerHeart.toFloat())
-        player.overdriveCharge = checkpoint.overdriveCharge.coerceIn(0f, 100f)
-        player.invulnerableTimer = 2.0f
-
-        score = checkpoint.score
-        kills = checkpoint.kills
-        creditsEarned = checkpoint.creditsEarned
-        isGameOver = false
-        isVictory = false
-
-        campaignWaveNumber = checkpoint.campaignWave.coerceAtLeast(1)
-        campaignWaveTotalEnemies = checkpoint.campaignWaveTotalEnemies.coerceAtLeast(5)
-        campaignWaveEnemiesDefeated = checkpoint.campaignWaveEnemiesDefeated.coerceIn(0, campaignWaveTotalEnemies)
-        campaignWaveEnemiesSpawned = maxOf(checkpoint.campaignWaveEnemiesSpawned, campaignWaveEnemiesDefeated)
-
-        for (b in allBarracks) {
-            val allowedByServer = campaignService == null || campaignService.isBarracksDestroyed(b.id)
-            if (checkpoint.destroyedBarracksIds.contains(b.id) && allowedByServer) {
-                b.isDestroyed = true
-                b.health = 0f
-                b.hitsRemaining = 0
-                b.isDiscovered = true
-            }
-        }
-        barracksDestroyedCount = allBarracks.count { it.isDestroyed }
-
-        enemyHeadquarters?.let { hq ->
-            hq.isUnlocked = if (campaignService != null) {
-                barracksDestroyedCount >= 50 && campaignService.isHeadquartersUnlocked(selectedEmpire)
-            } else {
-                checkpoint.hqUnlocked || barracksDestroyedCount >= 50
-            }
-            hq.isBossDefeated = checkpoint.bossDefeated && hq.isUnlocked
-            hq.hitsRemaining = checkpoint.hqHitsRemaining.coerceIn(1, hq.maxHits)
-            hq.health = hq.hitsRemaining.toFloat()
-        }
-
-        if (checkpoint.bossSpawned && !(enemyHeadquarters?.isBossDefeated ?: false) && (enemyHeadquarters?.isUnlocked == true)) {
-            spawnEmpireBoss()
-            val maxHits = activeBoss?.maxBossHits ?: baseBossHitsForEmpire(selectedEmpire)
-            activeBoss?.bossHitsRemaining = checkpoint.bossHitsRemaining.coerceIn(1, maxHits)
-            bossEncounterState = BossEncounterState.NORMAL_WAVE
-            bossStateTimer = 0f
-            bossAnnouncementTitle = null
-            bossAnnouncementSubtitle = null
-        } else if (checkpoint.waveCooldownRemainingSec > 0.05f) {
-            for (e in enemies) recycleEnemy(e)
-            enemies.clear()
-            bossEncounterState = BossEncounterState.WAVE_COOLDOWN
-            bossStateTimer = checkpoint.waveCooldownRemainingSec.coerceIn(0.1f, WAVE_COOLDOWN_DURATION_SEC)
-            val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
-            bossAnnouncementTitle = "WAVE CLEAR"
-            bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
-        } else {
-            bossSpawned = checkpoint.bossSpawned && (enemyHeadquarters?.isUnlocked == true)
-            bossEncounterState = BossEncounterState.NORMAL_WAVE
-            bossStateTimer = 0f
-            bossAnnouncementTitle = null
-            bossAnnouncementSubtitle = null
-        }
-
-        camera.x = player.pos.x
-        camera.y = player.pos.y + Camera3D.DEFAULT_FOLLOW_Y
-        camera.z = Camera3D.DEFAULT_FOLLOW_Z
-        threatAlert = ThreatAlert(
-            "RESUMED STAGE ${checkpoint.stageNumber}: ${barracksDestroyedCount}/50 BARRACKS DESTROYED",
-            Color(0xFF00E676),
-            3.5f
-        )
-        syncMusicContext()
-        updateHud()
     }
 
     fun exportEndlessCheckpoint(
         sessionId: String? = null,
         settledWaves: Set<Int> = emptySet(),
-        pendingClaimWaves: Map<Int, Int> = emptyMap(),
-        isRoadToMillion: Boolean = this.isRoadToMillionMode
+        pendingClaimWaves: Map<Int, Int> = emptyMap()
     ): com.example.game.network.EndlessCheckpoint {
         return com.example.game.network.EndlessCheckpoint(
             currentWave = currentWave.coerceAtLeast(1),
@@ -909,7 +669,6 @@ class GameEngine(
             activeBossMaxHealth = activeBoss?.maxHealth ?: 0f,
             activeBossHitsRemaining = activeBoss?.bossHitsRemaining ?: 0,
             bossRewardClaimed = endlessBossRewardClaimed,
-            isRoadToMillion = isRoadToMillion,
             waveCooldownRemainingSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
                 bossStateTimer.coerceIn(0f, WAVE_COOLDOWN_DURATION_SEC)
             } else {
@@ -919,7 +678,6 @@ class GameEngine(
     }
 
     fun restoreFromEndlessCheckpoint(checkpoint: com.example.game.network.EndlessCheckpoint) {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL) return
         currentWave = checkpoint.currentWave.coerceAtLeast(1)
         endlessCycleWaveIndex = endlessWaveInCycle(currentWave)
         wavesCompleted = checkpoint.wavesCompleted.coerceAtLeast(0)
@@ -964,13 +722,8 @@ class GameEngine(
         endlessBossesDefeated = maxOf(initialEndlessBossesDefeated, checkpoint.bossesDefeated).coerceAtLeast(0)
         endlessBossRotationIndex = selectedEmpire.ordinal
         endlessBossRewardClaimed = checkpoint.bossRewardClaimed
-        empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
-        millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
         creditsEarned = checkpoint.confirmedCreditsEarned.coerceAtLeast(0)
         isGameOver = false
-        isVictory = false
-        isRoadToMillionFinalBattle = false
-        isRoadToMillionCompleted = false
 
         for (e in enemies) recycleEnemy(e)
         enemies.clear()
@@ -981,8 +734,6 @@ class GameEngine(
         bossBombs.clear()
         hazards.clear()
         structures.clear()
-        allBarracks.clear()
-        enemyHeadquarters = null
         activeBoss = null
         bossSpawned = false
 
@@ -1071,7 +822,7 @@ class GameEngine(
         camera.z = Camera3D.DEFAULT_FOLLOW_Z
         camera.resetZoom()
         threatAlert = ThreatAlert(
-            "RESUMED ${selectedEmpire.name} WAVE $currentWave // $endlessTotalRegularKills / $EMPIRE_ENDLESS_CHALLENGE_TARGET",
+            "RESUMED ${selectedEmpire.name} WAVE $currentWave // $endlessTotalRegularKills KILLS",
             Color(0xFF00E676),
             3.5f
         )
@@ -1109,22 +860,12 @@ class GameEngine(
         if (activeBoss != null || bossEncounterState == BossEncounterState.BOSS_INTRO || bossEncounterState == BossEncounterState.BOSS_ACTIVE) {
             return 6
         }
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            return when (endlessCycleWaveIndex) {
-                1, 2 -> 1
-                3, 4 -> 2
-                5, 6 -> 3
-                7, 8, 9 -> 4
-                else -> 5
-            }
-        }
-        return when {
-            barracksDestroyedCount >= 50 || enemyHeadquarters?.isUnlocked == true -> 6
-            barracksDestroyedCount >= 36 -> 5
-            barracksDestroyedCount >= 27 -> 4
-            barracksDestroyedCount >= 18 -> 3
-            barracksDestroyedCount >= 9 -> 2
-            else -> 1
+        return when (endlessCycleWaveIndex) {
+            1, 2 -> 1
+            3, 4 -> 2
+            5, 6 -> 3
+            7, 8, 9 -> 4
+            else -> 5
         }
     }
 
@@ -1134,13 +875,7 @@ class GameEngine(
         3 -> "WAVE 3: FIGHTER INTERCEPT"
         4 -> "WAVE 4: COMBINED ASSAULT"
         5 -> "WAVE 5: HEAVY & MINI-BOSS"
-        else -> if (isFinalBattleActive()) "WAVE 6: FINAL BOSS BATTLE" else "WAVE 6: BIG BOSS BATTLE"
-    }
-
-    private fun isFinalBattleActive(): Boolean {
-        return (activeBoss?.isFinalBoss == true) ||
-            isRoadToMillionFinalBattle ||
-            (gameMode == GameMode.CAMPAIGN && selectedEmpire == EmpireType.HUMAN && (enemyHeadquarters?.isUnlocked == true || bossSpawned))
+        else -> "WAVE 6: BIG BOSS BATTLE"
     }
 
     private fun enforceDistantSpawnPosition(
@@ -1148,48 +883,28 @@ class GameEngine(
         rawY: Float,
         minAheadY: Float = DISTANT_SPAWN_MIN_AHEAD_Y
     ): Pair<Float, Float> {
-        var safeX = rawX.coerceIn(minX + 5f, maxX - 5f)
+        val safeX = rawX.coerceIn(minX + 5f, maxX - 5f)
         var safeY = rawY
         val dy = safeY - player.pos.y
         val dx = safeX - player.pos.x
         if (dy < minAheadY && kotlin.math.abs(dx) < DISTANT_SPAWN_FLANK_X) {
-            val targetAheadY = player.pos.y + minAheadY + (Math.random().toFloat() * 8f)
-            if (gameMode == GameMode.CAMPAIGN && targetAheadY > maxY - 6f) {
-                val side = if (dx >= 0f) 1f else -1f
-                safeX = (player.pos.x + side * DISTANT_SPAWN_FLANK_X).coerceIn(minX + 5f, maxX - 5f)
-                safeY = (player.pos.y + 34f).coerceAtMost(maxY - 4f)
-            } else {
-                safeY = targetAheadY
-            }
+            safeY = player.pos.y + minAheadY + (Math.random().toFloat() * 8f)
         }
-        return safeX to if (gameMode == GameMode.ENDLESS_SURVIVAL) safeY.coerceAtLeast(minY) else safeY.coerceIn(minY, maxY - 4f)
+        return safeX to safeY.coerceAtLeast(minY)
     }
 
     private fun spawnInitialSquadron() {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
-                triggerEndlessBossIntro()
-                return
-            }
-            if (bossEncounterState == BossEncounterState.NORMAL_WAVE) {
-                spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
-            }
-        } else {
-            // Distant staggered incoming Wave 1 squadron entering from forward boundary across full width
-            val anchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y
-            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[0], anchorY + 2f, alerted = true, formationSlot = 0, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.55f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[0])
-            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[1], anchorY + 18f, alerted = true, formationSlot = 1, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.85f, formationRow = 1, laneAnchorX = FORMATION_SLOT_OFFSETS_X[1])
-            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[2], anchorY + 2f, alerted = true, formationSlot = 2, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.65f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[2])
-            spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, FORMATION_SLOT_OFFSETS_X[3], anchorY + 18f, alerted = true, formationSlot = 3, formationPattern = "${selectedEmpire.name}_VANGUARD", incomingEntrySec = 0.95f, formationRow = 1, laneAnchorX = FORMATION_SLOT_OFFSETS_X[3])
-            spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, FORMATION_SLOT_OFFSETS_X[4], anchorY + 14f, alerted = true, formationSlot = 4, formationPattern = "${selectedEmpire.name}_INTERCEPT", incomingEntrySec = 0.72f, formationRow = 0, laneAnchorX = FORMATION_SLOT_OFFSETS_X[4])
-            campaignWaveEnemiesSpawned = maxOf(campaignWaveEnemiesSpawned + 5, enemies.size)
-            campaignWaveTotalEnemies = maxOf(campaignWaveTotalEnemies, campaignWaveEnemiesSpawned)
-            audioSystem?.playRadioEnemyDetection()
+        if (endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS) {
+            triggerEndlessBossIntro()
+            return
+        }
+        if (bossEncounterState == BossEncounterState.NORMAL_WAVE) {
+            spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
         }
     }
 
     fun update(delta: Float) {
-        if (isPaused || isGameOver || isVictory) return
+        if (isPaused || isGameOver) return
         val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
         updateStep(safeDelta)
     }
@@ -1198,56 +913,13 @@ class GameEngine(
         lastStepDelta = safeDelta
         gameTime += safeDelta
         squadronPhaseClock += safeDelta
-        missionProgress = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            (waveEnemiesDefeated.toFloat() / waveTotalEnemies.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-        } else {
-            (barracksDestroyedCount / 50f).coerceIn(0f, 1f)
-        }
+        missionProgress = (waveEnemiesDefeated.toFloat() / waveTotalEnemies.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
         // Cooldown / flash timers
         if (player.invulnerableTimer > 0f) player.invulnerableTimer = (player.invulnerableTimer - safeDelta).coerceAtLeast(0f)
         if (player.hitFlashTimer > 0f) player.hitFlashTimer = (player.hitFlashTimer - safeDelta).coerceAtLeast(0f)
         if (player.flareActiveTimer > 0f) player.flareActiveTimer = (player.flareActiveTimer - safeDelta).coerceAtLeast(0f)
         if (player.overdriveBeamTimer > 0f) player.overdriveBeamTimer = (player.overdriveBeamTimer - safeDelta).coerceAtLeast(0f)
-
-        allBarracks.forEach { b ->
-            if (b.hitFlashTimer > 0f) b.hitFlashTimer = (b.hitFlashTimer - safeDelta).coerceAtLeast(0f)
-        }
-        enemyHeadquarters?.let { hq ->
-            if (hq.hitFlashTimer > 0f) hq.hitFlashTimer = (hq.hitFlashTimer - safeDelta).coerceAtLeast(0f)
-        }
-
-        // Big Boss remains inside Main Headquarters until all 50 barracks are destroyed
-        // AND the player triggers the HQ Warning Danger Zone!
-        enemyHeadquarters?.let { hq ->
-            if (!hq.isDestroyed) {
-                val distToHq = kotlin.math.hypot(player.pos.x - hq.pos.x, player.pos.y - hq.pos.y)
-                val inDangerZone = distToHq <= HQ_DANGER_ZONE_RADIUS || player.pos.y >= hq.pos.y - HQ_DANGER_ZONE_RADIUS
-                if (inDangerZone) {
-                    if (!hq.isDangerZoneTriggered) {
-                        hq.isDangerZoneTriggered = true
-                        if (!hq.isUnlocked) {
-                            threatAlert = ThreatAlert(
-                                "WARNING: HQ DANGER ZONE! CLEAR ALL 50 BARRACKS (${barracksDestroyedCount}/50)",
-                                Color(0xFFFF9100),
-                                4.0f
-                            )
-                        }
-                        spawnHqPerimeterDefense(hq)
-                    }
-                    // Heavy HQ garrison patrols while HQ stands (paused during wave cooldowns)
-                    hqGuardSpawnTimer -= safeDelta
-                    if (hqGuardSpawnTimer <= 0f && enemies.size < MAX_ACTIVE_ENEMIES && bossEncounterState == BossEncounterState.NORMAL_WAVE) {
-                        hqGuardSpawnTimer = 4.2f
-                        spawnHqPerimeterDefense(hq)
-                    }
-                    // Deploy Boss from Main HQ once all 50 barracks are cleared!
-                    if (hq.isUnlocked && !hq.isBossDefeated && !bossSpawned && activeBoss == null) {
-                        spawnEmpireBoss()
-                    }
-                }
-            }
-        }
 
         // 1. Update 4-Directional Player Movement + Automatic Forward Scroll
         updatePlayerMovement(safeDelta)
@@ -1280,11 +952,7 @@ class GameEngine(
         updateEnvironment(safeDelta)
 
         // 6b. Unified Wave Cooldown & Endless Boss Encounter State Machine
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            updateEndlessBossStateMachine(safeDelta)
-        } else if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
-            updateCampaignWaveCooldown(safeDelta)
-        }
+        updateEndlessBossStateMachine(safeDelta)
 
         // 7. Enemy AI & Spawner
         updateEnemies(safeDelta)
@@ -1310,19 +978,10 @@ class GameEngine(
         }
 
         hudSyncTimer += safeDelta
-        if (hudSyncTimer >= HUD_SYNC_INTERVAL || isGameOver || isVictory) {
+        if (hudSyncTimer >= HUD_SYNC_INTERVAL || isGameOver) {
             hudSyncTimer = 0f
             updateHud()
         }
-    }
-
-    private fun spawnHqPerimeterDefense(hq: EnemyHeadquarters) {
-        if (enemies.size >= MAX_ACTIVE_ENEMIES) return
-        val baseY = maxOf(hq.pos.y - 14f, player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y)
-        spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, hq.pos.x - 24f, baseY, alerted = true)
-        spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, hq.pos.x + 24f, baseY, alerted = true)
-        spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, hq.pos.x - 12f, baseY + 10f, alerted = true)
-        spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, hq.pos.x + 12f, baseY + 12f, alerted = true)
     }
 
     /**
@@ -1404,22 +1063,11 @@ class GameEngine(
         player.pos.y += stepVelY * delta
 
         val autoScrollStep = AUTO_SCROLL_SPEED * delta
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            player.pos.y += autoScrollStep
-        } else {
-            val scrollCeilingY = (enemyHeadquarters?.pos?.y?.minus(42f) ?: (maxY - 24f)).coerceAtMost(maxY - 24f)
-            if (player.pos.y < scrollCeilingY) {
-                player.pos.y = minOf(scrollCeilingY, player.pos.y + autoScrollStep)
-            }
-        }
+        player.pos.y += autoScrollStep
 
-        // Open-world boundary clamping (unbounded +Y in Endless Survival)
+        // Open-world boundary clamping (unbounded +Y in Endless Battle)
         player.pos.x = player.pos.x.coerceIn(minX, maxX)
-        player.pos.y = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            player.pos.y.coerceAtLeast(minY)
-        } else {
-            player.pos.y.coerceIn(minY, maxY)
-        }
+        player.pos.y = player.pos.y.coerceAtLeast(minY)
 
         // Bounded dynamic flight altitude kept aligned with or slightly below enemy aircraft and Big Boss
         val hoverBob = if (inputLen <= 0.001f) sin(gameTime * 2.0f) * 0.10f else 0f
@@ -1493,7 +1141,7 @@ class GameEngine(
      * Tactical Weapon 1: Chaff / EMP Countermeasure Flares — intercepts incoming enemy bullets & missiles.
      */
     fun activateFlareCountermeasure() {
-        if (player.flareCooldownTimer > 0f || isPaused || isGameOver || isVictory) return
+        if (player.flareCooldownTimer > 0f || isPaused || isGameOver) return
         player.flareCooldownTimer = player.flareCooldownMax
         player.flareActiveTimer = 1.4f
         player.invulnerableTimer = kotlin.math.max(player.invulnerableTimer, 1.2f)
@@ -1540,7 +1188,7 @@ class GameEngine(
      * Tactical Weapon 2: Overdrive Plasma Cannon — unleashes high-impact piercing bolts.
      */
     fun activateOverdriveBeam() {
-        if (player.overdriveCharge < 100f || isPaused || isGameOver || isVictory) return
+        if (player.overdriveCharge < 100f || isPaused || isGameOver) return
         player.overdriveCharge = 0f
         player.overdriveBeamTimer = 0.85f
         camera.screenShake = 3.5f
@@ -1613,7 +1261,7 @@ class GameEngine(
      * Manual Normal Bullet Fire: Twin electric-cyan autocannon salvo fired cleanly on demand.
      */
     fun fireManualBullets(respectFireRate: Boolean = false) {
-        if (isPaused || isGameOver || isVictory) return
+        if (isPaused || isGameOver) return
         if (respectFireRate && mgCooldownTimer > 0f) return
 
         player.mgTimer = 0f
@@ -1673,7 +1321,7 @@ class GameEngine(
      * cooldown blocking and zero ammunition depletion. Launches 4 homing rockets distributed across live threats.
      */
     fun launchRocketBarrage() {
-        if (isPaused || isGameOver || isVictory) return
+        if (isPaused || isGameOver) return
 
         player.rocketCooldownTimer = 0f
         player.rocketAmmo = player.maxRocketAmmo
@@ -1727,7 +1375,7 @@ class GameEngine(
      * Target-Lock Guided Missiles: Launches dual homing Hellfire missiles
      */
     fun launchMissiles() {
-        if (player.missileTimer > 0f || player.missileAmmo < 2 || isPaused || isGameOver || isVictory) return
+        if (player.missileTimer > 0f || player.missileAmmo < 2 || isPaused || isGameOver) return
 
         player.missileAmmo -= 2
         player.missileTimer = player.missileCooldown
@@ -1758,41 +1406,19 @@ class GameEngine(
         val speedScale = 1.0f + (diff * 0.35f)
         val dmgMult = currentWaveDamageMultiplier
 
-        val combatWaveTier = currentCombatWaveTier()
-        if (combatWaveTier > lastAnnouncedCombatWave && gameMode == GameMode.CAMPAIGN && activeBoss == null) {
-            lastAnnouncedCombatWave = combatWaveTier
-            audioSystem?.playRadioWaveTransition()
-            threatAlert = ThreatAlert("${selectedEmpire.name} ${stageWaveLabelFor(combatWaveTier)}", selectedEmpire.primaryColor, 3.0f)
-        }
-
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            val activeLimit = endlessMaxActiveEnemies.coerceIn(1, MAX_ACTIVE_ENEMIES)
-            val canSpawnCycleEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-                activeBoss == null &&
-                !bossSpawned &&
-                waveEnemiesSpawned < waveTotalEnemies &&
-                (waveEnemiesDefeated + enemies.size) < waveTotalEnemies &&
-                endlessCycleSpawned < ENDLESS_BOSS_CYCLE_KILLS &&
-                (endlessCycleKills + enemies.size) < ENDLESS_BOSS_CYCLE_KILLS
-            if (canSpawnCycleEnemy && enemies.size < activeLimit) {
-                enemySpawnTimer -= delta
-                if (enemySpawnTimer <= 0f) {
-                    enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.35f)).coerceAtLeast(0.30f)
-                    spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
-                }
-            }
-        } else {
-            // Campaign progressive multi-wave spawner (paused during 4.0s WAVE_COOLDOWN)
-            val canSpawnCampaignEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-                enemies.size < 8 &&
-                activeBoss == null &&
-                (campaignWaveEnemiesDefeated + enemies.size) < campaignWaveTotalEnemies
-            if (canSpawnCampaignEnemy) {
-                enemySpawnTimer -= delta
-                if (enemySpawnTimer <= 0f) {
-                    enemySpawnTimer = (2.1f - (diff * 0.95f)).coerceAtLeast(0.85f)
-                    spawnProgressiveEnemy()
-                }
+        val activeLimit = endlessMaxActiveEnemies.coerceIn(1, MAX_ACTIVE_ENEMIES)
+        val canSpawnCycleEnemy = bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+            activeBoss == null &&
+            !bossSpawned &&
+            waveEnemiesSpawned < waveTotalEnemies &&
+            (waveEnemiesDefeated + enemies.size) < waveTotalEnemies &&
+            endlessCycleSpawned < ENDLESS_BOSS_CYCLE_KILLS &&
+            (endlessCycleKills + enemies.size) < ENDLESS_BOSS_CYCLE_KILLS
+        if (canSpawnCycleEnemy && enemies.size < activeLimit) {
+            enemySpawnTimer -= delta
+            if (enemySpawnTimer <= 0f) {
+                enemySpawnTimer = (endlessSpawnIntervalSec * (1f - diff * 0.35f)).coerceAtLeast(0.30f)
+                spawnEndlessWaveGroup(maxGroupSize = FORMATION_SLOT_COUNT)
             }
         }
 
@@ -2305,21 +1931,13 @@ class GameEngine(
             ) {
                 recycleEnemy(enemy)
                 it.remove()
-                if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                    waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
-                    endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
-                } else {
-                    campaignWaveEnemiesSpawned = (campaignWaveEnemiesSpawned - 1).coerceAtLeast(campaignWaveEnemiesDefeated)
-                }
+                waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
+                endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
             } else if (enemy.pos.y < camera.y - 24.0f && enemy.category != EnemyCategory.FIGHTER_AIRCRAFT) {
                 recycleEnemy(enemy)
                 it.remove()
-                if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                    waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
-                    endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
-                } else {
-                    campaignWaveEnemiesSpawned = (campaignWaveEnemiesSpawned - 1).coerceAtLeast(campaignWaveEnemiesDefeated)
-                }
+                waveEnemiesSpawned = (waveEnemiesSpawned - 1).coerceAtLeast(waveEnemiesDefeated)
+                endlessCycleSpawned = (endlessCycleSpawned - 1).coerceAtLeast(endlessCycleKills)
             }
         }
         enforceLiveAircraftSeparation()
@@ -2361,13 +1979,7 @@ class GameEngine(
         }
     }
 
-    private fun clampEnemyY(y: Float): Float {
-        return if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            y.coerceAtLeast(minY)
-        } else {
-            y.coerceIn(minY, maxY)
-        }
-    }
+    private fun clampEnemyY(y: Float): Float = y.coerceAtLeast(minY)
 
     private var sepOutX = 0f
     private var sepOutY = 0f
@@ -2642,8 +2254,7 @@ class GameEngine(
     }
 
     private fun spawnEndlessWaveGroup(maxGroupSize: Int = FORMATION_SLOT_COUNT): Int {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
-            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+        if (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
             bossSpawned
         ) return 0
@@ -2711,95 +2322,8 @@ class GameEngine(
         return spawned
     }
 
-    private fun spawnCampaignWaveGroup(): Int {
-        if (gameMode != GameMode.CAMPAIGN ||
-            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
-            activeBoss != null
-        ) return 0
-        val remainingToSpawn = (campaignWaveTotalEnemies - (campaignWaveEnemiesDefeated + enemies.size)).coerceAtLeast(0)
-        val targetCount = minOf(FORMATION_SLOT_COUNT, remainingToSpawn, (8 - enemies.size).coerceAtLeast(0))
-        if (targetCount <= 0) return 0
-
-        val waveTier = currentCombatWaveTier()
-        val pattern = selectFormationPattern(campaignWaveNumber, waveTier)
-        val coords = buildFormationCoordinates(targetCount, pattern)
-        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
-        val baseAnchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + 4f
-
-        var spawned = 0
-        for ((i, coord) in coords.withIndex()) {
-            val sx = (baseAnchorX + coord.laneOffsetX).coerceIn(minX + 6f, maxX - 6f)
-            val sy = baseAnchorY + coord.depthOffsetY
-            val shouldBeMiniBoss = waveTier == 5 && !campaignMiniBossSpawned && i == 0 && enemies.none { it.isMiniBoss }
-            val category = if (shouldBeMiniBoss) EnemyCategory.ATTACK_HELICOPTER else categoryForWaveTier(waveTier, coord.slot)
-            val isHeavy = shouldBeMiniBoss || (waveTier >= 5 && coord.slot % 2 == 0)
-            if (spawnSeparatedAirEnemy(
-                    category = category,
-                    rawX = sx,
-                    rawY = sy,
-                    alerted = true,
-                    formationSlot = coord.slot,
-                    isHeavyUnit = isHeavy,
-                    isMiniBoss = shouldBeMiniBoss,
-                    formationPattern = "${pattern.name}_${stageWaveLabelFor(waveTier)}",
-                    incomingEntrySec = coord.entryDelaySec,
-                    formationRow = coord.row,
-                    laneAnchorX = coord.laneOffsetX
-                )
-            ) {
-                campaignWaveEnemiesSpawned++
-                spawned++
-                if (shouldBeMiniBoss) {
-                    campaignMiniBossSpawned = true
-                    audioSystem?.playBossWarning()
-                    threatAlert = ThreatAlert("WAVE 5 MINI-BOSS: ${selectedEmpire.name} ELITE COMMANDER!", selectedEmpire.primaryColor, 3.5f)
-                }
-            }
-        }
-        if (spawned > 0) {
-            audioSystem?.playRadioEnemyDetection()
-        }
-        return spawned
-    }
-
     private fun spawnEndlessWaveEnemy() {
         spawnEndlessWaveGroup(maxGroupSize = 1)
-    }
-
-    private fun spawnProgressiveEnemy() {
-        if (bossEncounterState != BossEncounterState.NORMAL_WAVE) return
-        val waveTier = currentCombatWaveTier()
-        val slot = nextBalancedFormationSlot()
-        val laneOffset = FORMATION_SLOT_OFFSETS_X[slot]
-        val row = if (slot == 1 || slot == 3) 1 else 0
-        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
-        val spawnX = (baseAnchorX + laneOffset).coerceIn(minX + 5f, maxX - 5f)
-        val spawnY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + FORMATION_SLOT_OFFSETS_Y[slot]
-
-        val shouldBeMiniBoss = waveTier == 5 && !campaignMiniBossSpawned && enemies.none { it.isMiniBoss }
-        val category = if (shouldBeMiniBoss) EnemyCategory.ATTACK_HELICOPTER else categoryForWaveTier(waveTier, slot)
-        val isHeavy = shouldBeMiniBoss || (waveTier >= 5 && slot % 2 == 0)
-        if (spawnSeparatedAirEnemy(
-                category = category,
-                rawX = spawnX,
-                rawY = spawnY,
-                alerted = true,
-                formationSlot = slot,
-                isHeavyUnit = isHeavy,
-                isMiniBoss = shouldBeMiniBoss,
-                formationPattern = stageWaveLabelFor(waveTier),
-                incomingEntrySec = 0.70f + (row * 0.25f),
-                formationRow = row,
-                laneAnchorX = laneOffset
-            )
-        ) {
-            campaignWaveEnemiesSpawned++
-            if (shouldBeMiniBoss) {
-                campaignMiniBossSpawned = true
-                audioSystem?.playBossWarning()
-                threatAlert = ThreatAlert("WAVE 5 MINI-BOSS: ${selectedEmpire.name} ELITE COMMANDER!", selectedEmpire.primaryColor, 3.5f)
-            }
-        }
     }
 
     private fun spawnEnemy(
@@ -2818,14 +2342,13 @@ class GameEngine(
         if (category != EnemyCategory.ATTACK_HELICOPTER && category != EnemyCategory.FIGHTER_AIRCRAFT) {
             return false
         }
-        if (gameMode == GameMode.ENDLESS_SURVIVAL &&
-            (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
-                activeBoss != null ||
-                bossSpawned ||
-                waveEnemiesSpawned >= waveTotalEnemies ||
-                (waveEnemiesDefeated + enemies.size) >= waveTotalEnemies ||
-                endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
-                (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS)
+        if (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+            activeBoss != null ||
+            bossSpawned ||
+            waveEnemiesSpawned >= waveTotalEnemies ||
+            (waveEnemiesDefeated + enemies.size) >= waveTotalEnemies ||
+            endlessCycleSpawned >= ENDLESS_BOSS_CYCLE_KILLS ||
+            (endlessCycleKills + enemies.size) >= ENDLESS_BOSS_CYCLE_KILLS
         ) {
             return false
         }
@@ -2926,7 +2449,6 @@ class GameEngine(
     }
 
     private data class EmpireFlagshipBossSpec(
-        val campaignName: String,
         val endlessName: String,
         val hp: Float,
         val shield: Float,
@@ -2945,12 +2467,6 @@ class GameEngine(
         empire: EmpireType,
         scale: Float = 1.0f
     ): EmpireFlagshipBossSpec {
-        val campaignName = when (empire) {
-            EmpireType.DRAGON -> "Ignis Rex: Dragon Emperor"
-            EmpireType.ALIEN -> "Overseer Prime: Alien Mothership"
-            EmpireType.ORC -> "Warlord Gashrak: Ironclad Sky Fortress"
-            EmpireType.HUMAN -> "Project Titan: Supreme Gunship"
-        }
         // Calibrated against manual autocannon (200-770 DPS) + MRL rocket burst so Big Bosses
         // sustain 25-45s multi-phase aerial battles across Scout through Ultimate War gunships.
         val baseHp = when (empire) {
@@ -2984,7 +2500,6 @@ class GameEngine(
             else -> {}
         }
         return EmpireFlagshipBossSpec(
-            campaignName = campaignName,
             endlessName = endlessThemedBossName(empire),
             hp = baseHp,
             shield = baseShield,
@@ -2993,59 +2508,7 @@ class GameEngine(
         )
     }
 
-    /**
-     * Boss System: Stays inside Main Headquarters until all 50 Barracks are destroyed
-     * AND Player triggers the HQ Danger Zone. Multi-phase aerial boss endurance & evasion AI.
-     */
-    fun spawnEmpireBoss() {
-        if (activeBoss != null) return
-        bossSpawned = true
-        val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = 1.0f)
-        val bossHits = baseBossHitsForEmpire(selectedEmpire)
-
-        val spawnZ = maxOf(12.2f, player.pos.z + 2.0f)
-        val spawnPos = enemyHeadquarters?.let { hq ->
-            if (kotlin.math.abs(player.pos.y - hq.pos.y) <= HQ_DANGER_ZONE_RADIUS + 40f) {
-                Vector3D(hq.pos.x, hq.pos.y - 10f, spawnZ)
-            } else {
-                Vector3D(player.pos.x, player.pos.y + 39.0f, spawnZ)
-            }
-        } ?: Vector3D(0f, player.pos.y + 39.0f, spawnZ)
-
-        activeBoss = BossCombatEntity(
-            id = UUID.randomUUID().toString(),
-            empire = selectedEmpire,
-            name = spec.campaignName,
-            pos = spawnPos,
-            health = spec.hp,
-            maxHealth = spec.hp,
-            shield = spec.shield,
-            maxShield = spec.shield,
-            phase = 1,
-            weakPoint = spec.weakPoint,
-            subsystems = spec.subsystems,
-            bossHitsRemaining = bossHits,
-            maxBossHits = bossHits,
-            patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
-            patrolDirection = 1f,
-            attackPhase = BossAttackPhase.PATROL,
-            isFinalBoss = (selectedEmpire == EmpireType.HUMAN),
-            visualEmpire = selectedEmpire
-        )
-        audioSystem?.playBossWarning()
-        audioSystem?.playRadioBigBossArrival()
-        syncMusicContext()
-        threatAlert = ThreatAlert(
-            if (selectedEmpire == EmpireType.HUMAN) "FINAL BATTLE: ${spec.campaignName} EMERGED!" else "HQ DANGER ZONE: ${spec.campaignName} EMERGED!",
-            Color(0xFFFF1744),
-            6.0f
-        )
-        camera.screenShake = 5.0f
-        createExplosion(spawnPos, selectedEmpire.primaryColor, count = 24, speed = 10f)
-    }
-
     private fun updateEndlessBossStateMachine(delta: Float) {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL) return
         when (bossEncounterState) {
             BossEncounterState.INITIAL_EXPLORATION -> {
                 bossStateTimer -= delta
@@ -3159,8 +2622,7 @@ class GameEngine(
     }
 
     private fun triggerEndlessBossIntro() {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
-            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
+        if (bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
             bossSpawned ||
             enemies.isNotEmpty()
@@ -3187,16 +2649,12 @@ class GameEngine(
     }
 
     fun spawnEndlessBigBoss() {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL || activeBoss != null || bossSpawned || enemies.isNotEmpty()) return
+        if (activeBoss != null || bossSpawned || enemies.isNotEmpty()) return
         val tier = endlessBossesDefeated + 1
-        val diffScale = (1.0f + endlessBossesDefeated * 0.25f) * (if (isRoadToMillionFinalBattle) 1.15f else 1.0f)
+        val diffScale = 1.0f + endlessBossesDefeated * 0.25f
         val spec = buildEmpireFlagshipBossSpec(selectedEmpire, scale = diffScale)
-        val bossTitle = when {
-            isRoadToMillionFinalBattle -> "${spec.endlessName} — FINAL EMPEROR"
-            tier > 1 -> "${spec.endlessName} [T$tier]"
-            else -> spec.endlessName
-        }
-        val bossHits = baseBossHitsForEmpire(selectedEmpire) + (endlessBossesDefeated * 150) + (if (isRoadToMillionFinalBattle) 350 else 0)
+        val bossTitle = if (tier > 1) "${spec.endlessName} [T$tier]" else spec.endlessName
+        val bossHits = baseBossHitsForEmpire(selectedEmpire) + (endlessBossesDefeated * 150)
 
         val spawnPos = Vector3D(
             player.pos.x.coerceIn(minX + 20f, maxX - 20f),
@@ -3205,9 +2663,14 @@ class GameEngine(
         )
         bossSpawned = true
         activeEndlessBossType = null
+        bossEncounterState = BossEncounterState.BOSS_ACTIVE
+        bossStateTimer = 0f
+        endlessBossRewardClaimed = false
+        bossAnnouncementTitle = null
+        bossAnnouncementSubtitle = null
         val visualBossEmpire = currentEndlessCharacterEmpire()
         activeBoss = BossCombatEntity(
-            id = if (isRoadToMillionFinalBattle) "ROAD_FINAL_BOSS_${selectedEmpire.name}" else "ENDLESS_BOSS_${tier}_${selectedEmpire.name}",
+            id = "ENDLESS_BOSS_${tier}_${selectedEmpire.name}",
             empire = selectedEmpire,
             name = bossTitle,
             pos = spawnPos,
@@ -3226,7 +2689,6 @@ class GameEngine(
             patrolCenterX = spawnPos.x.coerceIn(minX + 42f, maxX - 42f),
             patrolDirection = 1f,
             attackPhase = BossAttackPhase.PATROL,
-            isFinalBoss = isRoadToMillionFinalBattle,
             visualEmpire = visualBossEmpire
         )
         syncMusicContext()
@@ -3239,6 +2701,7 @@ class GameEngine(
             selectedEmpire.primaryColor,
             4.5f
         )
+        updateHud()
     }
 
     private fun updateBoss(delta: Float) {
@@ -3291,13 +2754,9 @@ class GameEngine(
 
         val hoverWaveY = sin(boss.animationPhase * 1.1f) * 2.2f
         val baseStandoffY = (player.pos.y + 39.0f + hoverWaveY).coerceAtLeast(player.pos.y + 32.0f)
-        val targetY = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            baseStandoffY.coerceAtLeast(minY + 12f)
-        } else {
-            baseStandoffY.coerceIn(minY + 12f, maxY - 12f)
-        }
+        val targetY = baseStandoffY.coerceAtLeast(minY + 12f)
         boss.pos.y += (targetY - boss.pos.y) * 2.4f * delta
-        if (boss.pos.y < player.pos.y + 30.0f && (gameMode == GameMode.ENDLESS_SURVIVAL || player.pos.y + 30.0f <= maxY - 8f)) {
+        if (boss.pos.y < player.pos.y + 30.0f) {
             boss.pos.y = player.pos.y + 30.0f
         }
 
@@ -3572,20 +3031,12 @@ class GameEngine(
                                 }
                             }
                             boss.phase == 2 -> {
-                                if (roll < 0.5 && gameMode != GameMode.ENDLESS_SURVIVAL) {
-                                    boss.currentAttackMode = BossAttackMode.SUMMON_UFOS
-                                    val summonY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y
-                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x - 24f, summonY, alerted = true)
-                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x + 24f, summonY + 4f, alerted = true)
-                                    threatAlert = ThreatAlert("WARNING: ESCORT UFO FIGHTERS DEPLOYED", Color(0xFFD500F9), 2.0f)
-                                } else {
-                                    boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
-                                    audioSystem?.playMissileLaunch()
-                                    val m1 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3f), Vector3D(-2f, -18f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
-                                    val m2 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3f), Vector3D(2f, -18f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
-                                    addMissile(m1)
-                                    addMissile(m2)
-                                }
+                                boss.currentAttackMode = BossAttackMode.HOMING_PLASMA
+                                audioSystem?.playMissileLaunch()
+                                val m1 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3f), Vector3D(-2f, -18f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
+                                val m2 = GuidedMissile(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3f), Vector3D(2f, -18f, 0f), "PLAYER", 32f, isEnemy = true, isBossAttack = true)
+                                addMissile(m1)
+                                addMissile(m2)
                             }
                             else -> {
                                 boss.currentAttackMode = BossAttackMode.ANTIMATTER_SWEEP
@@ -3615,35 +3066,27 @@ class GameEngine(
                                 addBullet(obtainBullet(rightCannon, aimEnemyProjectileVelocity(rightCannon, player.pos, 34f), damage = 35f, isPlayer = false, life = 3.2f, isTankShell = true, isBossAttack = true))
                             }
                             boss.phase == 2 -> {
-                                if (roll < 0.5 || gameMode == GameMode.ENDLESS_SURVIVAL) {
-                                    boss.currentAttackMode = BossAttackMode.FLAK_MINEFIELD
-                                    audioSystem?.playHeavyCannon()
-                                    for (i in -2..2) {
-                                        val flakVel = aimEnemyProjectileVelocity(bossMuzzle, player.pos, 32f, spreadX = i * 0.14f)
-                                        addBullet(obtainBullet(bossMuzzle.copy(), flakVel, damage = 20f, isPlayer = false, life = 3.2f, isFlakBurst = true, isBossAttack = true))
-                                    }
-                                    addRocket(
-                                        RocketCluster(
-                                            id = UUID.randomUUID().toString(),
-                                            pos = boss.pos.copy(z = boss.pos.z - 0.5f),
-                                            velocity = Vector3D(0f, -18f, 0f),
-                                            damage = 28f,
-                                            splashRadius = 3.5f,
-                                            life = 3.5f,
-                                            targetId = "PLAYER",
-                                            isEnemy = true,
-                                            isBossAttack = true,
-                                            homingTurnRate = 4.2f,
-                                            maxSpeed = 36f
-                                        )
-                                    )
-                                } else {
-                                    boss.currentAttackMode = BossAttackMode.SUMMON_REINFORCEMENTS
-                                    val summonY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y
-                                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x - 24f, summonY, alerted = true, isHeavyUnit = true)
-                                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, boss.pos.x + 24f, summonY + 4f, alerted = true, isHeavyUnit = true)
-                                    threatAlert = ThreatAlert("WARNING: ORC REINFORCEMENTS AIRBORNE", Color(0xFFC2410C), 2.0f)
+                                boss.currentAttackMode = BossAttackMode.FLAK_MINEFIELD
+                                audioSystem?.playHeavyCannon()
+                                for (i in -2..2) {
+                                    val flakVel = aimEnemyProjectileVelocity(bossMuzzle, player.pos, 32f, spreadX = i * 0.14f)
+                                    addBullet(obtainBullet(bossMuzzle.copy(), flakVel, damage = 20f, isPlayer = false, life = 3.2f, isFlakBurst = true, isBossAttack = true))
                                 }
+                                addRocket(
+                                    RocketCluster(
+                                        id = UUID.randomUUID().toString(),
+                                        pos = boss.pos.copy(z = boss.pos.z - 0.5f),
+                                        velocity = Vector3D(0f, -18f, 0f),
+                                        damage = 28f,
+                                        splashRadius = 3.5f,
+                                        life = 3.5f,
+                                        targetId = "PLAYER",
+                                        isEnemy = true,
+                                        isBossAttack = true,
+                                        homingTurnRate = 4.2f,
+                                        maxSpeed = 36f
+                                    )
+                                )
                             }
                             else -> {
                                 boss.currentAttackMode = BossAttackMode.SIEGE_CANNONS
@@ -3676,25 +3119,17 @@ class GameEngine(
                                 }
                             }
                             boss.phase == 2 -> {
-                                if (roll < 0.5 || gameMode == GameMode.ENDLESS_SURVIVAL) {
-                                    boss.currentAttackMode = BossAttackMode.MISSILE_SALVO
-                                    audioSystem?.playMissileLaunch()
-                                    if (leftMissileAlive) {
-                                        addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.5f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
-                                    }
-                                    if (rightMissileAlive) {
-                                        addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.5f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
-                                    }
-                                    if ((gameMode == GameMode.ENDLESS_SURVIVAL || (!leftMissileAlive && !rightMissileAlive)) && gatlingAlive) {
-                                        val centerGat = boss.pos.copy(y = boss.pos.y - 2.5f)
-                                        addBullet(obtainBullet(centerGat, aimEnemyProjectileVelocity(centerGat, player.pos, 38f), damage = 16f, isPlayer = false, life = 3.1f, isBossAttack = true))
-                                    }
-                                } else {
-                                    boss.currentAttackMode = BossAttackMode.JET_AIRSTRIKE_SUPPORT
-                                    val summonY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y
-                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x - 24f, summonY, alerted = true)
-                                    spawnSeparatedAirEnemy(EnemyCategory.FIGHTER_AIRCRAFT, boss.pos.x + 24f, summonY + 4f, alerted = true)
-                                    threatAlert = ThreatAlert("WARNING: STEALTH FIGHTER AIRSTRIKE INCOMING", Color(0xFF0284C7), 2.0f)
+                                boss.currentAttackMode = BossAttackMode.MISSILE_SALVO
+                                audioSystem?.playMissileLaunch()
+                                if (leftMissileAlive) {
+                                    addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x - 3.8f), Vector3D(-3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.5f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
+                                }
+                                if (rightMissileAlive) {
+                                    addRocket(RocketCluster(UUID.randomUUID().toString(), boss.pos.copy(x = boss.pos.x + 3.8f), Vector3D(3f, -18f, 0f), damage = 28f, splashRadius = 3.5f, life = 3.5f, targetId = "PLAYER", isEnemy = true, isBossAttack = true, homingTurnRate = 4.5f, maxSpeed = 36f))
+                                }
+                                if (gatlingAlive) {
+                                    val centerGat = boss.pos.copy(y = boss.pos.y - 2.5f)
+                                    addBullet(obtainBullet(centerGat, aimEnemyProjectileVelocity(centerGat, player.pos, 38f), damage = 16f, isPlayer = false, life = 3.1f, isBossAttack = true))
                                 }
                             }
                             else -> {
@@ -3875,13 +3310,10 @@ class GameEngine(
     }
 
     private fun isEndlessPeacefulPhase(): Boolean =
-        bossEncounterState == BossEncounterState.WAVE_COOLDOWN || (
-            gameMode == GameMode.ENDLESS_SURVIVAL && (
-                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
-                    bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
-                    bossEncounterState == BossEncounterState.NEXT_WAVE
-                )
-            )
+        bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
+            bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+            bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
+            bossEncounterState == BossEncounterState.NEXT_WAVE
 
     private fun clearEnemyProjectiles() {
         val ebIt = bullets.iterator()
@@ -3898,124 +3330,56 @@ class GameEngine(
     }
 
     private fun onBossDefeated(boss: BossCombatEntity) {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            if (endlessBossRewardClaimed || bossEncounterState != BossEncounterState.BOSS_ACTIVE) return
-            endlessBossRewardClaimed = true
+        if (endlessBossRewardClaimed || bossEncounterState != BossEncounterState.BOSS_ACTIVE) return
+        endlessBossRewardClaimed = true
 
-            if (isRoadToMillionMode && isRoadToMillionFinalBattle) {
-                isRoadToMillionFinalBattle = false
-                isRoadToMillionCompleted = true
-                isVictory = true
-
-                val scoreAwarded = endlessBossScoreReward(endlessBossesDefeated) + 100_000
-                triggerBossDestruction(boss, scoreAwarded = scoreAwarded, grantCampaignRewards = false)
-                activeBoss = null
-                bossSpawned = false
-
-                for (e in enemies) recycleEnemy(e)
-                enemies.clear()
-                clearEnemyProjectiles()
-                endlessCycleKills = 0
-                endlessCycleSpawned = 0
-
-                endlessBossesDefeated++
-                endlessBossRotationIndex = selectedEmpire.ordinal
-                endlessBestScore = maxOf(endlessBestScore, score)
-
-                bossEncounterState = BossEncounterState.BOSS_DEFEATED
-                bossStateTimer = 0f
-                bossAnnouncementTitle = "STAGE 1 COMPLETE — 1,000,000 CONQUERED"
-                bossAnnouncementSubtitle = "FINAL BATTLE WON • ALL 4 EMPIRES VICTORIOUS"
-
-                onEndlessBossDefeated?.invoke(
-                    EndlessBossDefeatedEvent(
-                        bossNumber = endlessBossesDefeated,
-                        empire = selectedEmpire,
-                        bossType = boss.endlessBossType,
-                        bossName = boss.name,
-                        totalRegularKills = endlessTotalRegularKills,
-                        scoreAwarded = scoreAwarded,
-                        survivalScore = score
-                    )
-                )
-
-                syncMusicContext()
-                audioSystem?.playFinalVictory()
-                audioSystem?.playRadioBigBossDefeated()
-                threatAlert = ThreatAlert(
-                    "STAGE 1 OFFICIALLY COMPLETED! 1,000,000 ENEMIES & FINAL EMPEROR DEFEATED!",
-                    Color(0xFF00E676),
-                    10.0f
-                )
-                updateHud()
-                return
-            }
-
-            val scoreAwarded = endlessBossScoreReward(endlessBossesDefeated)
-            triggerBossDestruction(boss, scoreAwarded = scoreAwarded, grantCampaignRewards = false)
-            activeBoss = null
-            bossSpawned = false
-
-            // Clear the completed combat cycle before starting 20s free exploration
-            for (e in enemies) recycleEnemy(e)
-            enemies.clear()
-            clearEnemyProjectiles()
-            endlessCycleKills = 0
-            endlessCycleSpawned = 0
-
-            endlessBossesDefeated++
-            endlessBossRotationIndex = selectedEmpire.ordinal
-            endlessBestScore = maxOf(endlessBestScore, score)
-
-            bossEncounterState = BossEncounterState.BOSS_DEFEATED
-            bossStateTimer = BOSS_DEFEATED_BANNER_SEC
-            bossAnnouncementTitle = "BIG BOSS DEFEATED!"
-            bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS) • 20s EXPLORATION"
-
-            onEndlessBossDefeated?.invoke(
-                EndlessBossDefeatedEvent(
-                    bossNumber = endlessBossesDefeated,
-                    empire = selectedEmpire,
-                    bossType = boss.endlessBossType,
-                    bossName = boss.name,
-                    totalRegularKills = endlessTotalRegularKills,
-                    scoreAwarded = scoreAwarded,
-                    survivalScore = score
-                )
-            )
-
-            syncMusicContext()
-            audioSystem?.playRadioBigBossDefeated()
-            threatAlert = ThreatAlert(
-                "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 20s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
-                Color(0xFF00E676),
-                4.5f
-            )
-            updateHud()
-            return
-        }
-
-        triggerBossDestruction(boss, scoreAwarded = 25000, grantCampaignRewards = true)
+        val scoreAwarded = endlessBossScoreReward(endlessBossesDefeated)
+        triggerBossDestruction(boss, scoreAwarded = scoreAwarded)
         activeBoss = null
-        enemyHeadquarters?.isBossDefeated = true
+        bossSpawned = false
+
+        // Clear the completed combat cycle before starting 20s free exploration
+        for (e in enemies) recycleEnemy(e)
+        enemies.clear()
+        clearEnemyProjectiles()
+        endlessCycleKills = 0
+        endlessCycleSpawned = 0
+
+        endlessBossesDefeated++
+        endlessBossRotationIndex = selectedEmpire.ordinal
+        endlessBestScore = maxOf(endlessBestScore, score)
+
+        bossEncounterState = BossEncounterState.BOSS_DEFEATED
+        bossStateTimer = BOSS_DEFEATED_BANNER_SEC
+        bossAnnouncementTitle = "BIG BOSS DEFEATED!"
+        bossAnnouncementSubtitle = "${boss.name} DESTROYED (+$scoreAwarded PTS) • 20s EXPLORATION"
+
+        onEndlessBossDefeated?.invoke(
+            EndlessBossDefeatedEvent(
+                bossNumber = endlessBossesDefeated,
+                empire = selectedEmpire,
+                bossType = boss.endlessBossType,
+                bossName = boss.name,
+                totalRegularKills = endlessTotalRegularKills,
+                scoreAwarded = scoreAwarded,
+                survivalScore = score
+            )
+        )
+
         syncMusicContext()
         audioSystem?.playRadioBigBossDefeated()
         threatAlert = ThreatAlert(
-            "BOSS DEFEATED! DESTROY MAIN HEADQUARTERS CITADEL (1,000 HITS)!",
+            "${selectedEmpire.name} BOSS #$endlessBossesDefeated DEFEATED! 20s FREE EXPLORATION BEFORE NEXT 100-ENEMY CYCLE",
             Color(0xFF00E676),
-            8.0f
+            4.5f
         )
+        updateHud()
     }
 
     private fun triggerBossDestruction(
         boss: BossCombatEntity,
-        scoreAwarded: Int = 25000,
-        grantCampaignRewards: Boolean = true
+        scoreAwarded: Int = 25000
     ) {
-        if (grantCampaignRewards) {
-            kills++
-            creditsEarned += 5000
-        }
         score += scoreAwarded
         camera.screenShake = 6.0f
         audioSystem?.playExplosion()
@@ -4415,8 +3779,6 @@ class GameEngine(
             }
 
             val bulletHits = if (b.isPlayerPlasma) 2 else 1
-            val barracksBulletDmg = if (b.isPlayerPlasma) 6f else 1f
-            val hqBulletHits = if (b.isPlayerPlasma) 15 else 2
 
             // Boss check
             if (applyDamageToBoss(b.damage, b.pos, discreteHits = bulletHits)) {
@@ -4425,41 +3787,6 @@ class GameEngine(
                 bIt.remove()
                 continue
             }
-
-            // Barracks check (100 hits per barracks)
-            var hitBarracks = false
-            for (barracks in allBarracks) {
-                if (!barracks.isDestroyed && (b.pos - barracks.pos).length() < 5.0f) {
-                    hitBarracks = true
-                    damageBarracks(barracks, barracksBulletDmg)
-                    player.overdriveCharge = (player.overdriveCharge + 1.0f).coerceAtMost(100f)
-                    createExplosion(b.pos, if (b.isPlayerPlasma) Color(0xFF00E5FF) else Color(0xFFFFD600), count = 5, speed = 6f)
-                    recycleBullet(b)
-                    bIt.remove()
-                    break
-                }
-            }
-            if (hitBarracks) continue
-
-            // Headquarters check (1,000 hits after 50/50 barracks & Boss defeat)
-            enemyHeadquarters?.let { hq ->
-                if (!hq.isDestroyed && (b.pos - hq.pos).length() < 10.5f) {
-                    if (hq.isUnlocked && hq.isBossDefeated) {
-                        val explodedHq = hq.takeHitDamage(hqBulletHits)
-                        player.overdriveCharge = (player.overdriveCharge + 1.5f).coerceAtMost(100f)
-                        createExplosion(b.pos, Color(0xFFFF9100), count = 6, speed = 7f)
-                        if (explodedHq) {
-                            destroyHeadquarters()
-                        }
-                    } else if ((b.pos - hq.pos).length() < 10.5f) {
-                        createExplosion(b.pos, Color(0xFF00E5FF), count = 3, speed = 4f)
-                    }
-                    recycleBullet(b)
-                    bIt.remove()
-                    hitBarracks = true
-                }
-            }
-            if (hitBarracks) continue
 
             for (enemy in enemies) {
                 val hitDist = enemyHitRadius(enemy.category)
@@ -4499,27 +3826,6 @@ class GameEngine(
                 // Player rocket vs Boss check (2 hits per rocket, explosive armor mitigation prevents instant boss melts)
                 if (applyDamageToBoss(r.damage * 0.72f, r.pos, discreteHits = 2)) {
                     exploded = true
-                }
-
-                if (!exploded) {
-                    // Barracks splash check (8 hits per rocket)
-                    for (barracks in allBarracks) {
-                        if (!barracks.isDestroyed && (r.pos - barracks.pos).length() < r.splashRadius + 2.0f) {
-                            damageBarracks(barracks, 8f)
-                            exploded = true
-                            break
-                        }
-                    }
-                }
-
-                if (!exploded) {
-                    // HQ splash check (12 hits per rocket)
-                    enemyHeadquarters?.let { hq ->
-                        if (hq.isUnlocked && hq.isBossDefeated && !hq.isDestroyed && (r.pos - hq.pos).length() < r.splashRadius + 5.0f) {
-                            if (hq.takeHitDamage(12)) destroyHeadquarters()
-                            exploded = true
-                        }
-                    }
                 }
 
                 if (!exploded) {
@@ -4585,27 +3891,6 @@ class GameEngine(
                 // Player missile vs Boss (12 hits per missile)
                 if (applyDamageToBoss(m.damage, m.pos, discreteHits = 12)) {
                     impacted = true
-                }
-
-                // Player missile vs Barracks (15 hits per missile)
-                if (!impacted) {
-                    for (barracks in allBarracks) {
-                        if (!barracks.isDestroyed && (m.pos - barracks.pos).length() < 5.5f) {
-                            damageBarracks(barracks, 15f)
-                            impacted = true
-                            break
-                        }
-                    }
-                }
-
-                // Player missile vs HQ (25 hits per missile)
-                if (!impacted) {
-                    enemyHeadquarters?.let { hq ->
-                        if (hq.isUnlocked && hq.isBossDefeated && !hq.isDestroyed && (m.pos - hq.pos).length() < 10.5f) {
-                            if (hq.takeHitDamage(25)) destroyHeadquarters()
-                            impacted = true
-                        }
-                    }
                 }
 
                 // Player missile vs Enemies
@@ -4675,7 +3960,6 @@ class GameEngine(
         }
 
         // 5. Check Destroyed Enemies
-        var pendingRoadAdvance = false
         val eIt = enemies.iterator()
         while (eIt.hasNext()) {
             val enemy = eIt.next()
@@ -4683,65 +3967,28 @@ class GameEngine(
                 enemy.defeatProcessed = true
                 kills++
                 score += enemy.scoreValue
-                if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                    if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-                        waveEnemiesDefeated < waveTotalEnemies
-                    ) {
-                        waveEnemiesDefeated++
-                    }
-                    endlessTotalRegularKills++
-                    if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-                        endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS
-                    ) {
-                        endlessCycleKills++
-                    }
-                    if (endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET && !empireMilestone250kAnnounced) {
-                        empireMilestone250kAnnounced = true
-                        if (isRoadToMillionMode) {
-                            pendingRoadAdvance = true
-                        } else {
-                            threatAlert = ThreatAlert(
-                                "${selectedEmpire.title} 250,000 KILLS REACHED — EMPIRE CONQUERED! WAR CONTINUES!",
-                                Color(0xFF00E676),
-                                6.0f
-                            )
-                        }
-                    }
-                    if (currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET && !millionMilestoneAnnounced) {
-                        millionMilestoneAnnounced = true
-                        threatAlert = ThreatAlert(
-                            "1,000,000 FOUR-EMPIRE CHALLENGE COMPLETE — LEGENDARY COMMANDER! ENDLESS WAR CONTINUES!",
-                            Color(0xFFFFD600),
-                            6.0f
-                        )
-                    }
-                    endlessBestScore = maxOf(endlessBestScore, score)
-                } else {
-                    if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-                        campaignWaveEnemiesDefeated < campaignWaveTotalEnemies
-                    ) {
-                        campaignWaveEnemiesDefeated++
-                    }
+                if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                    waveEnemiesDefeated < waveTotalEnemies
+                ) {
+                    waveEnemiesDefeated++
                 }
+                endlessTotalRegularKills++
+                if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+                    endlessCycleKills < ENDLESS_BOSS_CYCLE_KILLS
+                ) {
+                    endlessCycleKills++
+                }
+                endlessBestScore = maxOf(endlessBestScore, score)
                 player.overdriveCharge = (player.overdriveCharge + 8f).coerceAtMost(100f)
                 createExplosion(enemy.pos, enemy.empire.primaryColor, count = 22, speed = 10f)
                 audioSystem?.playExplosion()
                 camera.screenShake = 1.6f
                 recycleEnemy(enemy)
                 eIt.remove()
-                if (pendingRoadAdvance && nextRoadEmpireCandidate() != null) {
-                    break
-                }
             }
         }
 
-        if (pendingRoadAdvance && gameMode == GameMode.ENDLESS_SURVIVAL && isRoadToMillionMode) {
-            completeCurrentRoadEmpireAndAdvance()
-            return
-        }
-
-        if (gameMode == GameMode.ENDLESS_SURVIVAL &&
-            bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+        if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
             endlessCycleKills >= ENDLESS_BOSS_CYCLE_KILLS &&
             enemies.isEmpty() &&
             activeBoss == null &&
@@ -4750,231 +3997,17 @@ class GameEngine(
             triggerEndlessBossIntro()
         }
 
-        if (gameMode == GameMode.ENDLESS_SURVIVAL &&
-            bossEncounterState == BossEncounterState.NORMAL_WAVE &&
+        if (bossEncounterState == BossEncounterState.NORMAL_WAVE &&
             activeBoss == null &&
             waveEnemiesDefeated >= waveTotalEnemies &&
             enemies.isEmpty()
         ) {
             completeCurrentEndlessWave()
         }
-
-        if (gameMode == GameMode.CAMPAIGN &&
-            bossEncounterState == BossEncounterState.NORMAL_WAVE &&
-            activeBoss == null &&
-            enemyHeadquarters?.isUnlocked != true &&
-            campaignWaveEnemiesDefeated >= campaignWaveTotalEnemies &&
-            enemies.isEmpty()
-        ) {
-            completeCurrentCampaignWave()
-        }
-    }
-
-    private fun nextRoadEmpireCandidate(): EmpireType? {
-        val order = com.example.game.network.CampaignProgressionManager.STAGE_ORDER
-        val currentIdx = order.indexOf(selectedEmpire)
-        if (currentIdx < 0) return null
-        for (idx in (currentIdx + 1) until order.size) {
-            val candidate = order[idx]
-            val seed = roadNextEmpireSeedProvider?.invoke(candidate)
-            if (seed == null || seed.regularKills < EMPIRE_ENDLESS_CHALLENGE_TARGET) {
-                return candidate
-            }
-        }
-        return null
-    }
-
-    private fun completeCurrentRoadEmpireAndAdvance() {
-        val completed = selectedEmpire
-        val nextEmpire = nextRoadEmpireCandidate()
-        if (roadCompletionNotifiedEmpires.add(completed)) {
-            onRoadEmpireCompleted?.invoke(
-                RoadEmpireCompletionEvent(
-                    completedEmpire = completed,
-                    nextEmpire = nextEmpire,
-                    regularKills = endlessTotalRegularKills,
-                    cycleKills = endlessCycleKills,
-                    bossesDefeated = endlessBossesDefeated,
-                    highestWave = maxOf(endlessBestWave, currentWave),
-                    bestScore = maxOf(endlessBestScore, score),
-                    wavesCompleted = wavesCompleted
-                )
-            )
-        }
-
-        if (nextEmpire == null) {
-            if (currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET &&
-                !isRoadToMillionFinalBattle &&
-                !isRoadToMillionCompleted
-            ) {
-                startRoadToMillionFinalBattle()
-            } else {
-                millionMilestoneAnnounced = true
-                threatAlert = ThreatAlert(
-                    "1,000,000 FOUR-EMPIRE ROAD COMPLETE — LEGENDARY COMMANDER! ENDLESS WAR CONTINUES!",
-                    Color(0xFFFFD600),
-                    6.0f
-                )
-                updateHud()
-            }
-            return
-        }
-
-        val seed = roadNextEmpireSeedProvider?.invoke(nextEmpire) ?: RoadEmpireSeed(
-            regularKills = 0,
-            cycleKills = 0,
-            bossesDefeated = 0,
-            otherEmpiresCappedKills = (roadOtherEmpiresCappedKills + EMPIRE_ENDLESS_CHALLENGE_TARGET)
-                .coerceAtMost(ENDLESS_CHALLENGE_TARGET)
-        )
-
-        for (e in enemies) recycleEnemy(e)
-        enemies.clear()
-        clearEnemyProjectiles()
-        activeBoss = null
-        bossSpawned = false
-        activeEndlessBossType = null
-        endlessBossRewardClaimed = false
-        player.lockedTargetId = null
-        player.lockProgress = 0f
-
-        selectedEmpire = nextEmpire
-        roadOtherEmpiresCappedKills = seed.otherEmpiresCappedKills.coerceAtLeast(0)
-        endlessTotalRegularKills = seed.regularKills.coerceAtLeast(0)
-        endlessCycleKills = seed.cycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_KILLS)
-        endlessCycleSpawned = endlessCycleKills
-        endlessBossesDefeated = seed.bossesDefeated.coerceAtLeast(0)
-        endlessBossRotationIndex = nextEmpire.ordinal
-        kills = endlessTotalRegularKills
-        currentWave = 1
-        endlessCycleWaveIndex = 1
-        wavesCompleted = 0
-        waveEnemiesSpawned = 0
-        waveEnemiesDefeated = 0
-        waveTotalEnemies = minOf(WAVE_1_ENEMY_COUNT, (ENDLESS_BOSS_CYCLE_KILLS - endlessCycleKills).coerceAtLeast(1))
-        waveTransitionTimer = 0f
-        enemySpawnTimer = 0.4f
-        completedWaveNumbers.clear()
-        creditedWaveNumbers.clear()
-        endlessCategoryDeck.clear()
-        empireMilestone250kAnnounced = endlessTotalRegularKills >= EMPIRE_ENDLESS_CHALLENGE_TARGET
-        millionMilestoneAnnounced = currentAggregateChallengeKills() >= ENDLESS_CHALLENGE_TARGET
-
-        hazards.clear()
-        structures.clear()
-        allBarracks.clear()
-        enemyHeadquarters = null
-        furthestGeneratedY = (player.pos.y - 20f).coerceAtLeast(-20f)
-        while (furthestGeneratedY < player.pos.y + 120f) {
-            generateEnvironmentChunk(furthestGeneratedY)
-            furthestGeneratedY += 30f
-        }
-
-        bossEncounterState = BossEncounterState.INITIAL_EXPLORATION
-        bossStateTimer = INITIAL_EXPLORATION_DURATION_SEC
-        val nextStageNum = getStageNumber(nextEmpire)
-        bossAnnouncementTitle = "STAGE $nextStageNum UNLOCKED"
-        bossAnnouncementSubtitle = "${nextEmpire.title} • INITIAL EXPLORATION 15s"
-        threatAlert = ThreatAlert(
-            "${completed.title} 250,000 CLEARED! STAGE $nextStageNum ${nextEmpire.title} UNLOCKED!",
-            nextEmpire.primaryColor,
-            5.5f
-        )
-        syncMusicContext()
-        audioSystem?.playMissionComplete()
-        audioSystem?.playRadioMissionStart()
-        updateHud()
-    }
-
-    private fun startRoadToMillionFinalBattle() {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
-            !isRoadToMillionMode ||
-            isRoadToMillionFinalBattle ||
-            isRoadToMillionCompleted
-        ) {
-            return
-        }
-        millionMilestoneAnnounced = true
-        isRoadToMillionFinalBattle = true
-        for (e in enemies) recycleEnemy(e)
-        enemies.clear()
-        clearEnemyProjectiles()
-        activeBoss = null
-        bossSpawned = false
-        activeEndlessBossType = null
-        endlessBossRewardClaimed = false
-        player.lockedTargetId = null
-        player.lockProgress = 0f
-
-        bossEncounterState = BossEncounterState.BOSS_INTRO
-        bossStateTimer = BOSS_INTRO_DURATION_SEC
-        bossAnnouncementTitle = "FINAL BATTLE — 1,000,000 ACHIEVED"
-        bossAnnouncementSubtitle = "SUPREME ${selectedEmpire.name} EMPEROR APPROACHING"
-        syncMusicContext()
-        audioSystem?.playBossWarning()
-        audioSystem?.playRadioBigBossArrival()
-        threatAlert = ThreatAlert(
-            "1,000,000 ENEMIES DEFEATED! FINAL BATTLE: DEFEAT THE SUPREME EMPEROR TO COMPLETE STAGE 1!",
-            Color(0xFFFFD600),
-            6.0f
-        )
-        updateHud()
-    }
-
-    private fun completeCurrentCampaignWave() {
-        if (gameMode != GameMode.CAMPAIGN ||
-            isGameOver ||
-            isVictory ||
-            bossEncounterState != BossEncounterState.NORMAL_WAVE ||
-            activeBoss != null ||
-            enemies.isNotEmpty()
-        ) {
-            return
-        }
-        val clearedWave = campaignWaveNumber
-        campaignWaveNumber = clearedWave + 1
-        campaignWaveTotalEnemies = 5 + ((campaignWaveNumber - 1) % 4)
-        campaignWaveEnemiesSpawned = 0
-        campaignWaveEnemiesDefeated = 0
-        enemySpawnTimer = 0.35f
-        clearEnemyProjectiles()
-
-        bossEncounterState = BossEncounterState.WAVE_COOLDOWN
-        bossStateTimer = WAVE_COOLDOWN_DURATION_SEC
-        bossAnnouncementTitle = "WAVE $clearedWave CLEARED"
-        bossAnnouncementSubtitle = "NEXT WAVE IN: 4"
-        threatAlert = ThreatAlert(
-            "${selectedEmpire.name} WAVE $clearedWave CLEARED! NEXT WAVE IN 4s",
-            Color(0xFF00E676),
-            3.5f
-        )
-        audioSystem?.playRadioWaveCleared()
-        syncMusicContext()
-        updateHud()
-    }
-
-    private fun updateCampaignWaveCooldown(delta: Float) {
-        if (gameMode != GameMode.CAMPAIGN || bossEncounterState != BossEncounterState.WAVE_COOLDOWN) return
-        bossStateTimer -= delta
-        if (bossStateTimer <= PHASE_TIMER_EPSILON) {
-            bossStateTimer = 0f
-            bossEncounterState = BossEncounterState.NORMAL_WAVE
-            bossAnnouncementTitle = null
-            bossAnnouncementSubtitle = null
-            enemySpawnTimer = 0.45f
-            syncMusicContext()
-            audioSystem?.playRadioWaveTransition()
-            spawnCampaignWaveGroup()
-        } else {
-            val secsLeft = kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
-            bossAnnouncementTitle = "WAVE CLEAR"
-            bossAnnouncementSubtitle = "NEXT WAVE IN: $secsLeft"
-        }
     }
 
     private fun completeCurrentEndlessWave() {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL ||
-            isGameOver ||
+        if (isGameOver ||
             bossEncounterState != BossEncounterState.NORMAL_WAVE ||
             activeBoss != null ||
             enemies.isNotEmpty()
@@ -4987,7 +4020,7 @@ class GameEngine(
         val waveKills = waveTotalEnemies
         val currentEmp = selectedEmpire
         val nextWave = completedWave + 1
-        // Endless sorties stay in the player-selected Empire's theater until the player exits.
+        // Endless sorties stay in the player-selected Empire's theater until the player switches or exits.
         val nextEmp = currentEmp
 
         wavesCompleted++
@@ -5041,8 +4074,6 @@ class GameEngine(
         selectedEmpire = newEmpire
         hazards.clear()
         structures.clear()
-        allBarracks.clear()
-        enemyHeadquarters = null
         activeBoss = null
         bossSpawned = false
         furthestGeneratedY = (player.pos.y - 20f).coerceAtLeast(-20f)
@@ -5064,7 +4095,7 @@ class GameEngine(
      * mitigation before penetrating into the 5-Heart x 10-Hit survival system.
      */
     fun applyPlayerIncomingDamage(rawDamage: Float, hitWeight: Int = 1) {
-        if (isGameOver || isVictory || player.invulnerableTimer > 0f) return
+        if (isGameOver || player.invulnerableTimer > 0f) return
         var remaining = rawDamage.coerceAtLeast(1f)
 
         if (player.shield > 0f) {
@@ -5097,7 +4128,7 @@ class GameEngine(
      * Central 5-Heart x 10-Hit player survival processor.
      */
     fun applyPlayerHit(hits: Int = 1) {
-        if (isGameOver || isVictory || player.invulnerableTimer > 0f) return
+        if (isGameOver || player.invulnerableTimer > 0f) return
         val heartLost = player.applyCombatHit(hits)
         if (player.hearts <= 0) {
             isGameOver = true
@@ -5117,93 +4148,6 @@ class GameEngine(
             createExplosion(player.pos, Color(0xFFFF9100), count = 18, speed = 9f)
             audioSystem?.playExplosion()
         }
-        updateHud()
-    }
-
-    fun damageBarracks(barracks: EnemyBarracks, damage: Float): Boolean {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL || barracks.isDestroyed) return false
-        val wasDestroyed = barracks.takeDamage(damage)
-        createExplosion(barracks.pos, Color(0xFFFF9100), count = 5, speed = 6f)
-        if (wasDestroyed) {
-            player.overdriveCharge = (player.overdriveCharge + 14f).coerceAtMost(100f)
-
-            // Enforce persistent online record & anti-duplicate reward checks
-            val destructionResult = campaignService?.recordBarracksDestruction(barracks)
-                ?: BarracksDestructionResult.FirstTimeDestroyed(barracks.rewardCredits, barracks.scoreReward, barracksDestroyedCount + 1)
-
-            when (destructionResult) {
-                is BarracksDestructionResult.FirstTimeDestroyed -> {
-                    barracksDestroyedCount = allBarracks.count { it.isDestroyed }
-                    score += destructionResult.scoreAwarded
-                    creditsEarned += destructionResult.creditsAwarded
-                }
-                is BarracksDestructionResult.AlreadyDestroyed -> {
-                    barracksDestroyedCount = allBarracks.count { it.isDestroyed }
-                }
-            }
-
-            audioSystem?.playExplosion()
-            createExplosion(barracks.pos, Color(0xFFFF3D00), count = 26, speed = 12f)
-            camera.screenShake = 2.5f
-
-            val isHqUnlocked = barracksDestroyedCount >= 50 || (campaignService?.isHeadquartersUnlocked(selectedEmpire) == true)
-            if (isHqUnlocked) {
-                enemyHeadquarters?.let { hq ->
-                    hq.isUnlocked = true
-                    val distToHq = kotlin.math.hypot(player.pos.x - hq.pos.x, player.pos.y - hq.pos.y)
-                    val inDangerZone = distToHq <= HQ_DANGER_ZONE_RADIUS || player.pos.y >= hq.pos.y - HQ_DANGER_ZONE_RADIUS
-                    if (inDangerZone && !hq.isBossDefeated && !bossSpawned && activeBoss == null) {
-                        spawnEmpireBoss()
-                    } else {
-                        threatAlert = ThreatAlert(
-                            "ALL 50 ${selectedEmpire.name} BARRACKS DESTROYED! ADVANCE TO HQ DANGER ZONE FOR BOSS BATTLE!",
-                            Color(0xFFFF1744),
-                            8.0f
-                        )
-                    }
-                }
-                audioSystem?.playBossWarning()
-            } else {
-                threatAlert = ThreatAlert(
-                    "${selectedEmpire.name} BARRACKS #${barracks.index} DESTROYED! [$barracksDestroyedCount / 50]",
-                    Color(0xFFFFD600),
-                    2.2f
-                )
-            }
-            return true
-        }
-        return false
-    }
-
-    fun destroyHeadquarters() {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) return
-        val hq = enemyHeadquarters ?: return
-        if (hq.isDestroyed || (!hq.isUnlocked && !hq.isBossDefeated)) return
-        if (campaignService != null &&
-            barracksDestroyedCount < 50 &&
-            !campaignService.isHeadquartersUnlocked(selectedEmpire)
-        ) {
-            return
-        }
-        hq.health = 0f
-        hq.hitsRemaining = 0
-        hq.isDestroyed = true
-        campaignService?.recordHeadquartersDestruction(selectedEmpire)
-        score += 15000
-        creditsEarned += 2500
-        isVictory = true
-        threatAlert = ThreatAlert("SUPREME VICTORY: ${selectedEmpire.title} HEADQUARTERS ANNIHILATED!", Color(0xFF00E676), 10.0f)
-        createExplosion(hq.pos, Color(0xFFFF1744), count = 60, speed = 18f)
-        createExplosion(hq.pos + Vector3D(4f, 4f, 2f), Color(0xFFFF9100), count = 40, speed = 15f)
-        createExplosion(hq.pos + Vector3D(-4f, -4f, 2f), Color(0xFFFFD600), count = 40, speed = 15f)
-        syncMusicContext()
-        audioSystem?.playExplosion()
-        if (selectedEmpire == EmpireType.HUMAN) {
-            audioSystem?.playFinalVictory()
-        } else {
-            audioSystem?.playMissionComplete()
-        }
-        camera.screenShake = 5.0f
         updateHud()
     }
 
@@ -5270,12 +4214,6 @@ class GameEngine(
         }
     }
 
-    private fun currentAggregateChallengeKills(): Int {
-        val currentCapped = endlessTotalRegularKills.coerceIn(0, EMPIRE_ENDLESS_CHALLENGE_TARGET)
-        return (roadOtherEmpiresCappedKills.coerceAtLeast(0) + currentCapped)
-            .coerceIn(0, ENDLESS_CHALLENGE_TARGET)
-    }
-
     private fun updateHud() {
         val rocketCdPct = 1.0f
         val missileCdPct = (1.0f - (player.missileTimer / player.missileCooldown)).coerceIn(0f, 1f)
@@ -5283,7 +4221,6 @@ class GameEngine(
         val overdrivePct = (player.overdriveCharge / 100f).coerceIn(0f, 1f)
 
         val lockedName = activeBoss?.name ?: enemies.find { it.id == player.lockedTargetId }?.unitName
-        val hq = enemyHeadquarters
 
         _hudState.value = GameHudState(
             health = player.health,
@@ -5302,7 +4239,7 @@ class GameEngine(
             rocketAmmo = player.maxRocketAmmo,
             maxRocketAmmo = player.maxRocketAmmo,
             rocketCooldownPercent = rocketCdPct,
-            isRocketReady = !isGameOver && !isVictory,
+            isRocketReady = !isGameOver,
             missileAmmo = player.missileAmmo,
             maxMissileAmmo = player.maxMissileAmmo,
             missileReadyPercent = missileCdPct,
@@ -5315,20 +4252,10 @@ class GameEngine(
             isAutoFiring = player.isAutoFiring,
             activeThreat = threatAlert,
             isGameOver = isGameOver,
-            isVictory = if (gameMode == GameMode.ENDLESS_SURVIVAL && !(isRoadToMillionMode && isRoadToMillionCompleted)) false else isVictory,
             activeEmpire = selectedEmpire,
-            stageNumber = getStageNumber(selectedEmpire),
             helicopterClass = player.heloClass,
             bossEntity = activeBoss,
             creditsEarned = creditsEarned,
-            barracksDestroyedCount = barracksDestroyedCount,
-            totalBarracks = if (gameMode == GameMode.ENDLESS_SURVIVAL) 0 else 50,
-            isHeadquartersUnlocked = hq?.isUnlocked ?: false,
-            isHqBossDefeated = hq?.isBossDefeated ?: false,
-            isDangerZoneTriggered = hq?.isDangerZoneTriggered ?: false,
-            hqHitsRemaining = hq?.hitsRemaining ?: 1000,
-            hqMaxHits = hq?.maxHits ?: 1000,
-            headquartersPos = hq?.pos,
             gameMode = gameMode,
             currentWave = currentWave,
             wavesCompleted = wavesCompleted,
@@ -5338,9 +4265,6 @@ class GameEngine(
             endlessBestScore = maxOf(endlessBestScore, score),
             endlessSyncStatus = endlessSyncStatus,
             endlessTotalRegularKills = endlessTotalRegularKills,
-            endlessChallengeTarget = EMPIRE_ENDLESS_CHALLENGE_TARGET,
-            endlessAggregateKills = currentAggregateChallengeKills(),
-            endlessAggregateTarget = ENDLESS_CHALLENGE_TARGET,
             endlessCycleKills = endlessCycleKills,
             endlessCycleRemaining = endlessCycleRemaining,
             endlessCycleTarget = ENDLESS_BOSS_CYCLE_KILLS,
@@ -5351,9 +4275,7 @@ class GameEngine(
             bossAnnouncementTitle = bossAnnouncementTitle,
             bossAnnouncementSubtitle = bossAnnouncementSubtitle,
             cameraZoom = camera.zoom,
-            campaignWave = currentCombatWaveTier(),
             stageWaveLabel = stageWaveLabelFor(currentCombatWaveTier()),
-            isFinalBattle = isFinalBattleActive(),
             nextWaveCountdownSec = if (bossEncounterState == BossEncounterState.WAVE_COOLDOWN) {
                 kotlin.math.ceil(bossStateTimer.toDouble()).toInt().coerceIn(1, 4)
             } else {
@@ -5365,15 +4287,13 @@ class GameEngine(
 
     fun currentMusicPhase(): MusicPhase {
         return when {
-            isVictory || bossEncounterState == BossEncounterState.BOSS_DEFEATED -> MusicPhase.VICTORY_CUE
+            bossEncounterState == BossEncounterState.BOSS_DEFEATED -> MusicPhase.VICTORY_CUE
             activeBoss != null ||
                 bossEncounterState == BossEncounterState.BOSS_INTRO ||
                 bossEncounterState == BossEncounterState.BOSS_ACTIVE -> MusicPhase.BOSS_BATTLE
-            gameMode == GameMode.ENDLESS_SURVIVAL && (
-                bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
-                    bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
-                    bossEncounterState == BossEncounterState.NEXT_WAVE
-                ) -> MusicPhase.EXPLORATION
+            bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
+                bossEncounterState == BossEncounterState.WAVE_COOLDOWN ||
+                bossEncounterState == BossEncounterState.NEXT_WAVE -> MusicPhase.EXPLORATION
             else -> MusicPhase.REGULAR_COMBAT
         }
     }
@@ -5382,143 +4302,17 @@ class GameEngine(
         audioSystem?.setMusicContext(
             empire = selectedEmpire,
             phase = currentMusicPhase(),
-            stageNumber = getStageNumber(selectedEmpire),
-            isFinalBattle = isFinalBattleActive(),
+            stageNumber = selectedEmpire.ordinal + 1,
+            isFinalBattle = false,
             isMiniBoss = enemies.any { it.isMiniBoss }
         )
     }
 
     fun transitionToEmpire(newEmpire: EmpireType) {
-        selectedEmpire = newEmpire
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            transitionEndlessEmpire(newEmpire, currentWave)
-            return
-        }
-        threatAlert = ThreatAlert("WAR THEATER: ${newEmpire.title} OPEN-WORLD SORTIE", newEmpire.primaryColor, 5.0f)
-        hazards.clear()
-        structures.clear()
-        allBarracks.clear()
-        barracksDestroyedCount = 0
-        enemyHeadquarters = null
-        activeBoss = null
-        bossSpawned = false
-        furthestGeneratedY = player.pos.y
-        initOpenWorldObjectives()
-        generateEnvironmentChunk(furthestGeneratedY)
-        syncMusicContext()
-        updateHud()
-    }
-
-    private fun initOpenWorldObjectives() {
-        allBarracks.clear()
-        // Procedurally distribute 50 distinct barracks across the expansive open-world theater
-        val random = java.util.Random(selectedEmpire.ordinal * 1000L + 42L)
-        val empireDefenders = when (selectedEmpire) {
-            EmpireType.HUMAN -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER)
-            EmpireType.ORC -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT)
-            EmpireType.DRAGON -> listOf(EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER)
-            EmpireType.ALIEN -> listOf(EnemyCategory.FIGHTER_AIRCRAFT, EnemyCategory.ATTACK_HELICOPTER, EnemyCategory.FIGHTER_AIRCRAFT)
-        }
-
-        for (i in 1..50) {
-            val posX = (random.nextFloat() * 340f - 170f)
-            val posY = 35f + (i * 18.0f) + (random.nextFloat() * 8f - 4f)
-            val barracksId = "BARRACKS_${selectedEmpire.name}_$i"
-            val barracksName = "${selectedEmpire.name} BARRACKS OUTPOST #$i"
-
-            val isAlreadyDestroyed = campaignService?.isBarracksDestroyed(barracksId) == true
-
-            val barracks = EnemyBarracks(
-                id = barracksId,
-                index = i,
-                empire = selectedEmpire,
-                name = barracksName,
-                pos = Vector3D(posX, posY, 0.1f),
-                health = if (isAlreadyDestroyed) 0f else 100f,
-                maxHealth = 100f,
-                hitsRemaining = if (isAlreadyDestroyed) 0 else 100,
-                maxHits = 100,
-                isDestroyed = isAlreadyDestroyed,
-                isDiscovered = isAlreadyDestroyed,
-                defenderTypes = empireDefenders
-            )
-            allBarracks.add(barracks)
-
-            // Register Barracks Physical 3D Structure in world
-            structures.add(
-                TerrainStructure(
-                    id = "STRUCT_BARRACKS_$i",
-                    type = StructureType.BARRACKS_FORT,
-                    empire = selectedEmpire,
-                    pos = Vector3D(posX, posY, 0.1f),
-                    width = 8.0f,
-                    length = 8.0f,
-                    height = 5.0f
-                )
-            )
-
-            // Spawn localized defenders initially only for frontline barracks (Y <= 95)
-            if (!isAlreadyDestroyed && posY <= 95f) {
-                spawnBarracksDefenders(barracks)
-            }
-        }
-
-        barracksDestroyedCount = allBarracks.count { it.isDestroyed }
-
-        // Fortified Enemy Headquarters located at the apex of the territory (Y = 1020f), 1,000 Hits
-        val hqName = "${selectedEmpire.name} SUPREME CITADEL & HEADQUARTERS"
-        val isHqUnlocked = barracksDestroyedCount >= 50 || (campaignService?.isHeadquartersUnlocked(selectedEmpire) == true)
-        val isHqDestroyed = campaignService?.isHeadquartersDestroyed(selectedEmpire) == true
-
-        val hq = EnemyHeadquarters(
-            id = "HQ_${selectedEmpire.name}",
-            empire = selectedEmpire,
-            name = hqName,
-            pos = Vector3D(0f, 1020f, 0.1f),
-            isUnlocked = isHqUnlocked,
-            isDestroyed = isHqDestroyed,
-            health = if (isHqDestroyed) 0f else 1000f,
-            maxHealth = 1000f,
-            hitsRemaining = if (isHqDestroyed) 0 else 1000,
-            maxHits = 1000
-        )
-        enemyHeadquarters = hq
-        structures.add(
-            TerrainStructure(
-                id = "STRUCT_HQ",
-                type = StructureType.HEADQUARTERS_FORT,
-                empire = selectedEmpire,
-                pos = hq.pos,
-                width = 16.0f,
-                length = 16.0f,
-                height = 10.0f
-            )
-        )
-    }
-
-    private fun spawnBarracksDefenders(barracks: EnemyBarracks) {
-        if (barracks.isDestroyed || barracks.defendersSpawned || bossEncounterState == BossEncounterState.WAVE_COOLDOWN) return
-        barracks.defendersSpawned = true
-        val defenders = barracks.defenderTypes
-        val waveTier = currentCombatWaveTier()
-        val spawnBaseY = maxOf(barracks.pos.y + 8.0f, player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y)
-        if (defenders.size >= 2) {
-            spawnSeparatedAirEnemy(defenders[0], barracks.pos.x - 24.0f, spawnBaseY, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 0, laneAnchorX = -24.0f)
-            spawnSeparatedAirEnemy(defenders[1], barracks.pos.x + 24.0f, spawnBaseY + 14.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 1, laneAnchorX = 24.0f)
-        }
-        if (defenders.size >= 3 && barracks.index % 2 == 0) {
-            spawnSeparatedAirEnemy(defenders[2], barracks.pos.x, spawnBaseY + 24.0f, alerted = barracks.isAlertTriggered, isHeavyUnit = waveTier >= 5, formationRow = 1, laneAnchorX = 0.0f)
-        }
+        transitionEndlessEmpire(newEmpire, currentWave)
     }
 
     private fun generateInitialEnvironment() {
-        if (gameMode == GameMode.CAMPAIGN) {
-            initOpenWorldObjectives()
-        } else {
-            allBarracks.clear()
-            enemyHeadquarters = null
-            barracksDestroyedCount = 0
-        }
         furthestGeneratedY = -20f
         while (furthestGeneratedY < 120f) {
             generateEnvironmentChunk(furthestGeneratedY)
@@ -5531,34 +4325,6 @@ class GameEngine(
         while (furthestGeneratedY < player.pos.y + 110f) {
             generateEnvironmentChunk(furthestGeneratedY)
             furthestGeneratedY += 30f
-        }
-
-        // Territory proximity trigger: entering a barracks zone alerts the garrison & spawns tank/troop patrol from distant boundary
-        for (b in allBarracks) {
-            val distToBarracks = (b.pos - player.pos).length()
-            if (!b.isDiscovered && distToBarracks < player.radarRange + 25f) {
-                b.isDiscovered = true
-            }
-            if (!b.isDestroyed && !b.isAlertTriggered && distToBarracks < 52f) {
-                b.isAlertTriggered = true
-                if (threatAlert == null) {
-                    threatAlert = ThreatAlert(
-                        "TERRITORY ALERT: BARRACKS #${b.index} GARRISON MOBILIZED!",
-                        selectedEmpire.primaryColor,
-                        2.0f
-                    )
-                }
-                if (enemies.size < MAX_ACTIVE_ENEMIES && bossEncounterState == BossEncounterState.NORMAL_WAVE) {
-                    val distantY = maxOf(b.pos.y + 12f, player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y)
-                    spawnSeparatedAirEnemy(EnemyCategory.ATTACK_HELICOPTER, b.pos.x, distantY, alerted = true)
-                }
-            }
-            if (!b.isDestroyed && !b.defendersSpawned &&
-                b.pos.y >= player.pos.y - 20f && b.pos.y <= player.pos.y + 75f &&
-                enemies.size < MAX_ACTIVE_ENEMIES
-            ) {
-                spawnBarracksDefenders(b)
-            }
         }
 
         val hIt = hazards.iterator()
@@ -5580,13 +4346,7 @@ class GameEngine(
                 h.state = HazardState.DORMANT
             }
 
-            val isPeacefulCooldownPhase = bossEncounterState == BossEncounterState.WAVE_COOLDOWN || (
-                gameMode == GameMode.ENDLESS_SURVIVAL && (
-                    bossEncounterState == BossEncounterState.INITIAL_EXPLORATION ||
-                        bossEncounterState == BossEncounterState.BOSS_DEFEATED ||
-                        bossEncounterState == BossEncounterState.NEXT_WAVE
-                    )
-                )
+            val isPeacefulCooldownPhase = isEndlessPeacefulPhase()
             if (h.state == HazardState.ACTIVE && !isPeacefulCooldownPhase) {
                 val dist = (Vector3D(h.pos.x, h.pos.y, player.pos.z) - player.pos).length()
                 if (dist < h.radius) {
@@ -5605,15 +4365,10 @@ class GameEngine(
             hazards.removeAt(0)
         }
 
-        // Clean up distant decorative structures to maintain Android performance (keeping Barracks and HQ intact)
-        structures.removeAll {
-            it.type != StructureType.BARRACKS_FORT && it.type != StructureType.HEADQUARTERS_FORT && it.pos.y < camera.y - 80.0f
-        }
+        // Clean up distant decorative structures to maintain Android performance
+        structures.removeAll { it.pos.y < camera.y - 80.0f }
         while (structures.size > MAX_STRUCTURES) {
-            val idx = structures.indexOfFirst {
-                it.type != StructureType.BARRACKS_FORT && it.type != StructureType.HEADQUARTERS_FORT
-            }
-            if (idx >= 0) structures.removeAt(idx) else break
+            structures.removeAt(0)
         }
     }
 

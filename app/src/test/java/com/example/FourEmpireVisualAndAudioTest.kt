@@ -240,16 +240,6 @@ class FourEmpireVisualAndAudioTest {
             // Switching empire updates music empire immediately
             engine.transitionToEmpire(EmpireType.ALIEN)
             assertEquals(EmpireType.ALIEN, audio.currentMusicEmpire)
-
-            // Campaign HQ destruction triggers VICTORY_CUE
-            val campaign = GameEngine(selectedEmpire = EmpireType.ORC, audioSystem = audio, gameMode = GameMode.CAMPAIGN)
-            assertEquals(EmpireType.ORC, audio.currentMusicEmpire)
-            assertEquals(MusicPhase.REGULAR_COMBAT, audio.currentMusicPhase)
-            campaign.allBarracks.forEach { it.isDestroyed = true }
-            campaign.barracksDestroyedCount = 50
-            campaign.enemyHeadquarters?.isUnlocked = true
-            campaign.destroyHeadquarters()
-            assertEquals(MusicPhase.VICTORY_CUE, audio.currentMusicPhase)
         } finally {
             audio.release()
         }

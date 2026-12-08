@@ -35,71 +35,6 @@ enum class EndlessBossType(
     HEAVY_AIRCRAFT_BOSS("VALKYRIE DREADNOUGHT", "HEAVY AIRCRAFT BOSS", Color(0xFFD500F9))
 }
 
-data class EnemyBarracks(
-    val id: String,
-    val index: Int, // 1 to 50
-    val empire: EmpireType,
-    val name: String,
-    var pos: Vector3D,
-    var health: Float = 100f,
-    val maxHealth: Float = 100f,
-    var isDestroyed: Boolean = false,
-    var isDiscovered: Boolean = false,
-    val defenderIds: MutableList<String> = mutableListOf(),
-    val defenderTypes: List<EnemyCategory> = listOf(EnemyCategory.INFANTRY_SOLDIER, EnemyCategory.ROCKET_SOLDIER),
-    val rewardCredits: Int = 200,
-    val scoreReward: Int = 1000,
-    var defendersSpawned: Boolean = false,
-    var hitsRemaining: Int = 100,
-    val maxHits: Int = 100,
-    var hitFlashTimer: Float = 0f,
-    var isAlertTriggered: Boolean = false
-) {
-    fun takeDamage(amount: Float): Boolean {
-        if (isDestroyed) return false
-        health = kotlin.math.max(0f, health - amount)
-        hitsRemaining = kotlin.math.ceil(health).toInt().coerceIn(0, maxHits)
-        hitFlashTimer = 0.16f
-        if (health <= 0f || hitsRemaining <= 0) {
-            health = 0f
-            hitsRemaining = 0
-            isDestroyed = true
-            return true
-        }
-        return false
-    }
-}
-
-data class EnemyHeadquarters(
-    val id: String,
-    val empire: EmpireType,
-    val name: String,
-    var pos: Vector3D,
-    var isUnlocked: Boolean = false,
-    var isDestroyed: Boolean = false,
-    var health: Float = 1000f,
-    val maxHealth: Float = 1000f,
-    var hitsRemaining: Int = 1000,
-    val maxHits: Int = 1000,
-    var isBossDefeated: Boolean = false,
-    var isDangerZoneTriggered: Boolean = false,
-    var hitFlashTimer: Float = 0f
-) {
-    fun takeHitDamage(hits: Int): Boolean {
-        if (!isUnlocked || !isBossDefeated || isDestroyed) return false
-        val safeHits = hits.coerceAtLeast(1)
-        hitsRemaining = (hitsRemaining - safeHits).coerceAtLeast(0)
-        health = hitsRemaining.toFloat()
-        hitFlashTimer = 0.14f
-        if (hitsRemaining <= 0) {
-            health = 0f
-            isDestroyed = true
-            return true
-        }
-        return false
-    }
-}
-
 data class PlayerHelo(
     var pos: Vector3D = Vector3D(0f, 0f, 9.5f),
     var velocity: Vector3D = Vector3D(0f, 0f, 0f),
@@ -559,7 +494,6 @@ data class BossCombatEntity(
     var laserTargetX: Float = pos.x,
     var laserDamageTickTimer: Float = 0f,
     var bombSalvoCount: Int = 3,
-    val isFinalBoss: Boolean = false,
     var activeAttackWarning: String? = null,
     val visualEmpire: EmpireType = empire
 ) {
@@ -670,8 +604,6 @@ enum class StructureType {
     MISSILE_SILO,
     RADAR_DOME,
     AIRCRAFT_CARRIER_DECK,
-    BARRACKS_FORT,
-    HEADQUARTERS_FORT,
     DENSE_FOREST,
     MOUNTAIN_HILL
 }

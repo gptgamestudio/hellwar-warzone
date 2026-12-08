@@ -128,7 +128,6 @@ class OrientationAndScaleTest {
             MyApplicationTheme {
                 GamePlayScreen(
                     selectedEmpire = EmpireType.DRAGON,
-                    gameMode = GameMode.CAMPAIGN,
                     onReturnToMenu = {}
                 )
             }
@@ -160,7 +159,7 @@ class OrientationAndScaleTest {
     }
 
     private fun assertResponsiveLandscapeHud() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.lockedTargetId = "target_1"
         engine.player.lockProgress = 1.0f
         engine.update(0.05f)
@@ -247,11 +246,11 @@ class OrientationAndScaleTest {
         val drawScope = CanvasDrawScope()
         val density = Density(1f)
 
-        // Verify rendering across all 4 Empires, Campaign & Endless modes, flagship bosses, and air enemies
+        // Verify rendering across all 4 Empires in Endless mode, flagship bosses, and air enemies
         val combinations = listOf(
-            EmpireType.DRAGON to GameMode.CAMPAIGN,
+            EmpireType.DRAGON to GameMode.ENDLESS_SURVIVAL,
             EmpireType.ALIEN to GameMode.ENDLESS_SURVIVAL,
-            EmpireType.ORC to GameMode.CAMPAIGN,
+            EmpireType.ORC to GameMode.ENDLESS_SURVIVAL,
             EmpireType.HUMAN to GameMode.ENDLESS_SURVIVAL
         )
 
@@ -261,7 +260,8 @@ class OrientationAndScaleTest {
             val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())
             val engine = GameEngine(selectedEmpire = empire, gameMode = mode)
-            engine.spawnEmpireBoss()
+            engine.enemies.clear()
+            engine.spawnEndlessBigBoss()
             val boss = engine.activeBoss!!
             assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
             assertTrue(
@@ -323,11 +323,12 @@ class OrientationAndScaleTest {
 
     @Test
     fun collisionHitboxes_remainUnchangedOnAirSizeReduction() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         assertEquals(5.8f, engine.enemyHitRadius(EnemyCategory.ATTACK_HELICOPTER), 0.001f)
         assertEquals(5.8f, engine.enemyHitRadius(EnemyCategory.FIGHTER_AIRCRAFT), 0.001f)
 
-        engine.spawnEmpireBoss()
+        engine.enemies.clear()
+        engine.spawnEndlessBigBoss()
         val boss = engine.activeBoss!!
         val initialShield = boss.shield
         // Impact along expanded 5x wing hull must register cleanly
@@ -337,20 +338,24 @@ class OrientationAndScaleTest {
 
     @Test
     fun airOnlySpawning_andFormationSeparation_preventGroundUnitsAndAircraftClustering() {
-        val campaignEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.CAMPAIGN)
-        assertTrue(campaignEngine.enemies.isNotEmpty())
+        val endlessEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.ENDLESS_SURVIVAL)
+        repeat(160) {
+            endlessEngine.player.invulnerableTimer = 1.0f
+            endlessEngine.update(0.10f)
+        }
+        assertTrue(endlessEngine.enemies.isNotEmpty())
         assertTrue(
-            "Campaign must only spawn Attack Helicopters and Fighter Aircraft",
-            campaignEngine.enemies.all {
+            "Endless Battle must only spawn Attack Helicopters and Fighter Aircraft",
+            endlessEngine.enemies.all {
                 it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT
             }
         )
 
-        // Advance Campaign and simulate 4 clustered helicopters starting close together -> smoothly separate
-        campaignEngine.player.isAutoFiring = false
-        campaignEngine.enemies.clear()
+        // Simulate 4 clustered helicopters starting close together -> smoothly separate
+        endlessEngine.player.isAutoFiring = false
+        endlessEngine.enemies.clear()
         for (i in 0 until 4) {
-            campaignEngine.enemies.add(
+            endlessEngine.enemies.add(
                 EnemyTarget(
                     id = "cluster_heli_$i",
                     empire = EmpireType.HUMAN,
@@ -367,10 +372,10 @@ class OrientationAndScaleTest {
             )
         }
         repeat(60) {
-            campaignEngine.player.invulnerableTimer = 1.0f
-            campaignEngine.update(0.05f)
+            endlessEngine.player.invulnerableTimer = 1.0f
+            endlessEngine.update(0.05f)
         }
-        val helis = campaignEngine.enemies.filter { it.category == EnemyCategory.ATTACK_HELICOPTER }
+        val helis = endlessEngine.enemies.filter { it.category == EnemyCategory.ATTACK_HELICOPTER }
         assertTrue("All 4 test helicopters stay active in formation", helis.size >= 4)
         for (i in helis.indices) {
             for (j in i + 1 until helis.size) {
@@ -385,9 +390,9 @@ class OrientationAndScaleTest {
         }
 
         // Simulate 3 Fighter Aircraft starting clustered on approach -> maintain lateral lane spacing
-        campaignEngine.enemies.clear()
+        endlessEngine.enemies.clear()
         for (i in 0 until 3) {
-            campaignEngine.enemies.add(
+            endlessEngine.enemies.add(
                 EnemyTarget(
                     id = "cluster_jet_$i",
                     empire = EmpireType.ALIEN,
@@ -404,10 +409,10 @@ class OrientationAndScaleTest {
             )
         }
         repeat(16) {
-            campaignEngine.player.invulnerableTimer = 1.0f
-            campaignEngine.update(0.05f)
+            endlessEngine.player.invulnerableTimer = 1.0f
+            endlessEngine.update(0.05f)
         }
-        val jets = campaignEngine.enemies.filter { it.category == EnemyCategory.FIGHTER_AIRCRAFT }
+        val jets = endlessEngine.enemies.filter { it.category == EnemyCategory.FIGHTER_AIRCRAFT }
         assertTrue("Fighter squadron stays active during pass", jets.size >= 3)
         for (i in jets.indices) {
             for (j in i + 1 until jets.size) {
@@ -423,19 +428,8 @@ class OrientationAndScaleTest {
     }
 
     @Test
-    fun allFourEmpires_spawnAirOnlyEnemiesAcrossCampaignAndEndless() {
+    fun allFourEmpires_spawnAirOnlyEnemiesInEndless() {
         for (empire in EmpireType.entries) {
-            val campaign = GameEngine(selectedEmpire = empire, gameMode = GameMode.CAMPAIGN)
-            campaign.player.isAutoFiring = false
-            assertTrue("${empire.name} Campaign must spawn initial air enemies", campaign.enemies.isNotEmpty())
-            assertTrue(
-                "${empire.name} Campaign must spawn air-only enemies",
-                campaign.enemies.all {
-                    !it.isGroundUnit &&
-                        (it.category == EnemyCategory.ATTACK_HELICOPTER || it.category == EnemyCategory.FIGHTER_AIRCRAFT)
-                }
-            )
-
             val endless = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             endless.player.isAutoFiring = false
             // Step 18.0s (120 * 0.15f, within 0.16f safeDelta clamp) past 15s initial exploration
@@ -456,12 +450,16 @@ class OrientationAndScaleTest {
 
     @Test
     fun bigBoss_remainsAirborneAcrossAllEmpiresAndMaintainsAircraftSpacing() {
-        // Verify Campaign flagship bosses across all 4 Empires stay airborne across approach, attack, evade, and retreat
+        // Verify flagship bosses across all 4 Empires stay airborne across approach, attack, evade, and retreat
         for (empire in EmpireType.entries) {
-            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.CAMPAIGN)
+            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             engine.player.isAutoFiring = false
+            repeat(160) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
             engine.enemies.clear()
-            engine.spawnEmpireBoss()
+            engine.spawnEndlessBigBoss()
             val boss = engine.activeBoss!!
             boss.isEvading = true
             boss.evadeTimer = 0.6f
@@ -566,6 +564,10 @@ class OrientationAndScaleTest {
         for (empire in EmpireType.entries) {
             val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             engine.enemies.clear()
+            engine.spawnEndlessBigBoss()
+            val boss = engine.activeBoss!!
+            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
+            boss.hitFlashTimer = 0.1f
             engine.enemies.add(
                 EnemyTarget(
                     id = "${empire.name}_heli_sprite",
@@ -600,10 +602,6 @@ class OrientationAndScaleTest {
                     isAlerted = true
                 )
             )
-            engine.spawnEmpireBoss()
-            val boss = engine.activeBoss!!
-            assertEquals(5.25f, renderer.bossVisualScale(boss), 0.001f)
-            boss.hitFlashTimer = 0.1f
 
             val bitmap = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap.asImageBitmap())

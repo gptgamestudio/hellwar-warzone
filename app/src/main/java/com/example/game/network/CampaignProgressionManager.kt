@@ -7,36 +7,6 @@ import com.example.game.model.EmpireType
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Exact mid-stage continuation snapshot so the player can pause/exit via the Back arrow
- * and resume seamlessly from the Dashboard "CONTINUE" button without losing barracks,
- * boss, HQ, or heart/hit progress.
- */
-data class SortieCheckpoint(
-    val empire: EmpireType,
-    val stageNumber: Int,
-    val playerX: Float,
-    val playerY: Float,
-    val hearts: Int,
-    val hitsRemainingInHeart: Int,
-    val score: Int,
-    val kills: Int,
-    val creditsEarned: Int,
-    val destroyedBarracksIds: Set<String>,
-    val bossSpawned: Boolean,
-    val bossDefeated: Boolean,
-    val bossHitsRemaining: Int,
-    val hqUnlocked: Boolean,
-    val hqHitsRemaining: Int,
-    val overdriveCharge: Float = 0f,
-    val savedAtMs: Long = System.currentTimeMillis(),
-    val campaignWave: Int = 1,
-    val campaignWaveEnemiesSpawned: Int = 0,
-    val campaignWaveEnemiesDefeated: Int = 0,
-    val campaignWaveTotalEnemies: Int = 5,
-    val waveCooldownRemainingSec: Float = 0f
-)
-
 data class EndlessCheckpoint(
     val currentWave: Int,
     val wavesCompleted: Int,
@@ -64,19 +34,16 @@ data class EndlessCheckpoint(
     val activeBossMaxHealth: Float = 0f,
     val activeBossHitsRemaining: Int = 0,
     val bossRewardClaimed: Boolean = false,
-    val isRoadToMillion: Boolean = false,
     val waveCooldownRemainingSec: Float = 0f
 )
 
 /**
- * Tracks the pilot's active / last-flown stage across Campaign, Road-to-1,000,000, and 4-Empire Endless
- * so offline disconnects or breaks never downgrade achieved stages and returning online enforces continuation.
+ * Tracks the pilot's active / last-flown Endless Battle empire so offline disconnects or
+ * breaks resume the exact empire and wave checkpoint when returning online.
  */
 data class ActiveFlightSession(
-    val gameMode: GameMode,
+    val gameMode: GameMode = GameMode.ENDLESS_SURVIVAL,
     val empire: EmpireType,
-    val stageNumber: Int,
-    val isRoadToMillion: Boolean = false,
     val wasInterruptedInBattle: Boolean = false,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
@@ -90,15 +57,9 @@ data class EmpireEndlessProgress(
     val bestSurvivalScore: Int = 0,
     val totalWavesCompleted: Int = 0
 ) {
-    val cappedChallengeKills: Int
-        get() = regularKills.coerceIn(0, CampaignProgressionManager.EMPIRE_ENDLESS_KILL_TARGET)
-
-    val isTargetReached: Boolean
-        get() = regularKills >= CampaignProgressionManager.EMPIRE_ENDLESS_KILL_TARGET
-
-    val progressFraction: Float
-        get() = (cappedChallengeKills.toFloat() / CampaignProgressionManager.EMPIRE_ENDLESS_KILL_TARGET.toFloat())
-            .coerceIn(0f, 1f)
+    val cycleProgressFraction: Float
+        get() = (cycleKills.coerceIn(0, CampaignProgressionManager.ENDLESS_BOSS_CYCLE_SIZE).toFloat() /
+            CampaignProgressionManager.ENDLESS_BOSS_CYCLE_SIZE.toFloat()).coerceIn(0f, 1f)
 }
 
 data class EndlessSurvivalRecord(
@@ -111,13 +72,6 @@ data class EndlessSurvivalRecord(
 ) {
     fun progressFor(empire: EmpireType): EmpireEndlessProgress =
         empireProgress[empire] ?: EmpireEndlessProgress(empire)
-
-    val cappedFourEmpireKills: Int
-        get() = if (empireProgress.isNotEmpty()) {
-            EmpireType.entries.sumOf { progressFor(it).cappedChallengeKills }
-        } else {
-            totalRegularKills.coerceIn(0, CampaignProgressionManager.TOTAL_ENDLESS_KILL_TARGET)
-        }
 
     val uncappedFourEmpireKills: Int
         get() = if (empireProgress.isNotEmpty()) {
@@ -132,9 +86,6 @@ data class EndlessSurvivalRecord(
         } else {
             totalBossesDefeated.coerceAtLeast(0)
         }
-
-    val conqueredEmpireCount: Int
-        get() = EmpireType.entries.count { progressFor(it).isTargetReached }
 
     val bestWaveAcrossEmpires: Int
         get() = maxOf(highestWave, empireProgress.values.maxOfOrNull { it.highestWave } ?: 0)
@@ -156,9 +107,9 @@ data class AdContinueQuota(
 }
 
 /**
- * Pure Kotlin progression, sequential stage-locking, checkpoint persistence, and 24-hour
- * rewarded-ad continue quota manager. Supports both Android SharedPreferences and in-memory
- * storage for fast deterministic unit testing.
+ * Per-empire Endless Battle progression, checkpoint persistence, legacy save migration,
+ * and 24-hour rewarded-ad continue quota manager. Supports both Android SharedPreferences
+ * and in-memory storage for deterministic unit testing.
  */
 class CampaignProgressionManager(
     private val prefs: SharedPreferences? = null,
@@ -168,20 +119,15 @@ class CampaignProgressionManager(
         const val PREFS_NAME = "hellwar_progression_prefs"
         const val MAX_DAILY_REWARDED_CONTINUES = 10
         const val RESET_WINDOW_MS = 24L * 60L * 60L * 1000L // 24 hours
-        const val EMPIRE_ENDLESS_KILL_TARGET = 250_000
-        const val TOTAL_ENDLESS_KILL_TARGET = 1_000_000
         const val ENDLESS_BOSS_CYCLE_SIZE = 100
 
-        /** Strict campaign order: Stage 1 -> 2 -> 3 -> 4 (no advance stage skipping). */
-        val STAGE_ORDER: List<EmpireType> = listOf(
+        val EMPIRE_ORDER: List<EmpireType> = listOf(
             EmpireType.DRAGON,
             EmpireType.ALIEN,
             EmpireType.ORC,
             EmpireType.HUMAN
         )
 
-        private const val KEY_CHECKPOINT_JSON = "checkpoint_json"
-        private const val KEY_LOCAL_COMPLETED_STAGES = "local_completed_stages"
         private const val KEY_QUOTA_WINDOW_START_MS = "ad_quota_window_start_ms"
         private const val KEY_QUOTA_USED_COUNT = "ad_quota_used_count"
         private const val KEY_ENDLESS_CHECKPOINT_JSON = "endless_checkpoint_json"
@@ -195,7 +141,6 @@ class CampaignProgressionManager(
         private const val KEY_ENDLESS_TOTAL_BOSSES_DEFEATED = "endless_total_bosses_defeated"
         private const val KEY_ENDLESS_EMPIRE_PROGRESS_PREFIX = "endless_emp_progress"
         private const val KEY_ACTIVE_FLIGHT_SESSION = "active_flight_session_json"
-        private const val KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE = "highest_achieved_campaign_empire"
 
         @Volatile
         private var instance: CampaignProgressionManager? = null
@@ -210,8 +155,6 @@ class CampaignProgressionManager(
     }
 
     // In-memory mirrors used when prefs == null (JVM tests) and as fast cache at runtime
-    private var memoryCheckpointJson: String? = null
-    private val memoryCompletedStages = mutableSetOf<String>()
     private var memoryQuotaWindowStartMs: Long = 0L
     private var memoryQuotaUsedCount: Int = 0
     private val memoryEndlessCheckpoints = mutableMapOf<String, String>()
@@ -220,203 +163,6 @@ class CampaignProgressionManager(
     private val memoryEndlessRecords = mutableMapOf<String, EndlessSurvivalRecord>()
     private val memoryEmpireProgress = mutableMapOf<String, MutableMap<EmpireType, EmpireEndlessProgress>>()
     private val memoryActiveFlightSessions = mutableMapOf<String, ActiveFlightSession>()
-    private val memoryHighestAchievedEmpire = mutableMapOf<String, EmpireType>()
-
-    fun getStageNumber(empire: EmpireType): Int {
-        val idx = STAGE_ORDER.indexOf(empire)
-        return if (idx >= 0) idx + 1 else 1
-    }
-
-    fun getEmpireForStage(stageNumber: Int): EmpireType {
-        return STAGE_ORDER.getOrElse(stageNumber - 1) { STAGE_ORDER.first() }
-    }
-
-    fun getNextStage(empire: EmpireType): EmpireType? {
-        val idx = STAGE_ORDER.indexOf(empire)
-        return if (idx >= 0 && idx + 1 < STAGE_ORDER.size) STAGE_ORDER[idx + 1] else null
-    }
-
-    fun markStageCompleted(uid: String, empire: EmpireType) {
-        val key = "${KEY_LOCAL_COMPLETED_STAGES}_$uid"
-        val current = getLocallyCompletedStages(uid).toMutableSet()
-        current.add(empire.name)
-        if (prefs != null) {
-            prefs.edit().putStringSet(key, current).apply()
-        } else {
-            memoryCompletedStages.add("${uid}_${empire.name}")
-        }
-    }
-
-    private fun getLocallyCompletedStages(uid: String): Set<String> {
-        return if (prefs != null) {
-            prefs.getStringSet("${KEY_LOCAL_COMPLETED_STAGES}_$uid", emptySet()) ?: emptySet()
-        } else {
-            val prefix = "${uid}_"
-            memoryCompletedStages.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }.toSet()
-        }
-    }
-
-    fun isStageCompleted(empire: EmpireType, campaignState: GlobalCampaignState?, uid: String = "default"): Boolean {
-        if (campaignState != null) {
-            return when (empire) {
-                EmpireType.DRAGON -> campaignState.dragonProgress.isHeadquartersDestroyed
-                EmpireType.ALIEN -> campaignState.alienProgress.isHeadquartersDestroyed
-                EmpireType.ORC -> campaignState.orcProgress.isHeadquartersDestroyed
-                EmpireType.HUMAN -> campaignState.humanProgress.isHeadquartersDestroyed
-            }
-        }
-        return getLocallyCompletedStages(uid).contains(empire.name)
-    }
-
-    /**
-     * Sequential stage gate: Stage 1 is always unlocked. Stage N (2..4) unlocks ONLY
-     * once Stage N-1 Headquarters has been destroyed (no advance skipping allowed).
-     */
-    fun isStageUnlocked(empire: EmpireType, campaignState: GlobalCampaignState?, uid: String = "default"): Boolean {
-        val idx = STAGE_ORDER.indexOf(empire)
-        if (idx <= 0) return true
-        val previousEmpire = STAGE_ORDER[idx - 1]
-        return isStageCompleted(previousEmpire, campaignState, uid)
-    }
-
-    fun getHighestUnlockedEmpire(campaignState: GlobalCampaignState?, uid: String = "default"): EmpireType {
-        var highest = STAGE_ORDER.first()
-        for (empire in STAGE_ORDER) {
-            if (isStageUnlocked(empire, campaignState, uid)) {
-                highest = empire
-            } else {
-                break
-            }
-        }
-        return highest
-    }
-
-    /**
-     * Road to 1,000,000 progression:
-     * An empire is completed once its Endless regular enemy kills reach 250,000.
-     * Boss defeats are tracked separately and do not substitute for regular kills.
-     */
-    fun isRoadToMillionEmpireCompleted(empire: EmpireType, endlessRecord: EndlessSurvivalRecord): Boolean {
-        return endlessRecord.progressFor(empire).regularKills >= EMPIRE_ENDLESS_KILL_TARGET
-    }
-
-    /**
-     * Stage 1 (DRAGON) is always unlocked. Stage N (ALIEN -> ORC -> HUMAN) unlocks ONLY
-     * when Stage N-1 reaches 250,000 regular enemy kills.
-     */
-    fun isRoadToMillionEmpireUnlocked(empire: EmpireType, endlessRecord: EndlessSurvivalRecord): Boolean {
-        val idx = STAGE_ORDER.indexOf(empire)
-        if (idx <= 0) return true
-        val previousEmpire = STAGE_ORDER[idx - 1]
-        return isRoadToMillionEmpireCompleted(previousEmpire, endlessRecord)
-    }
-
-    /**
-     * Returns the current active Road to 1,000,000 empire: the first unlocked empire in
-     * STAGE_ORDER that has not yet reached 250,000 regular kills, or HUMAN if all 4 are complete.
-     */
-    fun getHighestUnlockedRoadToMillionEmpire(endlessRecord: EndlessSurvivalRecord): EmpireType {
-        var active = STAGE_ORDER.first()
-        for (empire in STAGE_ORDER) {
-            if (!isRoadToMillionEmpireUnlocked(empire, endlessRecord)) {
-                break
-            }
-            active = empire
-            if (!isRoadToMillionEmpireCompleted(empire, endlessRecord)) {
-                return empire
-            }
-        }
-        return active
-    }
-
-    fun saveCheckpoint(uid: String, checkpoint: SortieCheckpoint) {
-        val json = JSONObject().apply {
-            put("empire", checkpoint.empire.name)
-            put("stageNumber", checkpoint.stageNumber)
-            put("playerX", checkpoint.playerX.toDouble())
-            put("playerY", checkpoint.playerY.toDouble())
-            put("hearts", checkpoint.hearts)
-            put("hitsRemainingInHeart", checkpoint.hitsRemainingInHeart)
-            put("score", checkpoint.score)
-            put("kills", checkpoint.kills)
-            put("creditsEarned", checkpoint.creditsEarned)
-            put("destroyedBarracksIds", JSONArray(checkpoint.destroyedBarracksIds.toList()))
-            put("bossSpawned", checkpoint.bossSpawned)
-            put("bossDefeated", checkpoint.bossDefeated)
-            put("bossHitsRemaining", checkpoint.bossHitsRemaining)
-            put("hqUnlocked", checkpoint.hqUnlocked)
-            put("hqHitsRemaining", checkpoint.hqHitsRemaining)
-            put("overdriveCharge", checkpoint.overdriveCharge.toDouble())
-            put("savedAtMs", checkpoint.savedAtMs)
-            put("campaignWave", checkpoint.campaignWave)
-            put("campaignWaveEnemiesSpawned", checkpoint.campaignWaveEnemiesSpawned)
-            put("campaignWaveEnemiesDefeated", checkpoint.campaignWaveEnemiesDefeated)
-            put("campaignWaveTotalEnemies", checkpoint.campaignWaveTotalEnemies)
-            put("waveCooldownRemainingSec", checkpoint.waveCooldownRemainingSec.toDouble())
-        }.toString()
-
-        if (prefs != null) {
-            prefs.edit().putString("${KEY_CHECKPOINT_JSON}_$uid", json).apply()
-        } else {
-            memoryCheckpointJson = "${uid}::$json"
-        }
-    }
-
-    fun loadCheckpoint(uid: String): SortieCheckpoint? {
-        val raw = if (prefs != null) {
-            prefs.getString("${KEY_CHECKPOINT_JSON}_$uid", null)
-        } else {
-            memoryCheckpointJson?.takeIf { it.startsWith("${uid}::") }?.removePrefix("${uid}::")
-        } ?: return null
-
-        return try {
-            val obj = JSONObject(raw)
-            val empire = runCatching { EmpireType.valueOf(obj.getString("empire")) }.getOrNull() ?: return null
-            val arr = obj.optJSONArray("destroyedBarracksIds") ?: JSONArray()
-            val destroyedIds = buildSet {
-                for (i in 0 until arr.length()) {
-                    val id = arr.optString(i)
-                    if (id.isNotBlank()) add(id)
-                }
-            }
-            SortieCheckpoint(
-                empire = empire,
-                stageNumber = obj.optInt("stageNumber", getStageNumber(empire)),
-                playerX = obj.optDouble("playerX", 0.0).toFloat(),
-                playerY = obj.optDouble("playerY", 0.0).toFloat(),
-                hearts = obj.optInt("hearts", 5).coerceIn(1, 5),
-                hitsRemainingInHeart = obj.optInt("hitsRemainingInHeart", 10).coerceIn(1, 10),
-                score = obj.optInt("score", 0),
-                kills = obj.optInt("kills", 0),
-                creditsEarned = obj.optInt("creditsEarned", 0),
-                destroyedBarracksIds = destroyedIds,
-                bossSpawned = obj.optBoolean("bossSpawned", false),
-                bossDefeated = obj.optBoolean("bossDefeated", false),
-                bossHitsRemaining = obj.optInt("bossHitsRemaining", 100),
-                hqUnlocked = obj.optBoolean("hqUnlocked", false),
-                hqHitsRemaining = obj.optInt("hqHitsRemaining", 1000),
-                overdriveCharge = obj.optDouble("overdriveCharge", 0.0).toFloat(),
-                savedAtMs = obj.optLong("savedAtMs", 0L),
-                campaignWave = obj.optInt("campaignWave", 1).coerceAtLeast(1),
-                campaignWaveEnemiesSpawned = obj.optInt("campaignWaveEnemiesSpawned", 0).coerceAtLeast(0),
-                campaignWaveEnemiesDefeated = obj.optInt("campaignWaveEnemiesDefeated", 0).coerceAtLeast(0),
-                campaignWaveTotalEnemies = obj.optInt("campaignWaveTotalEnemies", 5).coerceAtLeast(1),
-                waveCooldownRemainingSec = obj.optDouble("waveCooldownRemainingSec", 0.0).toFloat().coerceAtLeast(0f)
-            )
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    fun clearCheckpoint(uid: String) {
-        if (prefs != null) {
-            prefs.edit().remove("${KEY_CHECKPOINT_JSON}_$uid").apply()
-        } else {
-            if (memoryCheckpointJson?.startsWith("${uid}::") == true) {
-                memoryCheckpointJson = null
-            }
-        }
-    }
 
     private fun endlessCheckpointKey(uid: String, empire: EmpireType): String =
         "${KEY_ENDLESS_CHECKPOINT_EMPIRE_PREFIX}_${empire.name}_$uid"
@@ -456,7 +202,6 @@ class CampaignProgressionManager(
             put("activeBossMaxHealth", checkpoint.activeBossMaxHealth.toDouble())
             put("activeBossHitsRemaining", checkpoint.activeBossHitsRemaining)
             put("bossRewardClaimed", checkpoint.bossRewardClaimed)
-            put("isRoadToMillion", checkpoint.isRoadToMillion)
             put("waveCooldownRemainingSec", checkpoint.waveCooldownRemainingSec.toDouble())
         }.toString()
     }
@@ -513,7 +258,6 @@ class CampaignProgressionManager(
                 activeBossMaxHealth = obj.optDouble("activeBossMaxHealth", 0.0).toFloat().coerceAtLeast(0f),
                 activeBossHitsRemaining = obj.optInt("activeBossHitsRemaining", 0).coerceAtLeast(0),
                 bossRewardClaimed = obj.optBoolean("bossRewardClaimed", false),
-                isRoadToMillion = obj.optBoolean("isRoadToMillion", false),
                 waveCooldownRemainingSec = obj.optDouble("waveCooldownRemainingSec", 0.0).toFloat().coerceAtLeast(0f)
             )
         } catch (_: Throwable) {
@@ -712,14 +456,14 @@ class CampaignProgressionManager(
         val nextHighestWave = maxOf(currentAgg.highestWave, empMap.values.maxOfOrNull { it.highestWave } ?: 0)
         val nextBestScore = maxOf(currentAgg.bestSurvivalScore, empMap.values.maxOfOrNull { it.bestSurvivalScore } ?: 0)
         val nextTotalWaves = maxOf(currentAgg.totalWavesCompleted, empMap.values.sumOf { it.totalWavesCompleted })
-        val nextCappedTotalKills = EmpireType.entries.sumOf { empMap.getValue(it).cappedChallengeKills }
+        val nextUncappedTotalKills = EmpireType.entries.sumOf { empMap.getValue(it).regularKills.coerceAtLeast(0) }
         val nextTotalBosses = EmpireType.entries.sumOf { empMap.getValue(it).bossesDefeated }
 
         val updated = EndlessSurvivalRecord(
             highestWave = nextHighestWave,
             bestSurvivalScore = nextBestScore,
             totalWavesCompleted = nextTotalWaves,
-            totalRegularKills = nextCappedTotalKills,
+            totalRegularKills = nextUncappedTotalKills,
             totalBossesDefeated = nextTotalBosses,
             empireProgress = empMap
         )
@@ -778,7 +522,7 @@ class CampaignProgressionManager(
                 highestWave = if (anyEmpireData) maxOf(flatWave, empMap.values.maxOf { it.highestWave }) else flatWave,
                 bestSurvivalScore = if (anyEmpireData) maxOf(flatScore, empMap.values.maxOf { it.bestSurvivalScore }) else flatScore,
                 totalWavesCompleted = if (anyEmpireData) maxOf(flatWaves, empMap.values.sumOf { it.totalWavesCompleted }) else flatWaves,
-                totalRegularKills = if (anyEmpireData) empMap.values.sumOf { it.cappedChallengeKills } else flatKills,
+                totalRegularKills = if (anyEmpireData) empMap.values.sumOf { it.regularKills.coerceAtLeast(0) } else flatKills,
                 totalBossesDefeated = if (anyEmpireData) empMap.values.sumOf { it.bossesDefeated } else flatBosses,
                 empireProgress = empMap
             )
@@ -788,7 +532,7 @@ class CampaignProgressionManager(
                 highestWave = maxOf(base.highestWave, empMap.values.maxOfOrNull { it.highestWave } ?: 0),
                 bestSurvivalScore = maxOf(base.bestSurvivalScore, empMap.values.maxOfOrNull { it.bestSurvivalScore } ?: 0),
                 totalWavesCompleted = maxOf(base.totalWavesCompleted, empMap.values.sumOf { it.totalWavesCompleted }),
-                totalRegularKills = if (anyEmpireData) empMap.values.sumOf { it.cappedChallengeKills } else base.totalRegularKills,
+                totalRegularKills = if (anyEmpireData) empMap.values.sumOf { it.regularKills.coerceAtLeast(0) } else base.totalRegularKills,
                 totalBossesDefeated = if (anyEmpireData) empMap.values.sumOf { it.bossesDefeated } else base.totalBossesDefeated,
                 empireProgress = empMap
             )
@@ -812,6 +556,17 @@ class CampaignProgressionManager(
     }
 
     @Synchronized
+    fun loadLastEndlessEmpire(uid: String): EmpireType? {
+        ensureLegacyEndlessMigrated(uid)
+        val raw = if (prefs != null) {
+            prefs.getString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", null)
+        } else {
+            memoryLastEndlessEmpire[uid]?.name
+        }
+        return raw?.let { runCatching { EmpireType.valueOf(it) }.getOrNull() }
+    }
+
+    @Synchronized
     fun loadEndlessCheckpoint(uid: String, empire: EmpireType? = null): EndlessCheckpoint? {
         ensureLegacyEndlessMigrated(uid)
         if (empire != null) {
@@ -823,12 +578,7 @@ class CampaignProgressionManager(
             return parseEndlessCheckpoint(raw)
         }
 
-        val lastEmpName = if (prefs != null) {
-            prefs.getString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", null)
-        } else {
-            memoryLastEndlessEmpire[uid]?.name
-        }
-        val lastEmp = lastEmpName?.let { runCatching { EmpireType.valueOf(it) }.getOrNull() }
+        val lastEmp = loadLastEndlessEmpire(uid)
         if (lastEmp != null) {
             loadEndlessCheckpointForExactEmpire(uid, lastEmp)?.let { return it }
         }
@@ -966,40 +716,15 @@ class CampaignProgressionManager(
     }
 
     @Synchronized
-    fun saveHighestAchievedCampaignEmpire(uid: String, empire: EmpireType) {
-        val current = loadHighestAchievedCampaignEmpire(uid)
-        val currentIdx = current?.let { STAGE_ORDER.indexOf(it) } ?: -1
-        val nextIdx = STAGE_ORDER.indexOf(empire)
-        if (nextIdx < currentIdx) return
-        if (prefs != null) {
-            prefs.edit().putString("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid", empire.name).apply()
-        } else {
-            memoryHighestAchievedEmpire[uid] = empire
-        }
-    }
-
-    @Synchronized
-    fun loadHighestAchievedCampaignEmpire(uid: String): EmpireType? {
-        val raw = if (prefs != null) {
-            prefs.getString("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid", null)
-        } else {
-            memoryHighestAchievedEmpire[uid]?.name
-        } ?: return null
-        return runCatching { EmpireType.valueOf(raw) }.getOrNull()
-    }
-
-    @Synchronized
     fun saveActiveFlightSession(uid: String, session: ActiveFlightSession) {
         val updated = session.copy(
-            stageNumber = getStageNumber(session.empire),
+            gameMode = GameMode.ENDLESS_SURVIVAL,
             updatedAtMs = if (session.updatedAtMs > 0L) session.updatedAtMs else nowProvider()
         )
         if (prefs != null) {
             val json = JSONObject().apply {
                 put("gameMode", updated.gameMode.name)
                 put("empire", updated.empire.name)
-                put("stageNumber", updated.stageNumber)
-                put("isRoadToMillion", updated.isRoadToMillion)
                 put("wasInterruptedInBattle", updated.wasInterruptedInBattle)
                 put("updatedAtMs", updated.updatedAtMs)
             }.toString()
@@ -1009,6 +734,10 @@ class CampaignProgressionManager(
         }
     }
 
+    /**
+     * Loads the active flight session and safely migrates any legacy Campaign or Road-to-1M
+     * session into Endless Battle on the same empire so players never lose interruption resume.
+     */
     @Synchronized
     fun loadActiveFlightSession(uid: String): ActiveFlightSession? {
         if (prefs == null) {
@@ -1017,13 +746,15 @@ class CampaignProgressionManager(
         val raw = prefs.getString("${KEY_ACTIVE_FLIGHT_SESSION}_$uid", null) ?: return null
         return try {
             val obj = JSONObject(raw)
-            val mode = runCatching { GameMode.valueOf(obj.getString("gameMode")) }.getOrNull() ?: return null
-            val empire = runCatching { EmpireType.valueOf(obj.getString("empire")) }.getOrNull() ?: return null
+            val rawMode = obj.optString("gameMode", GameMode.ENDLESS_SURVIVAL.name)
+            if (rawMode != GameMode.ENDLESS_SURVIVAL.name && rawMode != "CAMPAIGN") {
+                return null
+            }
+            val empire = runCatching { EmpireType.valueOf(obj.getString("empire")) }.getOrNull()
+                ?: EmpireType.DRAGON
             ActiveFlightSession(
-                gameMode = mode,
+                gameMode = GameMode.ENDLESS_SURVIVAL,
                 empire = empire,
-                stageNumber = obj.optInt("stageNumber", getStageNumber(empire)).coerceIn(1, STAGE_ORDER.size),
-                isRoadToMillion = obj.optBoolean("isRoadToMillion", false),
                 wasInterruptedInBattle = obj.optBoolean("wasInterruptedInBattle", false),
                 updatedAtMs = obj.optLong("updatedAtMs", 0L)
             )
@@ -1052,37 +783,6 @@ class CampaignProgressionManager(
             prefs.edit().remove("${KEY_ACTIVE_FLIGHT_SESSION}_$uid").apply()
         } else {
             memoryActiveFlightSessions.remove(uid)
-        }
-    }
-
-    /**
-     * Resets local Campaign checkpoints, active flight continuation state, and Endless checkpoints
-     * ONLY when the user explicitly confirms NEW GAME.
-     */
-    @Synchronized
-    fun resetForNewGame(uid: String) {
-        clearCheckpoint(uid)
-        clearEndlessCheckpoint(uid)
-        clearActiveFlightSession(uid)
-        if (prefs != null) {
-            val editor = prefs.edit()
-                .remove("${KEY_LOCAL_COMPLETED_STAGES}_$uid")
-                .remove("${KEY_HIGHEST_ACHIEVED_CAMPAIGN_EMPIRE}_$uid")
-                .remove("${KEY_ENDLESS_HIGHEST_WAVE}_$uid")
-                .remove("${KEY_ENDLESS_BEST_SCORE}_$uid")
-                .remove("${KEY_ENDLESS_TOTAL_WAVES}_$uid")
-                .remove("${KEY_ENDLESS_TOTAL_REGULAR_KILLS}_$uid")
-                .remove("${KEY_ENDLESS_TOTAL_BOSSES_DEFEATED}_$uid")
-            for (emp in EmpireType.entries) {
-                editor.remove(empireProgressKey(uid, emp))
-            }
-            editor.apply()
-        } else {
-            val prefix = "${uid}_"
-            memoryCompletedStages.removeAll { it.startsWith(prefix) }
-            memoryHighestAchievedEmpire.remove(uid)
-            memoryEndlessRecords.remove(uid)
-            memoryEmpireProgress.remove(uid)
         }
     }
 }

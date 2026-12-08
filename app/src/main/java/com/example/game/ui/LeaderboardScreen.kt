@@ -1,5 +1,6 @@
 package com.example.game.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -59,8 +60,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.game.engine.GameEngine
 import com.example.game.model.PlayerProfile
-import com.example.game.network.CampaignEmpireProgress
+import com.example.game.network.CampaignProgressionManager
+import com.example.game.network.EmpireEndlessProgress
+import com.example.game.network.EndlessSurvivalRecord
 import com.example.game.network.FirestoreCampaignRepository
 import com.example.game.network.GlobalCampaignState
 import com.example.game.network.LeaderboardRecord
@@ -71,28 +75,25 @@ import com.example.ui.theme.GunmetalBlack
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.MilitaryGold
 import com.example.ui.theme.ThreatRed
+import java.text.NumberFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LeaderboardScreen(
     profile: PlayerProfile = PlayerProfile(),
     campaignState: GlobalCampaignState = GlobalCampaignState(),
+    endlessRecord: EndlessSurvivalRecord = EndlessSurvivalRecord(),
     onBack: () -> Unit,
     onFetchTopLeaderboard: (suspend () -> Result<List<LeaderboardRecord>>)? = null,
     initialTopLeaderboard: List<LeaderboardRecord>? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val theaterProgress = listOf(
-        campaignState.dragonProgress,
-        campaignState.alienProgress,
-        campaignState.orcProgress,
-        campaignState.humanProgress
-    )
-    val conqueredHqCount = theaterProgress.count { it.isHeadquartersDestroyed }
-    val globalCompletionPct = ((campaignState.totalBarracksDestroyed.toFloat() / 200f) * 100f)
-        .toInt()
-        .coerceIn(0, 100)
+    val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val empireBreakdown = remember(endlessRecord) {
+        CampaignProgressionManager.EMPIRE_ORDER.map { endlessRecord.progressFor(it) }
+    }
 
     var topEntries by remember(initialTopLeaderboard) {
         mutableStateOf(initialTopLeaderboard ?: emptyList())
@@ -221,11 +222,10 @@ fun LeaderboardScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Pilot Verified Summary Card
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0xFF132030),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, CyberCyan),
+                            border = BorderStroke(1.5.dp, CyberCyan),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -262,8 +262,8 @@ fun LeaderboardScreen(
                                         }
                                     }
                                     Text(
-                                        text = "$globalCompletionPct% WAR",
-                                        fontSize = 12.5.sp,
+                                        text = "WAVE ${endlessRecord.bestWaveAcrossEmpires.coerceAtLeast(1)} BEST",
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Black,
                                         color = HealthGreen,
                                         fontFamily = FontFamily.Monospace
@@ -274,10 +274,10 @@ fun LeaderboardScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    StatTile("HIGH SCORE", "${campaignState.highScore}", AmberWarning, Modifier.weight(1f))
+                                    StatTile("HIGH SCORE", "${maxOf(campaignState.highScore, endlessRecord.bestScoreAcrossEmpires.toLong())}", AmberWarning, Modifier.weight(1f))
                                     StatTile("CAREER CR", "${campaignState.credits}", MilitaryGold, Modifier.weight(1f))
-                                    StatTile("BARRACKS", "${campaignState.totalBarracksDestroyed}/200", HealthGreen, Modifier.weight(1f))
-                                    StatTile("HQ CLEARED", "$conqueredHqCount/4", CyberCyan, Modifier.weight(1f))
+                                    StatTile("KILLS", formatter.format(endlessRecord.uncappedFourEmpireKills), HealthGreen, Modifier.weight(1f))
+                                    StatTile("BOSSES", "${endlessRecord.totalBossesAcrossEmpires}", CyberCyan, Modifier.weight(1f))
                                 }
 
                                 Row(
@@ -295,7 +295,7 @@ fun LeaderboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "PUBLIC LEADERBOARD: Top 5 rankings expose only callsign, score & conquer totals (zero PII). Personal saves remain strictly owner-isolated.",
+                                        text = "PUBLIC LEADERBOARD: Top 5 rankings expose only callsign & high score (zero PII). Personal saves remain strictly owner-isolated.",
                                         fontSize = 9.sp,
                                         color = Color(0xFF90A4AE),
                                         fontFamily = FontFamily.Monospace
@@ -345,7 +345,7 @@ fun LeaderboardScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color(0xFF0F1722),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E2836)),
+                                border = BorderStroke(1.dp, Color(0xFF1E2836)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("leaderboard_loading_card")
@@ -377,7 +377,7 @@ fun LeaderboardScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color(0x22FF1744),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, ThreatRed),
+                                border = BorderStroke(1.dp, ThreatRed),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("leaderboard_error_card")
@@ -425,13 +425,13 @@ fun LeaderboardScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color(0xFF0F1722),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E2836)),
+                                border = BorderStroke(1.dp, Color(0xFF1E2836)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("leaderboard_empty_card")
                             ) {
                                 Text(
-                                    text = "NO GLOBAL RANKINGS YET — DESTROY BARRACKS TO CLAIM RANK #1.",
+                                    text = "NO GLOBAL RANKINGS YET — DEPLOY IN ENDLESS BATTLE TO CLAIM RANK #1.",
                                     fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = Color(0xFF90A4AE),
@@ -459,7 +459,7 @@ fun LeaderboardScreen(
 
                 item(key = "theater_header") {
                     Text(
-                        text = "THEATER CONQUEST BREAKDOWN",
+                        text = "FOUR-EMPIRE ENDLESS RECORD",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = AmberWarning,
@@ -468,8 +468,11 @@ fun LeaderboardScreen(
                     )
                 }
 
-                items(theaterProgress, key = { it.empire.name }) { progress ->
-                    TheaterRecordCard(progress = progress)
+                items(empireBreakdown, key = { it.empire.name }) { progress ->
+                    EmpireEndlessRecordCard(
+                        progress = progress,
+                        formatter = formatter
+                    )
                 }
             }
         }
@@ -491,7 +494,7 @@ private fun GlobalPilotRankCard(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = if (isCurrentUser) Color(0xFF142436) else Color(0xFF0F1722),
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             width = if (isCurrentUser || rank == 1) 1.5.dp else 1.dp,
             color = if (isCurrentUser) HealthGreen else rankAccent.copy(alpha = 0.55f)
         ),
@@ -553,7 +556,7 @@ private fun GlobalPilotRankCard(
                         }
                     }
                     Text(
-                        text = "${entry.totalBarracksDestroyed}/200 BARRACKS • ${entry.hqClearedCount}/4 HQ",
+                        text = "ENDLESS ACE PILOT • RANK #$rank",
                         fontSize = 8.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = Color(0xFF90A4AE)
@@ -598,26 +601,34 @@ private fun StatTile(
             text = label,
             fontSize = 7.5.sp,
             color = Color(0xFF90A4AE),
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Black,
             color = valueColor,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun TheaterRecordCard(progress: CampaignEmpireProgress) {
+private fun EmpireEndlessRecordCard(
+    progress: EmpireEndlessProgress,
+    formatter: NumberFormat
+) {
+    val bossName = GameEngine.endlessThemedBossName(progress.empire)
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFF0F1722),
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             1.2.dp,
-            if (progress.isHeadquartersDestroyed) HealthGreen else Color(0xFF1E2836)
+            progress.empire.primaryColor.copy(alpha = 0.55f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -635,30 +646,22 @@ private fun TheaterRecordCard(progress: CampaignEmpireProgress) {
                     color = progress.empire.primaryColor
                 )
                 Text(
-                    text = when {
-                        progress.isHeadquartersDestroyed -> "HQ CONQUERED"
-                        progress.isHeadquartersUnlocked -> "BOSS UNLOCKED"
-                        else -> "ACTIVE FRONT"
-                    },
-                    fontSize = 9.5.sp,
+                    text = "BEST WAVE ${progress.highestWave.coerceAtLeast(1)} • BOSSES ${progress.bossesDefeated}",
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = when {
-                        progress.isHeadquartersDestroyed -> HealthGreen
-                        progress.isHeadquartersUnlocked -> AmberWarning
-                        else -> ThreatRed
-                    }
+                    color = HealthGreen
                 )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
             LinearProgressIndicator(
-                progress = { progress.progressPercent },
+                progress = { progress.cycleProgressFraction },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp)),
-                color = if (progress.isHeadquartersDestroyed) HealthGreen else progress.empire.primaryColor,
+                color = progress.empire.primaryColor,
                 trackColor = Color(0x22FFFFFF)
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -667,13 +670,13 @@ private fun TheaterRecordCard(progress: CampaignEmpireProgress) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "FLAGSHIP: ${progress.empire.bossName}",
+                    text = "BOSS: $bossName (${progress.cycleKills}/100)",
                     fontSize = 9.sp,
                     color = Color(0xFF90A4AE),
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = "${progress.destroyedCount}/${progress.totalCount} BARRACKS",
+                    text = "${formatter.format(progress.regularKills)} KILLS",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,

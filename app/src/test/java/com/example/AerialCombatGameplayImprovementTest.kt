@@ -66,28 +66,27 @@ class AerialCombatGameplayImprovementTest {
 
     @Test
     fun missionStartsWithManualFiringOnlyAndNeverAutoFiresWithoutInput() {
-        for (mode in listOf(GameMode.CAMPAIGN, GameMode.ENDLESS_SURVIVAL)) {
-            val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = mode)
-            assertFalse("Auto-firing must be OFF at mission start ($mode)", engine.player.isAutoFiring)
-            assertFalse("HUD isAutoFiring must be OFF at mission start ($mode)", engine.hudState.value.isAutoFiring)
+        val mode = GameMode.ENDLESS_SURVIVAL
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = mode)
+        assertFalse("Auto-firing must be OFF at mission start ($mode)", engine.player.isAutoFiring)
+        assertFalse("HUD isAutoFiring must be OFF at mission start ($mode)", engine.hudState.value.isAutoFiring)
 
-            engine.enemies.clear()
-            engine.bullets.clear()
-            engine.rockets.clear()
+        engine.enemies.clear()
+        engine.bullets.clear()
+        engine.rockets.clear()
 
-            repeat(60) {
-                engine.player.invulnerableTimer = 1.0f
-                engine.update(0.05f)
-            }
-            assertEquals("Zero player bullets should spawn without manual FIRE input", 0, engine.bullets.count { it.isPlayer })
-            assertEquals("Zero player rockets should spawn without manual ROCKET input", 0, engine.rockets.size)
-            assertFalse("Muzzle flash must stay off without firing", engine.player.activeMuzzleFlash)
+        repeat(60) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.05f)
         }
+        assertEquals("Zero player bullets should spawn without manual FIRE input", 0, engine.bullets.count { it.isPlayer })
+        assertEquals("Zero player rockets should spawn without manual ROCKET input", 0, engine.rockets.size)
+        assertFalse("Muzzle flash must stay off without firing", engine.player.activeMuzzleFlash)
     }
 
     @Test
     fun holdingFireFiresContinuouslyAndReleasingStopsImmediatelyWhileAllowingMovement() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.enemies.clear()
         engine.bullets.clear()
         engine.rockets.clear()
@@ -173,8 +172,8 @@ class AerialCombatGameplayImprovementTest {
     }
 
     @Test
-    fun pauseGameOverAndVictoryImmediatelyBlockAndStopFiring() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+    fun pauseAndGameOverImmediatelyBlockAndStopFiring() {
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.enemies.clear()
         engine.bullets.clear()
         engine.rockets.clear()
@@ -194,16 +193,8 @@ class AerialCombatGameplayImprovementTest {
         assertEquals("Game over engine must not fire bullets", 0, engine.bullets.count { it.isPlayer })
         assertEquals("Game over engine must not fire rockets", 0, engine.rockets.size)
 
-        // Victory blocks firing
-        engine.isGameOver = false
-        engine.isVictory = true
-        engine.fireManualBullets(respectFireRate = false)
-        engine.launchRocketBarrage()
-        assertEquals("Victory engine must not fire bullets", 0, engine.bullets.count { it.isPlayer })
-        assertEquals("Victory engine must not fire rockets", 0, engine.rockets.size)
-
         // Pause button inside HudOverlay pauses engine and clears inputs
-        val liveEngine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val liveEngine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         liveEngine.enemies.clear()
         liveEngine.bullets.clear()
         liveEngine.update(0.05f)
@@ -233,10 +224,14 @@ class AerialCombatGameplayImprovementTest {
                 selectedEmpire = empire,
                 initialHeloClass = HelicopterClass.ULTIMATE_WAR,
                 initialUpgrades = HelicopterUpgrades(5, 5, 5, 5, 5),
-                gameMode = GameMode.CAMPAIGN
+                gameMode = GameMode.ENDLESS_SURVIVAL
             )
+            repeat(160) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
             engine.enemies.clear()
-            engine.spawnEmpireBoss()
+            engine.spawnEndlessBigBoss()
             val boss = engine.activeBoss
             assertNotNull("$empire Big Boss must spawn", boss)
             boss!!
@@ -266,9 +261,13 @@ class AerialCombatGameplayImprovementTest {
 
     @Test
     fun dragonAndOrcChargesIncludeFairWindupTelegraphAndMultiPhaseTransitionsWork() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
+        repeat(160) {
+            engine.player.invulnerableTimer = 1.0f
+            engine.update(0.10f)
+        }
         engine.enemies.clear()
-        engine.spawnEmpireBoss()
+        engine.spawnEndlessBigBoss()
         val boss = engine.activeBoss!!
         assertEquals(1, boss.phase)
 
@@ -305,21 +304,22 @@ class AerialCombatGameplayImprovementTest {
         assertEquals(3, boss.phase)
         assertTrue("Phase 3 transition recharges full shield barrier", boss.shield > 0f)
 
-        // Verify boss defeats cleanly and unlocks HQ stage progression
+        // Verify boss defeats cleanly and advances Endless boss progression
         boss.shield = 0f
         boss.health = 10f
         boss.bossHitsRemaining = 1
         assertTrue(engine.applyDamageToBoss(50f, boss.pos + boss.chargeOffset, discreteHits = 2))
         engine.update(0.05f)
         assertNull("Boss must clear upon defeat", engine.activeBoss)
-        assertTrue("HQ Boss defeat flag must be unlocked", engine.enemyHeadquarters?.isBossDefeated == true)
+        assertEquals("Endless boss defeat counter must increment", 1, engine.endlessBossesDefeated)
     }
 
     @Test
     fun hudKeepsLowerControlsAccessible48DpPlusWithScoreAndBossBarReadable() {
-        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.score = 42500
-        engine.spawnEmpireBoss() // sets activeBoss directly for HUD check
+        engine.enemies.clear()
+        engine.spawnEndlessBigBoss() // sets activeBoss directly for HUD check
         engine.update(0.05f)
 
         composeRule.setContent {

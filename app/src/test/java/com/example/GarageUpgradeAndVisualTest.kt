@@ -280,8 +280,8 @@ class GarageUpgradeAndVisualTest {
         var frames = 0
         for (empire in EmpireType.entries) {
             val engine = GameEngine(selectedEmpire = empire)
-            engine.spawnEmpireBoss()
             engine.enemies.clear()
+            engine.spawnEndlessBigBoss()
             com.example.game.engine.EnemyCategory.entries.forEachIndexed { idx, cat ->
                 val isGround = cat != com.example.game.engine.EnemyCategory.ATTACK_HELICOPTER &&
                     cat != com.example.game.engine.EnemyCategory.FIGHTER_AIRCRAFT
@@ -446,20 +446,16 @@ class GarageUpgradeAndVisualTest {
         ).apply {
             enemies.clear()
             hazards.clear()
-            allBarracks.clear()
             bullets.clear()
             rockets.clear()
             missiles.clear()
             particles.clear()
-            enemyHeadquarters = null
             activeBoss = null
             camera.y = -22f
             camera.z = 40f
         }
 
         assertTrue(engine.enemies.isEmpty())
-        assertTrue(engine.allBarracks.isEmpty())
-        assertEquals(null, engine.enemyHeadquarters)
         assertEquals(null, engine.activeBoss)
 
         drawScope.draw(Density(1f), LayoutDirection.Ltr, canvas, Size(360f, 176f)) {

@@ -19,8 +19,6 @@ import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
 import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
-import com.example.game.network.GlobalCampaignState
-import com.example.game.network.SortieCheckpoint
 import com.example.game.ui.EndlessTheaterScreen
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.After
@@ -91,16 +89,9 @@ class FourEmpiresEndlessTest {
     }
 
     @Test
-    fun allFourEmpires_immediatelySelectableInEndlessScreenEvenWhenCampaignIsLocked() {
+    fun allFourEmpires_immediatelyUnlockedAndSelectableInEndlessTheaterScreen() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = CampaignProgressionManager(prefs = prefs)
-        val freshCampaignState = GlobalCampaignState()
-
-        // Campaign has only Stage 1 (DRAGON) unlocked and Stages 2..4 locked
-        assertTrue(manager.isStageUnlocked(EmpireType.DRAGON, freshCampaignState, "fresh_pilot"))
-        assertFalse(manager.isStageUnlocked(EmpireType.ALIEN, freshCampaignState, "fresh_pilot"))
-        assertFalse(manager.isStageUnlocked(EmpireType.ORC, freshCampaignState, "fresh_pilot"))
-        assertFalse(manager.isStageUnlocked(EmpireType.HUMAN, freshCampaignState, "fresh_pilot"))
 
         val deployedEmpires = mutableListOf<EmpireType>()
         composeRule.setContent {
@@ -126,11 +117,11 @@ class FourEmpiresEndlessTest {
     }
 
     @Test
-    fun endlessTheaterScreen_displaysConqueredBadgePerEmpireCheckpointsAndCappedAggregate() {
+    fun endlessTheaterScreen_displaysUncappedTotalKillsAndPerEmpireCheckpoints() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = CampaignProgressionManager(prefs = prefs)
 
-        // Exceed 250,000 in DRAGON -> must cap DRAGON contribution at 250,000 toward 1,000,000
+        // Save uncapped kills across DRAGON and ALIEN
         manager.saveEmpireEndlessRecord("pilot_ui", EmpireType.DRAGON, 45, 5_000_000, 44, 300_000, 12, 3_000)
         manager.saveEmpireEndlessRecord("pilot_ui", EmpireType.ALIEN, 12, 180_000, 11, 50_000, 40, 500)
         val alienCp = EndlessCheckpoint(
@@ -153,9 +144,8 @@ class FourEmpiresEndlessTest {
         manager.saveEndlessCheckpoint("pilot_ui", alienCp)
 
         val record = manager.loadEndlessRecord("pilot_ui")
-        assertEquals(300_000, record.cappedFourEmpireKills) // 250k + 50k
         assertEquals(350_000, record.uncappedFourEmpireKills)
-        assertEquals(1, record.conqueredEmpireCount)
+        assertEquals(3_500, record.totalBossesAcrossEmpires)
 
         val resumed = mutableListOf<EmpireType>()
         composeRule.setContent {
@@ -172,13 +162,10 @@ class FourEmpiresEndlessTest {
 
         composeRule.onNodeWithTag("endless_overall_progress_text")
             .assertIsDisplayed()
-            .assertTextContains("300,000 / 1,000,000", substring = true)
-        composeRule.onNodeWithTag("endless_empire_conquered_DRAGON")
-            .performScrollTo()
-            .assertIsDisplayed()
+            .assertTextContains("TOTAL KILLS: 350,000", substring = true)
         composeRule.onNodeWithTag("endless_empire_kills_DRAGON")
             .performScrollTo()
-            .assertTextContains("Kills: 300,000 / 250,000")
+            .assertTextContains("Kills: 300,000")
         composeRule.onNodeWithTag("endless_resume_ALIEN")
             .performScrollTo()
             .assertIsDisplayed()
@@ -238,7 +225,7 @@ class FourEmpiresEndlessTest {
     }
 
     @Test
-    fun independentEmpires_250kTargetsPerEmpireCheckpointsAndLegacyMigration() {
+    fun independentEmpires_uncappedKillsPerEmpireCheckpointsAndLegacyMigration() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
 
         // Scenario A: Legacy user with active legacy checkpoint in ALIEN
@@ -279,7 +266,7 @@ class FourEmpiresEndlessTest {
 
         // Idempotent re-load must NOT double-count
         val recA2 = managerA.loadEndlessRecord("legacyA")
-        assertEquals(185, recA2.cappedFourEmpireKills)
+        assertEquals(185, recA2.uncappedFourEmpireKills)
         assertEquals(1, recA2.totalBossesAcrossEmpires)
 
         // Scenario B: Legacy user with NO legacy checkpoint -> migrates safely into DRAGON
@@ -297,27 +284,7 @@ class FourEmpiresEndlessTest {
         assertEquals(4, recB.progressFor(EmpireType.DRAGON).highestWave)
         assertEquals(0, recB.progressFor(EmpireType.ALIEN).regularKills)
 
-        // Independent per-Empire checkpoints & Campaign checkpoint preservation
-        managerA.saveCheckpoint(
-            "legacyA",
-            SortieCheckpoint(
-                empire = EmpireType.HUMAN,
-                stageNumber = 4,
-                playerX = 0f,
-                playerY = 0f,
-                hearts = 5,
-                hitsRemainingInHeart = 10,
-                score = 1000,
-                kills = 5,
-                creditsEarned = 200,
-                destroyedBarracksIds = setOf("B1"),
-                bossSpawned = false,
-                bossDefeated = false,
-                bossHitsRemaining = 100,
-                hqUnlocked = false,
-                hqHitsRemaining = 1000
-            )
-        )
+        // Independent per-Empire checkpoints remain completely isolated from one another
         managerA.saveEndlessCheckpoint(
             "legacyA",
             EndlessCheckpoint(
@@ -339,10 +306,9 @@ class FourEmpiresEndlessTest {
             )
         )
 
-        // Clearing ORC checkpoint must keep ALIEN Endless checkpoint and HUMAN Campaign checkpoint intact
+        // Clearing ORC checkpoint must keep ALIEN Endless checkpoint intact
         managerA.clearEndlessCheckpoint("legacyA", EmpireType.ORC)
         assertNull(managerA.loadEndlessCheckpoint("legacyA", EmpireType.ORC))
         assertNotNull(managerA.loadEndlessCheckpoint("legacyA", EmpireType.ALIEN))
-        assertNotNull(managerA.loadCheckpoint("legacyA"))
     }
 }

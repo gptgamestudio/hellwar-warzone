@@ -5,15 +5,13 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import com.example.base.FirestoreEmulatorTestBase
+import com.example.game.engine.BossEncounterState
 import com.example.game.engine.GameEngine
 import com.example.game.model.EmpireType
-import com.example.game.network.BarracksDestructionResult
-import com.example.game.network.CampaignEmpireProgress
 import com.example.game.network.CampaignProgressionManager
-import com.example.game.network.GlobalCampaignState
+import com.example.game.network.EndlessCheckpoint
 import com.example.game.network.NetworkMonitor
 import com.example.game.network.OnlineStatus
-import com.example.game.network.SortieCheckpoint
 import com.example.game.network.WarNetCampaignService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -226,84 +224,113 @@ class ProductionReadinessAuditTest : FirestoreEmulatorTestBase() {
     }
 
     @Test
-    fun stageProgression_ignoresLocalCacheWhenCampaignStatePresent_evenIfDisconnected() {
+    fun endlessProgression_savesIndependentEmpireCheckpoints_perAuthenticatedPilot() {
         val mgr = CampaignProgressionManager(prefs = null)
-        val uid = "pilot_tamper_test"
-        mgr.markStageCompleted(uid, EmpireType.DRAGON)
-        mgr.markStageCompleted(uid, EmpireType.ALIEN)
-        mgr.markStageCompleted(uid, EmpireType.ORC)
+        val uid = "pilot_endless_sync"
 
-        // Even while Firebase snapshot is disconnected or failing (isServerConnected = false),
-        // non-null GlobalCampaignState MUST remain strictly server-authoritative.
-        val disconnectedOrFailingState = GlobalCampaignState(
-            dragonProgress = CampaignEmpireProgress(EmpireType.DRAGON, 0, 50, false, false),
-            isServerConnected = false,
-            syncErrorMessage = "PERMISSION_DENIED"
+        val dragonCheckpoint = EndlessCheckpoint(
+            currentWave = 8,
+            wavesCompleted = 7,
+            activeEmpire = EmpireType.DRAGON,
+            playerX = 12f,
+            playerY = 420f,
+            hearts = 4,
+            hitsRemainingInHeart = 8,
+            score = 48_000,
+            kills = 124,
+            confirmedCreditsEarned = 0,
+            waveEnemiesDefeated = 4,
+            waveTotalEnemies = 20,
+            totalRegularKills = 124,
+            cycleKills = 24,
+            bossesDefeated = 1,
+            bossEncounterState = BossEncounterState.NORMAL_WAVE.name
         )
-        assertFalse(mgr.isStageCompleted(EmpireType.DRAGON, disconnectedOrFailingState, uid))
-        assertTrue(mgr.isStageUnlocked(EmpireType.DRAGON, disconnectedOrFailingState, uid))
-        assertFalse(mgr.isStageUnlocked(EmpireType.ALIEN, disconnectedOrFailingState, uid))
-        assertFalse(mgr.isStageUnlocked(EmpireType.ORC, disconnectedOrFailingState, uid))
-        assertFalse(mgr.isStageUnlocked(EmpireType.HUMAN, disconnectedOrFailingState, uid))
-    }
-
-    @Test
-    fun checkpointRestore_cannotBypassServerLockWithTamperedHqOrBarracks() = runBlocking {
-        signInTestUser("audit_checkpoint@test.com")
-        val service = WarNetCampaignService.createForTest(firestore, auth, databaseId)
-        withTimeout(5000L) { service.syncFromCloud("AUDITOR").getOrThrow() }
-
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, campaignService = service)
-        val forgedBarracksIds = engine.allBarracks.map { it.id }.toSet()
-        val tamperedCheckpoint = SortieCheckpoint(
-            empire = EmpireType.DRAGON,
-            stageNumber = 1,
-            playerX = 0f,
-            playerY = 980f,
+        val humanCheckpoint = EndlessCheckpoint(
+            currentWave = 3,
+            wavesCompleted = 2,
+            activeEmpire = EmpireType.HUMAN,
+            playerX = -6f,
+            playerY = 140f,
             hearts = 5,
             hitsRemainingInHeart = 10,
-            score = 99999,
-            kills = 50,
-            creditsEarned = 10000,
-            destroyedBarracksIds = forgedBarracksIds,
-            bossSpawned = true,
-            bossDefeated = true,
-            bossHitsRemaining = 0,
-            hqUnlocked = true,
-            hqHitsRemaining = 1
+            score = 12_000,
+            kills = 31,
+            confirmedCreditsEarned = 0,
+            waveEnemiesDefeated = 2,
+            waveTotalEnemies = 12,
+            totalRegularKills = 31,
+            cycleKills = 31,
+            bossesDefeated = 0,
+            bossEncounterState = BossEncounterState.NORMAL_WAVE.name
         )
 
-        engine.restoreFromCheckpoint(tamperedCheckpoint)
+        mgr.saveEndlessCheckpoint(uid, dragonCheckpoint)
+        mgr.saveEndlessCheckpoint(uid, humanCheckpoint)
 
-        assertEquals(0, engine.barracksDestroyedCount)
-        assertFalse("Tampered checkpoint must not unlock HQ", engine.enemyHeadquarters!!.isUnlocked)
-        assertFalse("Tampered checkpoint must not mark boss defeated", engine.enemyHeadquarters!!.isBossDefeated)
-        engine.destroyHeadquarters()
-        assertFalse("HQ cannot be destroyed via tampered checkpoint", engine.isVictory)
+        val restoredDragon = mgr.loadEndlessCheckpoint(uid, EmpireType.DRAGON)
+        val restoredHuman = mgr.loadEndlessCheckpoint(uid, EmpireType.HUMAN)
+        assertEquals(8, restoredDragon?.currentWave)
+        assertEquals(124, restoredDragon?.totalRegularKills)
+        assertEquals(1, restoredDragon?.bossesDefeated)
+        assertEquals(3, restoredHuman?.currentWave)
+        assertEquals(31, restoredHuman?.totalRegularKills)
+        assertEquals(0, restoredHuman?.bossesDefeated)
     }
 
     @Test
-    fun warNetService_rejectsUnauthenticatedWrites_andRollsBackDeniedHqWrites() = runBlocking {
-        // Unauthenticated write attempt is rejected immediately
+    fun endlessCheckpointRestore_preservesAuthoritativeStatsAcrossEmpiresAndDoesNotMintLocalVictory() {
+        val engine = GameEngine(selectedEmpire = EmpireType.ORC)
+        val checkpoint = EndlessCheckpoint(
+            currentWave = 14,
+            wavesCompleted = 13,
+            activeEmpire = EmpireType.ORC,
+            playerX = 18f,
+            playerY = 510f,
+            hearts = 3,
+            hitsRemainingInHeart = 7,
+            score = 190_000,
+            kills = 315,
+            confirmedCreditsEarned = 0,
+            waveEnemiesDefeated = 6,
+            waveTotalEnemies = 20,
+            totalRegularKills = 315,
+            cycleKills = 15,
+            bossesDefeated = 3,
+            bossEncounterState = BossEncounterState.NORMAL_WAVE.name
+        )
+
+        engine.restoreFromEndlessCheckpoint(checkpoint)
+
+        assertEquals(EmpireType.ORC, engine.selectedEmpire)
+        assertEquals(14, engine.currentWave)
+        assertEquals(315, engine.endlessTotalRegularKills)
+        assertEquals(15, engine.endlessCycleKills)
+        assertEquals(3, engine.endlessBossesDefeated)
+        assertEquals(0, engine.creditsEarned)
+        assertFalse(engine.isGameOver)
+    }
+
+    @Test
+    fun warNetService_rejectsUnauthenticatedSync_andSyncsAuthenticatedProfileCleanly() = runBlocking {
+        // Unauthenticated cloud sync is rejected immediately
         auth.signOut()
         val unauthService = WarNetCampaignService.createForTest(firestore, auth, databaseId)
-        val unauthEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, campaignService = unauthService)
-        val unauthOutcome = unauthService.recordBarracksDestruction(unauthEngine.allBarracks[0])
-        assertEquals(BarracksDestructionResult.AlreadyDestroyed, unauthOutcome)
-        assertFalse(unauthService.isBarracksDestroyed(unauthEngine.allBarracks[0].id))
-
-        // Signed in user with 0 barracks cannot unlock HQ
-        signInTestUser("audit_rollback@test.com")
-        val authedService = WarNetCampaignService.createForTest(firestore, auth, databaseId)
-        withTimeout(5000L) { authedService.syncFromCloud("VIPER-7").getOrThrow() }
-
-        authedService.recordHeadquartersDestruction(EmpireType.DRAGON)
-        assertFalse(authedService.isHeadquartersDestroyed(EmpireType.DRAGON))
-
-        val prematureAsync = withTimeout(5000L) {
-            authedService.recordHeadquartersDestructionAsync(EmpireType.DRAGON)
+        val unauthSync = withTimeout(5000L) {
+            unauthService.syncFromCloud("VIPER-7")
         }
-        assertTrue(prematureAsync.isFailure)
-        assertFalse(authedService.isHeadquartersDestroyed(EmpireType.DRAGON))
+        assertTrue(unauthSync.isFailure)
+        assertFalse(unauthService.campaignState.value.isServerConnected)
+
+        // Signed-in user initializes profile and syncs cleanly with server cluster
+        val uid = signInTestUser("audit_sync@test.com")
+        val authedService = WarNetCampaignService.createForTest(firestore, auth, databaseId)
+        val synced = withTimeout(5000L) {
+            authedService.syncFromCloud("VIPER-7").getOrThrow()
+        }
+        assertTrue(synced.isServerConnected)
+        assertEquals(uid, synced.authenticatedUserId)
+        assertEquals("VIPER-7", synced.authenticatedPilotCallsign)
+        assertEquals(18500L, synced.credits)
     }
 }

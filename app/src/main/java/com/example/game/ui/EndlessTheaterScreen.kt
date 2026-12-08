@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
@@ -41,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -68,13 +66,6 @@ import com.example.ui.theme.ThreatRed
 import java.text.NumberFormat
 import java.util.Locale
 
-private val ENDLESS_EMPIRE_ORDER = listOf(
-    EmpireType.DRAGON,
-    EmpireType.ALIEN,
-    EmpireType.ORC,
-    EmpireType.HUMAN
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EndlessTheaterScreen(
@@ -86,9 +77,7 @@ fun EndlessTheaterScreen(
     modifier: Modifier = Modifier
 ) {
     val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
-    val aggregateKills = endlessRecord.cappedFourEmpireKills
-    val aggregatePct = (aggregateKills.toFloat() / CampaignProgressionManager.TOTAL_ENDLESS_KILL_TARGET.toFloat())
-        .coerceIn(0f, 1f)
+    val totalEndlessKills = endlessRecord.uncappedFourEmpireKills
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -108,7 +97,7 @@ fun EndlessTheaterScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "FOUR EMPIRES × 250,000 ENEMY CHALLENGE",
+                            text = "ALL 4 EMPIRES UNLOCKED • BOSS EVERY 100 KILLS",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -155,7 +144,6 @@ fun EndlessTheaterScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Overall 1,000,000 (4 × 250,000 capped) Progress Card
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color(0xFF0F172A),
@@ -171,37 +159,19 @@ fun EndlessTheaterScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "4-EMPIRE CHALLENGE: ${formatter.format(aggregateKills)} / 1,000,000",
-                                fontSize = 10.5.sp,
+                                text = "TOTAL KILLS: ${formatter.format(totalEndlessKills)}",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
-                                color = if (aggregateKills >= CampaignProgressionManager.TOTAL_ENDLESS_KILL_TARGET) MilitaryGold else Color.White,
+                                color = MilitaryGold,
                                 modifier = Modifier.testTag("endless_overall_progress_text")
                             )
                             Text(
-                                text = "${endlessRecord.conqueredEmpireCount}/4 EMPIRES",
+                                text = "4/4 EMPIRES READY",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
                                 color = HealthGreen
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF1E293B))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(aggregatePct)
-                                    .height(7.dp)
-                                    .background(
-                                        Brush.horizontalGradient(listOf(CyberCyan, AmberWarning, MilitaryGold)),
-                                        RoundedCornerShape(4.dp)
-                                    )
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -210,24 +180,24 @@ fun EndlessTheaterScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
+                                text = "BEST WAVE: W${endlessRecord.bestWaveAcrossEmpires.coerceAtLeast(1)}",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = CyberCyan
+                            )
+                            Text(
                                 text = "BIG BOSSES DEFEATED: ${endlessRecord.totalBossesAcrossEmpires}",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = AmberWarning
                             )
-                            Text(
-                                text = "ALL 4 EMPIRES UNLOCKED",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = CyberCyan
-                            )
                         }
                     }
                 }
 
-                ENDLESS_EMPIRE_ORDER.forEach { empire ->
+                CampaignProgressionManager.EMPIRE_ORDER.forEach { empire ->
                     val empProgress = endlessRecord.progressFor(empire)
                     val checkpoint = checkpointsByEmpire[empire]
                     EndlessEmpireCard(
@@ -255,7 +225,6 @@ private fun EndlessEmpireCard(
     onDeploy: () -> Unit,
     onResume: () -> Unit
 ) {
-    val isConquered = progress.isTargetReached
     val bossName = GameEngine.endlessThemedBossName(empire)
 
     Surface(
@@ -263,7 +232,7 @@ private fun EndlessEmpireCard(
         color = Color(0xFF101824),
         border = BorderStroke(
             width = 1.4.dp,
-            color = if (isConquered) MilitaryGold else empire.primaryColor.copy(alpha = 0.78f)
+            color = empire.primaryColor.copy(alpha = 0.78f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -310,30 +279,13 @@ private fun EndlessEmpireCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (isConquered) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .background(Color(0xFF1B5E20), RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    .testTag("endless_empire_conquered_${empire.name}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Empire Conquered",
-                                    tint = HealthGreen,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "CONQUERED",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = HealthGreen
-                                )
-                            }
-                        }
+                        Text(
+                            text = "W${progress.highestWave.coerceAtLeast(1)} BEST",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = HealthGreen
+                        )
                     }
 
                     Text(
@@ -370,18 +322,17 @@ private fun EndlessEmpireCard(
 
             Spacer(modifier = Modifier.height(9.dp))
 
-            // 250,000 Empire Target Progress Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Kills: ${formatter.format(progress.regularKills)} / 250,000",
+                    text = "Kills: ${formatter.format(progress.regularKills)}",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
-                    color = if (isConquered) MilitaryGold else Color.White,
+                    color = Color.White,
                     modifier = Modifier.testTag("endless_empire_kills_${empire.name}")
                 )
                 Text(
@@ -404,10 +355,10 @@ private fun EndlessEmpireCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.progressFraction)
+                        .fillMaxWidth(progress.cycleProgressFraction)
                         .height(6.dp)
                         .background(
-                            if (isConquered) MilitaryGold else empire.primaryColor,
+                            empire.primaryColor,
                             RoundedCornerShape(3.dp)
                         )
                 )
@@ -464,7 +415,7 @@ private fun EndlessEmpireCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (checkpoint != null) "NEW SORTIE" else "DEPLOY ${empire.name}",
+                        text = if (checkpoint != null) "DEPLOY WAVE 1" else "DEPLOY ${empire.name}",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,

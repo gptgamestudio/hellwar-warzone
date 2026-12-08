@@ -157,14 +157,6 @@ class Renderer3D(
             // 3. 3D Terrain Structures & Installations
             drawStructures(scope, camera, engine.structures, width, height)
 
-            // 3b. 50 Enemy Barracks Objectives in 3D
-            drawBarracks3D(scope, camera, engine.allBarracks, width, height)
-
-            // 3c. Enemy Headquarters in 3D
-            engine.enemyHeadquarters?.let { hq ->
-                drawHeadquarters3D(scope, camera, hq, width, height)
-            }
-
             // 4. Environmental Hazards (Artillery Craters, Plasma Lightning, Smog Pits, EMP Grid)
             drawHazards(scope, camera, engine.hazards, width, height)
 
@@ -633,7 +625,6 @@ class Renderer3D(
         val maxVisX = camera.x + 240f * invZoom
 
         for (struct in structures) {
-            if (struct.type == StructureType.BARRACKS_FORT || struct.type == StructureType.HEADQUARTERS_FORT) continue
             if (struct.pos.y < minVisY || struct.pos.y > maxVisY || struct.pos.x < minVisX || struct.pos.x > maxVisX) continue
 
             val baseProj = camera.project(struct.pos, width, height) ?: continue
@@ -728,12 +719,6 @@ class Renderer3D(
                 StructureType.AIRCRAFT_CARRIER_DECK -> {
                     scope.drawRect(Color(0xFF8C877B), Offset(cx - sw, cy - sh), Size(sw * 2, sh))
                 }
-                StructureType.BARRACKS_FORT -> {
-                    // Handled cleanly with dedicated empire-themed drawBarracks3D architectural pass
-                }
-                StructureType.HEADQUARTERS_FORT -> {
-                    // Handled with dedicated HQ render pass in drawHeadquarters3D
-                }
                 StructureType.DENSE_FOREST -> {
                     // Natural brown tree trunks & lush multi-shade green woodland canopy
                     scope.drawLine(Color(0xFF6E4E34), Offset(cx, cy), Offset(cx, cy - sh * 0.35f), (3.5f * (s / 20f)).coerceAtLeast(2f), StrokeCap.Round)
@@ -755,237 +740,6 @@ class Renderer3D(
                     scope.drawCircle(Color(0xFFFAFAFA), sw * 0.26f, Offset(tcx, tcy))
                 }
             }
-        }
-    }
-
-    private fun drawBarracks3D(scope: DrawScope, camera: Camera3D, barracksList: List<EnemyBarracks>, width: Float, height: Float) {
-        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
-        val minVisY = camera.y - (24f * invZoom).coerceAtMost(28f)
-        val maxVisY = camera.y + 180f * invZoom
-        val minVisX = camera.x - 165f * invZoom
-        val maxVisX = camera.x + 165f * invZoom
-
-        for (barracks in barracksList) {
-            if (barracks.pos.y < minVisY || barracks.pos.y > maxVisY || barracks.pos.x < minVisX || barracks.pos.x > maxVisX) continue
-            val baseProj = camera.project(barracks.pos, width, height) ?: continue
-            val topPos = Vector3D(barracks.pos.x, barracks.pos.y, barracks.pos.z + 5.5f)
-            val topProj = camera.project(topPos, width, height) ?: continue
-
-            val s = baseProj.scale
-            val cx = baseProj.screenPos.x
-            val cy = baseProj.screenPos.y
-            val tcy = topProj.screenPos.y
-
-            val bw = 36f * (s / 20f)
-            val bh = (cy - tcy).coerceAtLeast(14f)
-
-            if (barracks.isDestroyed) {
-                // Natural dusty brown earth crater & weathered stone rubble
-                scope.drawOval(Color(0xFF7A644E), Offset(cx - bw * 0.85f, cy - bh * 0.42f), Size(bw * 1.7f, bh * 0.84f))
-                scope.drawOval(Color(0xFF5D4D3E), Offset(cx - bw * 0.55f, cy - bh * 0.25f), Size(bw * 1.1f, bh * 0.5f))
-                scope.drawCircle(Color(0xFFD97736), 4.5f * (s / 20f), Offset(cx, cy))
-                scope.drawCircle(Color(0xFF6B5340), 7f * (s / 20f), Offset(cx + 4f, cy - 2f))
-            } else {
-                when (barracks.empire) {
-                    EmpireType.HUMAN -> {
-                        // Reinforced Olive-Steel & Weathered Concrete Military Barracks
-                        scope.drawRect(Color(0xFF7A7E75), Offset(cx - bw, tcy), Size(bw * 2, bh))
-                        scope.drawRect(Color(0xFF454C44), Offset(cx - bw, tcy), Size(bw * 2, bh), style = Stroke(2.2f))
-                        scope.drawRect(Color(0xFF3E563B), Offset(cx - bw * 0.94f, tcy + 2f), Size(bw * 1.88f, (bh * 0.18f).coerceAtLeast(5f)))
-                        scope.drawRect(Color(0xFF28302E), Offset(cx - bw * 0.35f, cy - bh * 0.48f), Size(bw * 0.7f, bh * 0.48f))
-                        scope.drawCircle(Color(0xFFA7B0AB), 5f * (s / 20f), Offset(cx, tcy - 8f))
-                        scope.drawCircle(Color(0xFF38BDF8), 2.3f * (s / 20f), Offset(cx, tcy - 8f))
-                    }
-                    EmpireType.ORC -> {
-                        // Weathered Iron-Stone & Charred Timber Stronghold
-                        scope.drawRect(Color(0xFF6B6053), Offset(cx - bw, tcy), Size(bw * 2, bh))
-                        scope.drawRect(Color(0xFF453B31), Offset(cx - bw, tcy), Size(bw * 2, bh), style = Stroke(2.2f))
-                        val spikePath = tmpPath.apply {
-                            reset()
-                            moveTo(cx - bw, tcy)
-                            lineTo(cx - bw * 0.6f, tcy - 10f)
-                            lineTo(cx - bw * 0.2f, tcy)
-                            lineTo(cx, tcy - 14f)
-                            lineTo(cx + bw * 0.2f, tcy)
-                            lineTo(cx + bw * 0.6f, tcy - 10f)
-                            lineTo(cx + bw, tcy)
-                            close()
-                        }
-                        scope.drawPath(spikePath, Color(0xFF6E4B2D))
-                        scope.drawPath(spikePath, Color(0xFF3D2716), style = Stroke(1.5f))
-                        scope.drawRoundRect(Color(0xFF4A2E1A), Offset(cx - bw * 0.4f, cy - bh * 0.6f), Size(bw * 0.8f, bh * 0.6f), androidx.compose.ui.geometry.CornerRadius(4f))
-                        scope.drawCircle(Color(0xFFD5CCBD), 5f * (s / 20f), Offset(cx, tcy + bh * 0.25f))
-                        scope.drawCircle(Color(0xFF2E231C), 1.5f * (s / 20f), Offset(cx - 2f, tcy + bh * 0.25f))
-                        scope.drawCircle(Color(0xFF2E231C), 1.5f * (s / 20f), Offset(cx + 2f, tcy + bh * 0.25f))
-                        scope.drawRect(Color(0xFF5A4E43), Offset(cx - bw * 0.85f, cy - bh * 0.5f), Size(bw * 0.35f, bh * 0.5f))
-                        scope.drawRect(Color(0xFF5A4E43), Offset(cx + bw * 0.50f, cy - bh * 0.5f), Size(bw * 0.35f, bh * 0.5f))
-                        scope.drawCircle(Color(0xFF8BC34A), 2.5f * (s / 20f), Offset(cx - bw * 0.68f, cy - bh * 0.55f))
-                        scope.drawCircle(Color(0xFF8BC34A), 2.5f * (s / 20f), Offset(cx + bw * 0.68f, cy - bh * 0.55f))
-                    }
-                    EmpireType.DRAGON -> {
-                        // Obsidian Basalt & Glowing Magma Bastion
-                        val spirePath = tmpPath.apply {
-                            reset()
-                            moveTo(cx - bw * 1.1f, cy)
-                            lineTo(cx - bw * 0.5f, tcy - 8f)
-                            lineTo(cx, tcy + 4f)
-                            lineTo(cx + bw * 0.5f, tcy - 8f)
-                            lineTo(cx + bw * 1.1f, cy)
-                            close()
-                        }
-                        scope.drawPath(spirePath, Color(0xFF473731))
-                        scope.drawPath(spirePath, Color(0xFF291E1A), style = Stroke(2.2f))
-                        scope.drawLine(Color(0xFFD84315), Offset(cx - bw * 0.5f, tcy - 8f), Offset(cx - bw * 0.2f, cy), strokeWidth = 3f)
-                        scope.drawLine(Color(0xFFFF9800), Offset(cx + bw * 0.5f, tcy - 8f), Offset(cx + bw * 0.2f, cy), strokeWidth = 3f)
-                        scope.drawCircle(Color(0xFFFF5722), 4.5f * (s / 20f), Offset(cx, tcy + bh * 0.35f))
-                        scope.drawCircle(Color(0xFFFFD54F), 2f * (s / 20f), Offset(cx, tcy + bh * 0.35f))
-                    }
-                    EmpireType.ALIEN -> {
-                        // Dark Obsidian Alloy & Ionized Cyan Bio-Dome
-                        scope.drawOval(Color(0xFF24343D), Offset(cx - bw * 1.05f, tcy - bh * 0.2f), Size(bw * 2.1f, bh * 1.2f))
-                        scope.drawOval(Color(0xFF00ACC1), Offset(cx - bw * 1.05f, tcy - bh * 0.2f), Size(bw * 2.1f, bh * 1.2f), style = Stroke(2.5f))
-                        scope.drawCircle(Color(0xFF00E5FF), 6f * (s / 20f), Offset(cx, cy - bh * 0.4f))
-                        scope.drawCircle(Color(0xFFE0F7FA), 2.5f * (s / 20f), Offset(cx, cy - bh * 0.4f))
-                        scope.drawLine(Color(0xFF00ACC1), Offset(cx, tcy - bh * 0.2f), Offset(cx, tcy - 12f), strokeWidth = 2f)
-                        scope.drawCircle(Color(0xFF00E5FF), 3f * (s / 20f), Offset(cx, tcy - 12f))
-                    }
-                }
-
-                // Crisp Natural-Framed Barracks Objective Health Bar
-                val barW = bw * 1.8f
-                val barH = 5.5f
-                val barY = tcy - 18f
-                val hpPct = (barracks.health / barracks.maxHealth).coerceIn(0f, 1f)
-                scope.drawRect(Color(0xDD1F2922), Offset(cx - barW / 2 - 1f, barY - 1f), Size(barW + 2f, barH + 2f))
-                scope.drawRect(Color(0xAAFFFFFF), Offset(cx - barW / 2 - 1f, barY - 1f), Size(barW + 2f, barH + 2f), style = Stroke(1f))
-                val hpColor = when (barracks.empire) {
-                    EmpireType.HUMAN -> Color(0xFF4F8745)
-                    EmpireType.ORC -> Color(0xFF9B6B43)
-                    EmpireType.DRAGON -> Color(0xFFD46A3C)
-                    EmpireType.ALIEN -> Color(0xFF4D948E)
-                }
-                scope.drawRect(hpColor, Offset(cx - barW / 2, barY), Size(barW * hpPct, barH))
-            }
-        }
-    }
-
-    private fun drawHeadquarters3D(scope: DrawScope, camera: Camera3D, hq: EnemyHeadquarters, width: Float, height: Float) {
-        val baseProj = camera.project(hq.pos, width, height) ?: return
-        val topPos = Vector3D(hq.pos.x, hq.pos.y, hq.pos.z + 14f)
-        val topProj = camera.project(topPos, width, height) ?: return
-
-        val s = baseProj.scale
-        val cx = baseProj.screenPos.x
-        val cy = baseProj.screenPos.y
-        val tcy = topProj.screenPos.y
-
-        val bw = 68f * (s / 20f)
-        val bh = (cy - tcy).coerceAtLeast(28f)
-
-        if (hq.isDestroyed) {
-            scope.drawOval(Color(0xFF6E5A47), Offset(cx - bw * 1.2f, cy - bh * 0.5f), Size(bw * 2.4f, bh))
-            scope.drawCircle(Color(0xFFD97736), 16f * (s / 20f), Offset(cx, cy))
-            scope.drawCircle(Color(0xFFE8A458), 10f * (s / 20f), Offset(cx - 10f, cy + 4f))
-        } else {
-            when (hq.empire) {
-                EmpireType.ORC -> {
-                    val orcHqPath = tmpPath.apply {
-                        reset()
-                        moveTo(cx - bw * 1.4f, cy)
-                        lineTo(cx - bw * 0.9f, tcy - 16f)
-                        lineTo(cx - bw * 0.4f, tcy - 6f)
-                        lineTo(cx, tcy - 24f)
-                        lineTo(cx + bw * 0.4f, tcy - 6f)
-                        lineTo(cx + bw * 0.9f, tcy - 16f)
-                        lineTo(cx + bw * 1.4f, cy)
-                        close()
-                    }
-                    scope.drawPath(orcHqPath, Color(0xFF9A8B7A))
-                    scope.drawPath(orcHqPath, Color(0xFF7D5636), style = Stroke(4f))
-                    scope.drawCircle(Color(0xFFF4F1EA), 14f * (s / 20f), Offset(cx, tcy + bh * 0.2f))
-                    scope.drawCircle(Color(0xFF4A3B31), 4f * (s / 20f), Offset(cx - 5f, tcy + bh * 0.2f))
-                    scope.drawCircle(Color(0xFF4A3B31), 4f * (s / 20f), Offset(cx + 5f, tcy + bh * 0.2f))
-                }
-                EmpireType.DRAGON -> {
-                    val dragonHqPath = tmpPath.apply {
-                        reset()
-                        moveTo(cx - bw * 1.3f, cy)
-                        lineTo(cx - bw * 0.7f, tcy - 20f)
-                        lineTo(cx, tcy - 30f)
-                        lineTo(cx + bw * 0.7f, tcy - 20f)
-                        lineTo(cx + bw * 1.3f, cy)
-                        close()
-                    }
-                    scope.drawPath(dragonHqPath, Color(0xFF42322B))
-                    scope.drawPath(dragonHqPath, Color(0xFFD84315), style = Stroke(4f))
-                    scope.drawLine(Color(0xFFFF9800), Offset(cx - bw * 0.4f, tcy - 10f), Offset(cx - bw * 0.1f, cy), strokeWidth = 5f)
-                    scope.drawLine(Color(0xFFFF5722), Offset(cx + bw * 0.4f, tcy - 10f), Offset(cx + bw * 0.1f, cy), strokeWidth = 5f)
-                }
-                EmpireType.ALIEN -> {
-                    scope.drawOval(Color(0xFF1F2D36), Offset(cx - bw * 1.4f, tcy - 12f), Size(bw * 2.8f, bh * 1.3f))
-                    scope.drawOval(Color(0xFF00B8D4), Offset(cx - bw * 1.4f, tcy - 12f), Size(bw * 2.8f, bh * 1.3f), style = Stroke(4f))
-                    scope.drawCircle(Color(0xFF00E5FF), 18f * (s / 20f), Offset(cx, cy - bh * 0.3f))
-                    scope.drawCircle(Color(0xFFE0F7FA), 7f * (s / 20f), Offset(cx, cy - bh * 0.3f))
-                }
-                EmpireType.HUMAN -> {
-                    val hqPath = tmpPath.apply {
-                        reset()
-                        moveTo(cx - bw * 1.3f, cy)
-                        lineTo(cx - bw * 0.8f, tcy)
-                        lineTo(cx + bw * 0.8f, tcy)
-                        lineTo(cx + bw * 1.3f, cy)
-                        close()
-                    }
-                    scope.drawPath(hqPath, Color(0xFF6B7268), style = Fill)
-                    scope.drawPath(hqPath, Color(0xFF3E563B), style = Stroke(4f))
-                    scope.drawOval(Color(0xFF2C5E73), Offset(cx - bw * 0.45f, tcy - 16f), Size(bw * 0.9f, 20f))
-                    scope.drawOval(Color(0xFF90CAF9), Offset(cx - bw * 0.2f, tcy - 12f), Size(bw * 0.4f, 8f))
-                }
-            }
-
-            // Headquarters Forcefield, Danger Zone Perimeter Ring & 1,000-Hit Hull Bar
-            val pulse = (sin((hq.pos.y + hq.hitsRemaining) * 0.2f) * 0.5f + 0.5f)
-            if (!hq.isUnlocked) {
-                val shieldColor = hq.empire.primaryColor.copy(alpha = 0.55f)
-                scope.drawRoundRect(
-                    color = shieldColor,
-                    topLeft = Offset(cx - bw * 1.45f, cy - bh * 0.45f),
-                    size = Size(bw * 2.9f, bh * 0.9f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
-                    style = Stroke(3.5f)
-                )
-            } else if (!hq.isBossDefeated) {
-                // HQ unlocked -> Warning Danger Zone alert ring while Boss is inside HQ awaiting player entry
-                val zoneColor = if (hq.isDangerZoneTriggered) Color(0xFFFF1744) else Color(0xFFFF9100)
-                scope.drawOval(
-                    color = zoneColor.copy(alpha = 0.45f + pulse * 0.35f),
-                    topLeft = Offset(cx - bw * 1.9f, cy - bh * 0.7f),
-                    size = Size(bw * 3.8f, bh * 1.4f),
-                    style = Stroke(4f)
-                )
-            } else {
-                // Boss defeated -> HQ Vulnerable (1,000 Hits Hull Bar + Breach Highlight)
-                scope.drawOval(
-                    color = if (hq.hitFlashTimer > 0f) Color.White else Color(0xFF00E676).copy(alpha = 0.6f),
-                    topLeft = Offset(cx - bw * 1.6f, cy - bh * 0.55f),
-                    size = Size(bw * 3.2f, bh * 1.1f),
-                    style = Stroke(3.5f)
-                )
-            }
-
-            // HQ Hull Integrity Bar (1,000 hits total)
-            val hqBarW = bw * 2.4f
-            val hqBarH = 7f
-            val hqBarY = tcy - 34f
-            val hqPct = (hq.hitsRemaining.toFloat() / hq.maxHits.toFloat()).coerceIn(0f, 1f)
-            scope.drawRect(Color(0xEE0D1520), Offset(cx - hqBarW / 2 - 1f, hqBarY - 1f), Size(hqBarW + 2f, hqBarH + 2f))
-            scope.drawRect(Color(0xAAFFFFFF), Offset(cx - hqBarW / 2 - 1f, hqBarY - 1f), Size(hqBarW + 2f, hqBarH + 2f), style = Stroke(1f))
-            val hqBarColor = when {
-                !hq.isUnlocked -> Color(0xFF78909C)
-                !hq.isBossDefeated -> Color(0xFFFF9100)
-                else -> Color(0xFFFF1744)
-            }
-            scope.drawRect(hqBarColor, Offset(cx - hqBarW / 2, hqBarY), Size(hqBarW * hqPct, hqBarH))
         }
     }
 
@@ -1726,7 +1480,7 @@ class Renderer3D(
                 drawCartoonBossSprite(scope, boss, characterEmpire, bossSprite, bScale, unit, cx, cy, ::projectBossPart)
             } else {
                 // Fallback vector silhouette if Renderer3D is constructed without Android Resources
-                val fallbackR = (if (boss.isFinalBoss) 78f else 72f) * unit
+                val fallbackR = 72f * unit
                 scope.drawCircle(characterEmpire.primaryColor.copy(alpha = 0.88f), fallbackR, Offset(cx, cy))
                 scope.drawCircle(Color(0xFF1E293B), fallbackR, Offset(cx, cy), style = Stroke((3.5f * bScale * 0.45f).coerceAtLeast(1.8f)))
             }
@@ -2000,7 +1754,7 @@ class Renderer3D(
         @Suppress("UNUSED_PARAMETER") projectBossPart: (Vector3D) -> Offset?
     ) {
         val aspect = sprite.width.toFloat() / sprite.height.toFloat().coerceAtLeast(1f)
-        val finalScaleMult = if (boss.isFinalBoss) 1.08f else 1.0f
+        val finalScaleMult = 1.0f
         val dstH: Float
         val dstW: Float
         if (aspect > 1.2f) {

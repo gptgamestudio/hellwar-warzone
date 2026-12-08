@@ -31,31 +31,20 @@ import com.example.game.engine.EndlessSyncStatus
 import com.example.game.engine.GameEngine
 import com.example.game.engine.GameMode
 import com.example.game.engine.Renderer3D
-import com.example.game.engine.RoadEmpireCompletionEvent
-import com.example.game.engine.RoadEmpireSeed
 import com.example.game.model.EmpireType
 import com.example.game.network.AdContinueQuota
-import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
 import com.example.game.network.EndlessSurvivalRecord
 import com.example.game.network.EndlessWaveSettlementOutcome
-import com.example.game.network.SortieCheckpoint
 import kotlinx.coroutines.launch
 
 @Composable
 fun GamePlayScreen(
     selectedEmpire: EmpireType,
     profile: com.example.game.model.PlayerProfile = com.example.game.model.PlayerProfile(),
-    resumeCheckpoint: SortieCheckpoint? = null,
     adContinueQuota: AdContinueQuota = AdContinueQuota(0),
-    onSaveCheckpoint: (SortieCheckpoint) -> Unit = {},
-    onClearCheckpoint: () -> Unit = {},
     onWatchAdContinue: ((onContinued: () -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
-    onStageCompleted: (EmpireType) -> Unit = {},
-    onAutoDeployNextStage: ((EmpireType) -> Unit)? = null,
     onReturnToMenu: () -> Unit,
-    onClaimDebriefAdBonus: ((onGranted: (Int) -> Unit, onStatus: (String) -> Unit) -> Unit)? = null,
-    gameMode: GameMode = GameMode.CAMPAIGN,
     resumeEndlessCheckpoint: EndlessCheckpoint? = null,
     initialEndlessRecord: EndlessSurvivalRecord = EndlessSurvivalRecord(),
     onSaveEndlessCheckpoint: (EndlessCheckpoint) -> Unit = {},
@@ -64,23 +53,13 @@ fun GamePlayScreen(
     onUpdateEmpireEndlessRecord: ((empire: EmpireType, highestWave: Int, bestScore: Int, wavesCompleted: Int, empireRegularKills: Int, cycleKills: Int, empireBossesDefeated: Int) -> Unit)? = null,
     onStartEndlessSession: (suspend (EmpireType) -> Result<String>)? = null,
     onClaimEndlessWave: (suspend (sessionId: String, waveNumber: Int, waveKills: Int) -> Result<EndlessWaveSettlementOutcome>)? = null,
-    isRoadToMillionMode: Boolean = false,
-    onRoadEmpireCompleted: ((RoadEmpireCompletionEvent) -> Unit)? = null,
-    roadNextEmpireSeedProvider: ((EmpireType) -> RoadEmpireSeed)? = null,
     onFlightInterruptedChanged: ((Boolean) -> Unit)? = null,
-    onStageLeftOffUpdated: ((GameMode, EmpireType, Boolean) -> Unit)? = null,
+    onStageLeftOffUpdated: ((EmpireType) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val campaignService = remember(gameMode, context) {
-        if (gameMode == GameMode.CAMPAIGN && com.google.firebase.FirebaseApp.getApps(context).isNotEmpty()) {
-            com.example.game.network.WarNetCampaignService.getInstance(context)
-        } else {
-            null
-        }
-    }
     val settingsManager = remember(context) { com.example.game.network.TacticalSettingsManager.getInstance(context) }
     val tacticalSettings by settingsManager.settings.collectAsState()
     val isFullScreenAdShowing by AdMobManager.isFullScreenAdShowing.collectAsState()
@@ -116,45 +95,34 @@ fun GamePlayScreen(
     val coroutineScope = rememberCoroutineScope()
     val activeUpgradesSnapshot = profile.getUpgrades(profile.selectedHelicopterClass).copy()
 
-    var activeTheaterEmpire by remember(gameMode, selectedEmpire) {
-        mutableStateOf(
-            if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                resumeEndlessCheckpoint?.activeEmpire ?: selectedEmpire
-            } else {
-                selectedEmpire
-            }
-        )
+    val effectiveEmpire = remember(selectedEmpire, resumeEndlessCheckpoint) {
+        resumeEndlessCheckpoint?.activeEmpire ?: selectedEmpire
     }
-    val initialEmpireProgress = remember(gameMode, selectedEmpire) {
-        initialEndlessRecord.progressFor(activeTheaterEmpire)
-    }
-    val otherEmpiresCappedKills = remember(gameMode, selectedEmpire) {
-        EmpireType.entries
-            .filter { it != activeTheaterEmpire }
-            .sumOf { initialEndlessRecord.progressFor(it).cappedChallengeKills }
+    val initialEmpireProgress = remember(effectiveEmpire) {
+        initialEndlessRecord.progressFor(effectiveEmpire)
     }
 
-    var endlessSessionId by remember(gameMode, selectedEmpire) { mutableStateOf(resumeEndlessCheckpoint?.endlessSessionId) }
-    val settledWaves = remember(gameMode, selectedEmpire) {
+    var endlessSessionId by remember(effectiveEmpire) { mutableStateOf(resumeEndlessCheckpoint?.endlessSessionId) }
+    val settledWaves = remember(effectiveEmpire) {
         mutableSetOf<Int>().apply {
             resumeEndlessCheckpoint?.settledWaves?.let { addAll(it) }
         }
     }
-    val pendingClaimWaves = remember(gameMode, selectedEmpire) {
+    val pendingClaimWaves = remember(effectiveEmpire) {
         mutableMapOf<Int, Int>().apply {
             resumeEndlessCheckpoint?.pendingClaimWaves?.let { putAll(it) }
         }
     }
-    val inFlightWaves = remember(gameMode, selectedEmpire) { mutableSetOf<Int>() }
-    var bestEndlessWave by remember(gameMode, selectedEmpire) {
+    val inFlightWaves = remember(effectiveEmpire) { mutableSetOf<Int>() }
+    var bestEndlessWave by remember(effectiveEmpire) {
         mutableStateOf(maxOf(initialEmpireProgress.highestWave, if (initialEndlessRecord.empireProgress.isEmpty()) initialEndlessRecord.highestWave else 0))
     }
-    var bestEndlessScore by remember(gameMode, selectedEmpire) {
+    var bestEndlessScore by remember(effectiveEmpire) {
         mutableStateOf(maxOf(initialEmpireProgress.bestSurvivalScore, if (initialEndlessRecord.empireProgress.isEmpty()) initialEndlessRecord.bestSurvivalScore else 0))
     }
-    var bestTotalRegularKills by remember(gameMode, selectedEmpire) { mutableStateOf(initialEmpireProgress.regularKills) }
-    var bestBossesDefeated by remember(gameMode, selectedEmpire) { mutableStateOf(initialEmpireProgress.bossesDefeated) }
-    var endlessSyncStatus by remember(gameMode, selectedEmpire) {
+    var bestTotalRegularKills by remember(effectiveEmpire) { mutableStateOf(initialEmpireProgress.regularKills) }
+    var bestBossesDefeated by remember(effectiveEmpire) { mutableStateOf(initialEmpireProgress.bossesDefeated) }
+    var endlessSyncStatus by remember(effectiveEmpire) {
         mutableStateOf(
             if (pendingClaimWaves.isNotEmpty()) EndlessSyncStatus.PENDING_OFFLINE else EndlessSyncStatus.IDLE
         )
@@ -189,13 +157,11 @@ fun GamePlayScreen(
         return targetEngine.exportEndlessCheckpoint(
             sessionId = endlessSessionId,
             settledWaves = settledWaves.toSet(),
-            pendingClaimWaves = pendingClaimWaves.toMap(),
-            isRoadToMillion = isRoadToMillionMode
+            pendingClaimWaves = pendingClaimWaves.toMap()
         )
     }
 
     suspend fun settlePendingWaves(targetEngine: GameEngine) {
-        if (gameMode != GameMode.ENDLESS_SURVIVAL) return
         if (onStartEndlessSession == null || onClaimEndlessWave == null) {
             if (pendingClaimWaves.isNotEmpty()) {
                 endlessSyncStatus = EndlessSyncStatus.PENDING_OFFLINE
@@ -260,84 +226,23 @@ fun GamePlayScreen(
     }
 
     val engine = remember(
-        gameMode,
-        selectedEmpire,
+        effectiveEmpire,
         profile.selectedHelicopterClass,
         profile.selectedSkin,
         activeUpgradesSnapshot
     ) {
         GameEngine(
-            selectedEmpire = if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                resumeEndlessCheckpoint?.activeEmpire ?: selectedEmpire
-            } else {
-                selectedEmpire
-            },
+            selectedEmpire = effectiveEmpire,
             audioSystem = audioSystem,
             initialHeloClass = profile.selectedHelicopterClass,
             initialSkin = profile.selectedSkin,
             initialUpgrades = activeUpgradesSnapshot,
-            campaignService = if (gameMode == GameMode.CAMPAIGN) campaignService else null,
             initialScreenShakeEnabled = tacticalSettings.screenShakeEnabled,
             initialAutoFire = tacticalSettings.autoFireByDefault,
-            gameMode = gameMode,
-            initialEndlessRegularKills = if (gameMode == GameMode.ENDLESS_SURVIVAL) initialEmpireProgress.regularKills else 0,
-            initialEndlessCycleKills = if (gameMode == GameMode.ENDLESS_SURVIVAL) initialEmpireProgress.cycleKills else 0,
-            initialEndlessBossesDefeated = if (gameMode == GameMode.ENDLESS_SURVIVAL) initialEmpireProgress.bossesDefeated else 0,
-            otherEmpiresCappedKills = if (gameMode == GameMode.ENDLESS_SURVIVAL) otherEmpiresCappedKills else 0,
-            isRoadToMillionMode = isRoadToMillionMode && gameMode == GameMode.ENDLESS_SURVIVAL,
-            roadNextEmpireSeedProvider = roadNextEmpireSeedProvider,
-            onRoadEmpireCompleted = { event ->
-                onUpdateEndlessRecord(
-                    event.highestWave,
-                    event.bestScore,
-                    event.wavesCompleted,
-                    event.regularKills,
-                    event.bossesDefeated
-                )
-                onUpdateEmpireEndlessRecord?.invoke(
-                    event.completedEmpire,
-                    event.highestWave,
-                    event.bestScore,
-                    event.wavesCompleted,
-                    event.regularKills,
-                    event.cycleKills,
-                    event.bossesDefeated
-                )
-                onRoadEmpireCompleted?.invoke(event)
-                val nextEmpire = event.nextEmpire
-                if (nextEmpire != null) {
-                    activeTheaterEmpire = nextEmpire
-                    onStageLeftOffUpdated?.invoke(gameMode, nextEmpire, isRoadToMillionMode)
-                    settledWaves.clear()
-                    pendingClaimWaves.clear()
-                    inFlightWaves.clear()
-                    endlessSessionId = null
-                    endlessSyncStatus = EndlessSyncStatus.IDLE
-                    val seed = roadNextEmpireSeedProvider?.invoke(nextEmpire)
-                    val nextProgress = initialEndlessRecord.progressFor(nextEmpire)
-                    bestEndlessWave = nextProgress.highestWave.coerceAtLeast(1)
-                    bestEndlessScore = maxOf(bestEndlessScore, nextProgress.bestSurvivalScore)
-                    bestTotalRegularKills = seed?.regularKills ?: nextProgress.regularKills
-                    bestBossesDefeated = seed?.bossesDefeated ?: nextProgress.bossesDefeated
-                    val activeEngine = engineRef.value
-                    if (activeEngine != null) {
-                        activeEngine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
-                        onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(activeEngine))
-                        if (onStartEndlessSession != null) {
-                            coroutineScope.launch {
-                                val res = onStartEndlessSession(nextEmpire)
-                                res.onSuccess { sid ->
-                                    endlessSessionId = sid
-                                    endlessSyncStatus = EndlessSyncStatus.SYNCED
-                                }.onFailure {
-                                    endlessSyncStatus = EndlessSyncStatus.PENDING_OFFLINE
-                                }
-                                activeEngine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
-                            }
-                        }
-                    }
-                }
-            },
+            gameMode = GameMode.ENDLESS_SURVIVAL,
+            initialEndlessRegularKills = initialEmpireProgress.regularKills,
+            initialEndlessCycleKills = initialEmpireProgress.cycleKills,
+            initialEndlessBossesDefeated = initialEmpireProgress.bossesDefeated,
             onEndlessWaveCompleted = { event ->
                 if (!settledWaves.contains(event.waveNumber) && !pendingClaimWaves.containsKey(event.waveNumber)) {
                     pendingClaimWaves[event.waveNumber] = event.waveKills
@@ -399,12 +304,8 @@ fun GamePlayScreen(
     var frameTick by remember { mutableLongStateOf(0L) }
     var isBannerVisible by remember { mutableStateOf(true) }
 
-    LaunchedEffect(engine, gameMode, selectedEmpire, isRoadToMillionMode) {
-        onStageLeftOffUpdated?.invoke(
-            gameMode,
-            if (gameMode == GameMode.ENDLESS_SURVIVAL) engine.selectedEmpire else selectedEmpire,
-            isRoadToMillionMode
-        )
+    LaunchedEffect(engine, effectiveEmpire) {
+        onStageLeftOffUpdated?.invoke(engine.selectedEmpire)
         onFlightInterruptedChanged?.invoke(true)
     }
 
@@ -414,7 +315,6 @@ fun GamePlayScreen(
         isFullScreenAdShowing,
         isExitingBattle,
         hudState.isGameOver,
-        hudState.isVictory,
         tacticalSettings.isMusicActive,
         tacticalSettings.isSfxActive,
         tacticalSettings.musicVolume,
@@ -425,8 +325,7 @@ fun GamePlayScreen(
         val canPlayBattleAudio = !isPaused &&
             !isFullScreenAdShowing &&
             !isExitingBattle &&
-            !hudState.isGameOver &&
-            !hudState.isVictory
+            !hudState.isGameOver
 
         if (canPlayBattleAudio && tacticalSettings.isMusicActive) {
             audioSystem.startMusic()
@@ -451,57 +350,38 @@ fun GamePlayScreen(
         }
     }
 
-    val nextStageEmpire = remember(selectedEmpire, gameMode) {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            null
-        } else {
-            val order = CampaignProgressionManager.STAGE_ORDER
-            val idx = order.indexOf(selectedEmpire)
-            if (idx >= 0 && idx + 1 < order.size) order[idx + 1] else null
+    // Restore Endless checkpoint + start/sync Endless Cloud Session
+    LaunchedEffect(engine, resumeEndlessCheckpoint) {
+        if (resumeEndlessCheckpoint != null) {
+            engine.restoreFromEndlessCheckpoint(resumeEndlessCheckpoint)
         }
-    }
-
-    // Restore exact mid-stage or Endless checkpoint + start/sync Endless Cloud Session
-    LaunchedEffect(engine, gameMode, resumeCheckpoint, resumeEndlessCheckpoint) {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            if (resumeEndlessCheckpoint != null) {
-                engine.restoreFromEndlessCheckpoint(resumeEndlessCheckpoint)
-            }
-            activeTheaterEmpire = engine.selectedEmpire
-            bestEndlessWave = maxOf(bestEndlessWave, engine.currentWave)
-            bestEndlessScore = maxOf(bestEndlessScore, engine.score)
-            bestTotalRegularKills = maxOf(bestTotalRegularKills, engine.endlessTotalRegularKills)
-            bestBossesDefeated = maxOf(bestBossesDefeated, engine.endlessBossesDefeated)
-            engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
-            if (endlessSessionId.isNullOrBlank() && onStartEndlessSession != null) {
-                val res = onStartEndlessSession(engine.selectedEmpire)
-                res.onSuccess { sid ->
-                    endlessSessionId = sid
-                    if (pendingClaimWaves.isNotEmpty()) {
-                        settlePendingWaves(engine)
-                    } else {
-                        endlessSyncStatus = EndlessSyncStatus.SYNCED
-                        engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
-                    }
-                }.onFailure {
-                    endlessSyncStatus = EndlessSyncStatus.PENDING_OFFLINE
+        bestEndlessWave = maxOf(bestEndlessWave, engine.currentWave)
+        bestEndlessScore = maxOf(bestEndlessScore, engine.score)
+        bestTotalRegularKills = maxOf(bestTotalRegularKills, engine.endlessTotalRegularKills)
+        bestBossesDefeated = maxOf(bestBossesDefeated, engine.endlessBossesDefeated)
+        engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
+        if (endlessSessionId.isNullOrBlank() && onStartEndlessSession != null) {
+            val res = onStartEndlessSession(engine.selectedEmpire)
+            res.onSuccess { sid ->
+                endlessSessionId = sid
+                if (pendingClaimWaves.isNotEmpty()) {
+                    settlePendingWaves(engine)
+                } else {
+                    endlessSyncStatus = EndlessSyncStatus.SYNCED
                     engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
                 }
-            } else if (pendingClaimWaves.isNotEmpty()) {
-                settlePendingWaves(engine)
+            }.onFailure {
+                endlessSyncStatus = EndlessSyncStatus.PENDING_OFFLINE
+                engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
             }
-        } else if (resumeCheckpoint != null && resumeCheckpoint.empire == selectedEmpire) {
-            engine.restoreFromCheckpoint(resumeCheckpoint)
+        } else if (pendingClaimWaves.isNotEmpty()) {
+            settlePendingWaves(engine)
         }
     }
 
     // Periodic milestone checkpoint auto-save while combat or wave cooldown is active
     LaunchedEffect(
         engine,
-        gameMode,
-        hudState.barracksDestroyedCount,
-        hudState.isHqBossDefeated,
-        hudState.campaignWave,
         hudState.kills,
         hudState.currentWave,
         hudState.wavesCompleted,
@@ -511,32 +391,9 @@ fun GamePlayScreen(
         hudState.nextWaveCountdownSec,
         hudState.endlessTotalRegularKills / 10
     ) {
-        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-            if (!engine.isGameOver && (hudState.currentWave > 1 || hudState.wavesCompleted > 0 || hudState.score > 0 || hudState.kills > 0 || hudState.endlessTotalRegularKills > 0 || hudState.endlessBossesDefeated > 0 || hudState.isWaveCooldownActive)) {
-                publishEndlessProgress(engine, hudState.wavesCompleted)
-                onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-            }
-        } else {
-            if (!engine.isVictory && !engine.isGameOver &&
-                (hudState.barracksDestroyedCount > 0 || hudState.isHqBossDefeated || hudState.campaignWave > 1 || hudState.kills > 0 || hudState.isWaveCooldownActive)
-            ) {
-                onSaveCheckpoint(engine.exportCheckpoint())
-            }
-        }
-    }
-
-    // Handle Campaign Victory & Stage 1 Road-to-1,000,000 Victory milestones
-    LaunchedEffect(hudState.isVictory, gameMode, isRoadToMillionMode) {
-        if (gameMode == GameMode.CAMPAIGN && hudState.isVictory) {
-            skipSaveOnDispose = true
-            onFlightInterruptedChanged?.invoke(false)
-            onStageCompleted(selectedEmpire)
-            onClearCheckpoint()
-        } else if (gameMode == GameMode.ENDLESS_SURVIVAL && isRoadToMillionMode && hudState.isVictory) {
-            skipSaveOnDispose = true
-            onFlightInterruptedChanged?.invoke(false)
-            publishEndlessProgress(engine, engine.wavesCompleted)
-            onClearEndlessCheckpoint()
+        if (!engine.isGameOver && (hudState.currentWave > 1 || hudState.wavesCompleted > 0 || hudState.score > 0 || hudState.kills > 0 || hudState.endlessTotalRegularKills > 0 || hudState.endlessBossesDefeated > 0 || hudState.isWaveCooldownActive)) {
+            publishEndlessProgress(engine, hudState.wavesCompleted)
+            onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
         }
     }
 
@@ -545,32 +402,22 @@ fun GamePlayScreen(
         if (hudState.isGameOver) {
             skipSaveOnDispose = true
             onFlightInterruptedChanged?.invoke(false)
-            if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                publishEndlessProgress(engine, engine.wavesCompleted)
-                engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
-                onClearEndlessCheckpoint()
-            } else {
-                onClearCheckpoint()
-            }
+            publishEndlessProgress(engine, engine.wavesCompleted)
+            engine.updateEndlessMetadata(bestEndlessWave, bestEndlessScore, endlessSyncStatus)
+            onClearEndlessCheckpoint()
             AdMobManager.showInterstitialIfReady(activity) {}
         }
     }
 
-    // Auto-save active mid-stage / Endless checkpoint if composition exits unexpectedly (e.g. offline disconnect)
-    DisposableEffect(engine, gameMode) {
+    // Auto-save active Endless checkpoint if composition exits unexpectedly (e.g. offline disconnect)
+    DisposableEffect(engine) {
         onDispose {
             if (skipSaveOnDispose) return@onDispose
-            if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                publishEndlessProgress(engine, engine.wavesCompleted)
-                if (!engine.isGameOver) {
-                    onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-                } else {
-                    onClearEndlessCheckpoint()
-                }
+            publishEndlessProgress(engine, engine.wavesCompleted)
+            if (!engine.isGameOver) {
+                onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
             } else {
-                if (!engine.isVictory && !engine.isGameOver) {
-                    onSaveCheckpoint(engine.exportCheckpoint())
-                }
+                onClearEndlessCheckpoint()
             }
         }
     }
@@ -599,15 +446,11 @@ fun GamePlayScreen(
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     engine.clearMovementInputs()
-                    if (!isExitingBattle && !latestFullScreenAdShowing && !engine.isGameOver && !engine.isVictory) {
+                    if (!isExitingBattle && !latestFullScreenAdShowing && !engine.isGameOver) {
                         isPaused = true
                         engine.isPaused = true
-                        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                            publishEndlessProgress(engine, engine.wavesCompleted)
-                            onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-                        } else {
-                            onSaveCheckpoint(engine.exportCheckpoint())
-                        }
+                        publishEndlessProgress(engine, engine.wavesCompleted)
+                        onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
                     }
                     audioSystem.pauseMusic()
                     audioSystem.pauseAmbience()
@@ -640,21 +483,12 @@ fun GamePlayScreen(
             isPaused = true
             engine.clearMovementInputs()
             onFlightInterruptedChanged?.invoke(false)
-            if (gameMode == GameMode.ENDLESS_SURVIVAL) {
-                publishEndlessProgress(engine, engine.wavesCompleted)
-                if (!engine.isGameOver) {
-                    onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-                } else {
-                    skipSaveOnDispose = true
-                    onClearEndlessCheckpoint()
-                }
+            publishEndlessProgress(engine, engine.wavesCompleted)
+            if (!engine.isGameOver) {
+                onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
             } else {
-                if (!engine.isVictory && !engine.isGameOver) {
-                    onSaveCheckpoint(engine.exportCheckpoint())
-                } else {
-                    skipSaveOnDispose = true
-                    onClearCheckpoint()
-                }
+                skipSaveOnDispose = true
+                onClearEndlessCheckpoint()
             }
             AdMobManager.showInterstitialIfReady(activity) {
                 onReturnToMenu()
@@ -690,13 +524,11 @@ fun GamePlayScreen(
             .fillMaxSize()
             .background(Color(0xFF090D14))
     ) {
-        // Dedicated Upper Horizontal AdMob Banner Strip (separate from battlefield and HUD controls)
         com.example.game.ads.UpperGameplayBannerDock(
             isBannerVisible = isBannerVisible,
             onSetBannerVisible = { isBannerVisible = it }
         )
 
-        // Weighted Landscape Battlefield Zone
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -706,7 +538,6 @@ fun GamePlayScreen(
                 .onSizeChanged { viewportSize = it }
         ) {
             if (isLandscapeViewportStable) {
-                // 3D Canvas Rendering (reads frameTick so every simulation step triggers a crisp redraw)
                 Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     @Suppress("UNUSED_VARIABLE")
                     val currentTick = frameTick
@@ -715,43 +546,37 @@ fun GamePlayScreen(
                     }
                 }
 
-            // Full Military HUD Overlay
-            HudOverlay(
-                hudState = hudState,
-                engine = engine,
-                onPauseClick = {
-                    isPaused = true
-                    engine.isPaused = true
-                },
-                onPauseStateChange = { paused ->
-                    isPaused = paused
-                    engine.isPaused = paused
-                    if (paused && gameMode == GameMode.ENDLESS_SURVIVAL && !engine.isGameOver) {
-                        publishEndlessProgress(engine, engine.wavesCompleted)
-                        onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-                    }
-                },
-                onSaveAndReturnToDashboard = saveAndReturnToDashboard,
-                onReturnToMenu = {
-                    if (!isExitingBattle) {
-                        isExitingBattle = true
-                        skipSaveOnDispose = true
+                HudOverlay(
+                    hudState = hudState,
+                    engine = engine,
+                    onPauseClick = {
                         isPaused = true
-                        engine.clearMovementInputs()
-                        onFlightInterruptedChanged?.invoke(false)
-                        if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+                        engine.isPaused = true
+                    },
+                    onPauseStateChange = { paused ->
+                        isPaused = paused
+                        engine.isPaused = paused
+                        if (paused && !engine.isGameOver) {
+                            publishEndlessProgress(engine, engine.wavesCompleted)
+                            onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
+                        }
+                    },
+                    onSaveAndReturnToDashboard = saveAndReturnToDashboard,
+                    onReturnToMenu = {
+                        if (!isExitingBattle) {
+                            isExitingBattle = true
+                            skipSaveOnDispose = true
+                            isPaused = true
+                            engine.clearMovementInputs()
+                            onFlightInterruptedChanged?.invoke(false)
                             publishEndlessProgress(engine, engine.wavesCompleted)
                             onClearEndlessCheckpoint()
-                        } else {
-                            onClearCheckpoint()
+                            AdMobManager.showInterstitialIfReady(activity) {
+                                onReturnToMenu()
+                            }
                         }
-                        AdMobManager.showInterstitialIfReady(activity) {
-                            onReturnToMenu()
-                        }
-                    }
-                },
-                onRestartSortie = {
-                    if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+                    },
+                    onRestartSortie = {
                         onClearEndlessCheckpoint()
                         settledWaves.clear()
                         pendingClaimWaves.clear()
@@ -775,68 +600,46 @@ fun GamePlayScreen(
                                 }
                             }
                         }
-                    } else {
-                        onClearCheckpoint()
-                        AdMobManager.showInterstitialIfReady(activity) {
-                            isPaused = false
-                            engine.resetBattle()
-                        }
-                    }
-                },
-                adContinueQuota = adContinueQuota,
-                onWatchAdContinue = if (onWatchAdContinue != null) {
-                    { onContinued, onStatus ->
-                        onWatchAdContinue(
-                            {
-                                engine.continueAfterAdReward()
-                                if (gameMode == GameMode.ENDLESS_SURVIVAL) {
+                    },
+                    adContinueQuota = adContinueQuota,
+                    onWatchAdContinue = if (onWatchAdContinue != null) {
+                        { onContinued, onStatus ->
+                            onWatchAdContinue(
+                                {
+                                    engine.continueAfterAdReward()
                                     onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
-                                } else {
-                                    onSaveCheckpoint(engine.exportCheckpoint())
-                                }
-                                onContinued()
-                            },
-                            onStatus
-                        )
-                    }
-                } else null,
-                nextStageEmpire = nextStageEmpire,
-                onAutoDeployNextStage = if (gameMode == GameMode.CAMPAIGN && onAutoDeployNextStage != null) {
-                    { nextEmpire ->
-                        onClearCheckpoint()
-                        AdMobManager.showInterstitialIfReady(activity) {
-                            onAutoDeployNextStage(nextEmpire)
+                                    onContinued()
+                                },
+                                onStatus
+                            )
                         }
+                    } else null,
+                    hapticsEnabled = tacticalSettings.hapticsEnabled,
+                    soundAndMusicEnabled = tacticalSettings.soundAndMusicEnabled,
+                    onToggleSoundAndMusic = { enabled ->
+                        settingsManager.setSoundAndMusicEnabled(enabled)
+                    },
+                    sfxEnabled = tacticalSettings.isSfxActive,
+                    onToggleSfx = { enabled ->
+                        settingsManager.setSfxEnabled(enabled)
+                    },
+                    musicEnabled = tacticalSettings.isMusicActive,
+                    onToggleMusic = { enabled ->
+                        settingsManager.setMusicEnabled(enabled)
+                    },
+                    radioEnabled = tacticalSettings.isRadioActive,
+                    onToggleRadio = { enabled ->
+                        settingsManager.setRadioEnabled(enabled)
+                    },
+                    musicVolume = tacticalSettings.musicVolume,
+                    onMusicVolumeChange = { vol ->
+                        settingsManager.setMusicVolume(vol)
+                    },
+                    sfxVolume = tacticalSettings.sfxVolume,
+                    onSfxVolumeChange = { vol ->
+                        settingsManager.setSfxVolume(vol)
                     }
-                } else null,
-                onClaimDebriefAdBonus = onClaimDebriefAdBonus,
-                hapticsEnabled = tacticalSettings.hapticsEnabled,
-                soundAndMusicEnabled = tacticalSettings.soundAndMusicEnabled,
-                onToggleSoundAndMusic = { enabled ->
-                    settingsManager.setSoundAndMusicEnabled(enabled)
-                },
-                sfxEnabled = tacticalSettings.isSfxActive,
-                onToggleSfx = { enabled ->
-                    settingsManager.setSfxEnabled(enabled)
-                },
-                musicEnabled = tacticalSettings.isMusicActive,
-                onToggleMusic = { enabled ->
-                    settingsManager.setMusicEnabled(enabled)
-                },
-                radioEnabled = tacticalSettings.isRadioActive,
-                onToggleRadio = { enabled ->
-                    settingsManager.setRadioEnabled(enabled)
-                },
-                musicVolume = tacticalSettings.musicVolume,
-                onMusicVolumeChange = { vol ->
-                    settingsManager.setMusicVolume(vol)
-                },
-                sfxVolume = tacticalSettings.sfxVolume,
-                onSfxVolumeChange = { vol ->
-                    settingsManager.setSfxVolume(vol)
-                },
-                isRoadToMillionMode = isRoadToMillionMode
-            )
+                )
             }
         }
     }

@@ -97,7 +97,7 @@ class LandscapeHudAndJoystickTest {
 
     @Test
     fun hudReplacesDPadWithLowerLeftCircularJoystickAndTracks360DragAndCenterReturn() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.threatAlert = null
         engine.update(0.05f)
 
@@ -163,7 +163,7 @@ class LandscapeHudAndJoystickTest {
 
     @Test
     fun rightSideDisplaysUpperRightPauseAndSideBySideCircularWeaponButtons() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.player.isAutoFiring = false
         engine.bullets.clear()
         engine.rockets.clear()
@@ -252,7 +252,7 @@ class LandscapeHudAndJoystickTest {
 
     @Test
     fun upperHudShowsOnlyCompactHeartsAndHealthCountWithPauseAndNoRadar() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.threatAlert = ThreatAlert("WARNING: MAGMA GEYSER SURGE DETECTED", Color(0xFFFF3D00), 1.8f)
         engine.update(0.05f)
 
@@ -302,7 +302,7 @@ class LandscapeHudAndJoystickTest {
             isPrivacyOptionsRequired = false,
             isConsentGatheringComplete = true
         )
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine.update(0.05f)
 
         composeRule.setContent {

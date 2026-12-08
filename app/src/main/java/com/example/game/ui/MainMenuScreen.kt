@@ -1,9 +1,9 @@
 package com.example.game.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Build
@@ -34,34 +33,25 @@ import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,55 +62,45 @@ import com.example.game.ads.AdMobBannerBar
 import com.example.game.ads.AdMobManager
 import com.example.game.model.EmpireType
 import com.example.game.model.PlayerProfile
+import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
 import com.example.game.network.EndlessSurvivalRecord
-import com.example.game.network.SortieCheckpoint
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.ArmorCard
-import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.MilitaryGold
 import com.example.ui.theme.ThreatRed
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun MainMenuScreen(
     profile: PlayerProfile,
-    onPlayWar: () -> Unit,
-    onEmpireCampaign: () -> Unit,
+    selectedEmpire: EmpireType = EmpireType.DRAGON,
+    onSelectEmpire: (EmpireType) -> Unit = {},
+    onDeployEndless: (EmpireType) -> Unit = {},
     onEndlessBattle: () -> Unit,
     onGarage: () -> Unit,
     onWeaponsUpgrades: () -> Unit,
-    onWarCommand: () -> Unit,
     onLeaderboard: () -> Unit,
     onSettings: () -> Unit,
-    resumeCheckpoint: SortieCheckpoint? = null,
-    onContinueSortie: () -> Unit = {},
-    highestUnlockedEmpire: EmpireType = EmpireType.DRAGON,
-    highestStageNumber: Int = 1,
     onWatchSupplyAd: () -> Unit = {},
     supplyAdStatus: String? = null,
     endlessResumeCheckpoint: EndlessCheckpoint? = null,
+    checkpointsByEmpire: Map<EmpireType, EndlessCheckpoint> = emptyMap(),
     onContinueEndless: () -> Unit = {},
     endlessRecord: EndlessSurvivalRecord = EndlessSurvivalRecord(),
     soundAndMusicEnabled: Boolean = true,
     onToggleSoundAndMusic: ((Boolean) -> Unit)? = null,
-    hasSavedProgress: Boolean = (
-        resumeCheckpoint != null ||
-            endlessResumeCheckpoint != null ||
-            highestStageNumber > 1 ||
-            endlessRecord.bestWaveAcrossEmpires > 0 ||
-            endlessRecord.cappedFourEmpireKills > 0
-        ),
-    onNewGame: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isRewardedReady by AdMobManager.isRewardedReady.collectAsState()
     val isRewardedFetching by AdMobManager.isRewardedFetching.collectAsState()
-    var showNewGameConfirmDialog by remember { mutableStateOf(false) }
+    val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val selectedCheckpoint = checkpointsByEmpire[selectedEmpire]
+    val selectedProgress = endlessRecord.progressFor(selectedEmpire)
 
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF090D14))) {
-        // Hero Cinematic Background: Combat helicopter in military hangar
         Image(
             painter = painterResource(id = R.drawable.bg_hangar_warfare_1794118009655),
             contentDescription = "Hangar Combat Helicopter",
@@ -128,7 +108,6 @@ fun MainMenuScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Dark gradient vignette for readability
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -157,310 +136,295 @@ fun MainMenuScreen(
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-            // Top Bar: Player profile, callsign, rank, credits, online indicator, global audio toggle
-            PlayerProfileHeader(
-                profile = profile,
-                soundAndMusicEnabled = soundAndMusicEnabled,
-                onToggleSoundAndMusic = onToggleSoundAndMusic
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Game Logo / Title
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(vertical = 2.dp)
-            ) {
-                Text(
-                    text = "HELICOPTER WAR",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
-                    color = AmberWarning,
-                    letterSpacing = 1.5.sp
+                PlayerProfileHeader(
+                    profile = profile,
+                    soundAndMusicEnabled = soundAndMusicEnabled,
+                    onToggleSoundAndMusic = onToggleSoundAndMusic
                 )
-                Text(
-                    text = "EMPIRE ENDLESS BATTLE",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = CyberCyan,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    text = "VERTICAL COMBAT SIMULATOR // ONLINE CLUSTER ACTIVE",
-                    fontSize = 8.sp,
-                    color = Color(0xFF90A4AE),
-                    fontFamily = FontFamily.Monospace
-                )
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            // 0. RESUME SAVED SORTIE (shown when player backed out mid-stage)
-            if (resumeCheckpoint != null) {
-                Button(
-                    onClick = onContinueSortie,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HealthGreen),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("menu_continue_stage")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(vertical = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "CONTINUE STAGE ${resumeCheckpoint.stageNumber}: ${resumeCheckpoint.empire.name}",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color.Black
-                        )
-                        Text(
-                            text = "HEARTS ${resumeCheckpoint.hearts}/5 • BARRACKS ${resumeCheckpoint.destroyedBarracksIds.size}/50 • SCORE ${resumeCheckpoint.score}",
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xDD000000)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(7.dp))
-            }
-
-            // 1. PRIMARY BUTTON: PLAY WAR (deploys current unlocked stage)
-            Button(
-                onClick = onPlayWar,
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("menu_play_war")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
                     Text(
-                        text = "PLAY WAR — STAGE $highestStageNumber",
-                        fontSize = 13.sp,
+                        text = "HELICOPTER WAR",
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
-                        color = Color.Black
+                        color = AmberWarning,
+                        letterSpacing = 1.5.sp
                     )
                     Text(
-                        text = "ROAD TO 1,000,000 • ${highestUnlockedEmpire.title.uppercase()}",
-                        fontSize = 8.5.sp,
+                        text = "EMPIRE ENDLESS BATTLE",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xCC000000)
+                        fontFamily = FontFamily.Monospace,
+                        color = CyberCyan,
+                        letterSpacing = 2.sp
+                    )
+                    Text(
+                        text = "ALL 4 EMPIRES UNLOCKED // BOSS EVERY 100 KILLS",
+                        fontSize = 8.sp,
+                        color = Color(0xFF90A4AE),
+                        fontFamily = FontFamily.Monospace
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(7.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-            if (hasSavedProgress) {
+                // Resume Last Active Endless Checkpoint CTA (when present)
+                if (endlessResumeCheckpoint != null) {
+                    Button(
+                        onClick = onContinueEndless,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HealthGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("menu_continue_endless")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "CONTINUE ENDLESS — ${endlessResumeCheckpoint.activeEmpire.name} W${endlessResumeCheckpoint.currentWave}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "KILLS ${formatter.format(endlessResumeCheckpoint.totalRegularKills)} • NEXT BOSS ${endlessResumeCheckpoint.cycleKills}/100 • BOSSES ${endlessResumeCheckpoint.bossesDefeated}",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xDD000000),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // Four-Empire Immediate Selector Strip
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xCC0D1520),
+                    border = BorderStroke(1.dp, selectedEmpire.primaryColor.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("menu_empire_selector_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "SELECT EMPIRE WARFRONT",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = CyberCyan
+                            )
+                            Text(
+                                text = "${selectedEmpire.title.uppercase()} • ${formatter.format(selectedProgress.regularKills)} KILLS",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = selectedEmpire.primaryColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CampaignProgressionManager.EMPIRE_ORDER.forEach { empire ->
+                                val isSelected = empire == selectedEmpire
+                                val hasCp = checkpointsByEmpire[empire] != null
+                                Surface(
+                                    onClick = { onSelectEmpire(empire) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSelected) empire.primaryColor.copy(alpha = 0.22f) else Color(0xFF141E2B),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.6.dp else 1.dp,
+                                        color = if (isSelected) empire.primaryColor else Color(0xFF283548)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("menu_select_empire_${empire.name}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = empire.name,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (isSelected) empire.primaryColor else Color.White,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = if (hasCp) "W${checkpointsByEmpire[empire]!!.currentWave}" else "W${endlessRecord.progressFor(empire).highestWave.coerceAtLeast(1)}",
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (hasCp) HealthGreen else Color(0xFF90A4AE),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Primary Play Endless Action for Selected Empire
+                        Button(
+                            onClick = { onDeployEndless(selectedEmpire) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("menu_deploy_endless")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FlashOn,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (selectedCheckpoint != null) {
+                                        "RESUME ${selectedEmpire.name} — WAVE ${selectedCheckpoint.currentWave}"
+                                    } else {
+                                        "PLAY ENDLESS — ${selectedEmpire.name}"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "NEXT BOSS: ${selectedProgress.cycleKills}/100 • BOSSES SLAIN: ${selectedProgress.bossesDefeated}",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xCC000000),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(7.dp))
+
+                // All 4 Endless Battle Theaters & Per-Empire Checkpoints
+                val endlessSubtitle = if (endlessRecord.bestWaveAcrossEmpires > 0 || endlessRecord.uncappedFourEmpireKills > 0) {
+                    "${formatter.format(endlessRecord.uncappedFourEmpireKills)} Kills • Bosses ${endlessRecord.totalBossesAcrossEmpires} • Best W${endlessRecord.bestWaveAcrossEmpires}"
+                } else {
+                    "Browse 4 Empires, Saved Waves & Boss Progress"
+                }
+
                 MenuSecondaryButton(
-                    icon = Icons.Default.Refresh,
-                    title = stringResource(R.string.menu_new_game),
-                    subtitle = stringResource(R.string.menu_new_game_subtitle),
+                    icon = Icons.Default.Public,
+                    title = "ENDLESS BATTLE THEATERS",
+                    subtitle = endlessSubtitle,
                     accentColor = ThreatRed,
-                    onClick = { showNewGameConfirmDialog = true },
-                    tag = "menu_new_game"
+                    onClick = onEndlessBattle,
+                    tag = "menu_endless_battle"
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
-            }
 
-            // 2. EMPIRE CAMPAIGN
-            MenuSecondaryButton(
-                icon = Icons.Default.Public,
-                title = "EMPIRE CAMPAIGN",
-                subtitle = "Dragon, Alien, Orc & Human Warfronts",
-                accentColor = CyberCyan,
-                onClick = onEmpireCampaign,
-                tag = "menu_empire_campaign"
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 3. ENDLESS BATTLE (Optional Continue + 4-Empire Selector)
-            if (endlessResumeCheckpoint != null) {
                 MenuSecondaryButton(
-                    icon = Icons.Default.PlayArrow,
-                    title = "CONTINUE ENDLESS — WAVE ${endlessResumeCheckpoint.currentWave}",
-                    subtitle = "${endlessResumeCheckpoint.activeEmpire.name} • KILLS ${endlessResumeCheckpoint.totalRegularKills}/250,000 • BOSSES ${endlessResumeCheckpoint.bossesDefeated}",
-                    accentColor = HealthGreen,
-                    onClick = onContinueEndless,
-                    tag = "menu_continue_endless"
+                    icon = Icons.Default.Flight,
+                    title = "HELICOPTER GARAGE",
+                    subtitle = "Fleet Hangars, Armor & Specs",
+                    accentColor = Color(0xFF64B5F6),
+                    onClick = onGarage,
+                    tag = "menu_helicopter_garage"
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
-            }
 
-            val endlessSubtitle = if (endlessRecord.bestWaveAcrossEmpires > 0 || endlessRecord.cappedFourEmpireKills > 0) {
-                "${endlessRecord.cappedFourEmpireKills}/1,000,000 • ${endlessRecord.conqueredEmpireCount}/4 Empires • Bosses ${endlessRecord.totalBossesAcrossEmpires} • W${endlessRecord.bestWaveAcrossEmpires}"
-            } else {
-                "4 Empires × 250,000 Kills • Flagship Boss Every 100 Kills"
-            }
+                MenuSecondaryButton(
+                    icon = Icons.Default.Build,
+                    title = "WEAPONS & UPGRADES",
+                    subtitle = "Gatling, Hellfire Missiles, Shielding",
+                    accentColor = MilitaryGold,
+                    onClick = onWeaponsUpgrades,
+                    tag = "menu_weapons_upgrades"
+                )
 
-            MenuSecondaryButton(
-                icon = Icons.Default.FlashOn,
-                title = "ENDLESS BATTLE",
-                subtitle = endlessSubtitle,
-                accentColor = ThreatRed,
-                onClick = onEndlessBattle,
-                tag = "menu_endless_battle"
-            )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            Spacer(modifier = Modifier.height(6.dp))
+                MenuSecondaryButton(
+                    icon = Icons.Default.Leaderboard,
+                    title = "PILOT COMBAT RECORD",
+                    subtitle = "Verified Firestore Stats & Endless Dossier",
+                    accentColor = HealthGreen,
+                    onClick = onLeaderboard,
+                    tag = "menu_online_leaderboard"
+                )
 
-            // 4. HELICOPTER GARAGE
-            MenuSecondaryButton(
-                icon = Icons.Default.Flight,
-                title = "HELICOPTER GARAGE",
-                subtitle = "Fleet Hangars, Armor & Specs",
-                accentColor = Color(0xFF64B5F6),
-                onClick = onGarage,
-                tag = "menu_helicopter_garage"
-            )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            Spacer(modifier = Modifier.height(6.dp))
+                MenuSecondaryButton(
+                    icon = Icons.Default.CardGiftcard,
+                    title = "SUPPLY AIRDROP (+${AdMobManager.REWARDED_CREDITS_BONUS} CR)",
+                    subtitle = supplyAdStatus
+                        ?: when {
+                            isRewardedReady -> "Rewarded Video Ready — Boost War Credits"
+                            isRewardedFetching -> "Preparing Supply Video Ad..."
+                            else -> "Tap to Retry Loading Supply Video Ad"
+                        },
+                    accentColor = MilitaryGold,
+                    onClick = onWatchSupplyAd,
+                    tag = "menu_rewarded_supply_ad"
+                )
 
-            // 5. WEAPONS & UPGRADES
-            MenuSecondaryButton(
-                icon = Icons.Default.Build,
-                title = "WEAPONS & UPGRADES",
-                subtitle = "Gatling, Hellfire Missiles, Shielding",
-                accentColor = MilitaryGold,
-                onClick = onWeaponsUpgrades,
-                tag = "menu_weapons_upgrades"
-            )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            Spacer(modifier = Modifier.height(6.dp))
+                MenuSecondaryButton(
+                    icon = Icons.Default.Settings,
+                    title = "SETTINGS",
+                    subtitle = "Audio, Sensitivity, Network Link",
+                    accentColor = Color(0xFF90A4AE),
+                    onClick = onSettings,
+                    tag = "menu_settings"
+                )
 
-            // 6. WAR COMMAND
-            MenuSecondaryButton(
-                icon = Icons.AutoMirrored.Filled.Assignment,
-                title = "WAR COMMAND",
-                subtitle = "Live Campaign Orders & Bounties",
-                accentColor = Color(0xFFA78BFA),
-                onClick = onWarCommand,
-                tag = "menu_war_command"
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 7. PILOT COMBAT RECORD (Zero-Trust Cloud Dossier)
-            MenuSecondaryButton(
-                icon = Icons.Default.Leaderboard,
-                title = "PILOT COMBAT RECORD",
-                subtitle = "Verified Firestore Stats & Theater Dossier",
-                accentColor = HealthGreen,
-                onClick = onLeaderboard,
-                tag = "menu_online_leaderboard"
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 8. REWARDED SUPPLY DROP
-            MenuSecondaryButton(
-                icon = Icons.Default.CardGiftcard,
-                title = "SUPPLY AIRDROP (+${AdMobManager.REWARDED_CREDITS_BONUS} CR)",
-                subtitle = supplyAdStatus
-                    ?: when {
-                        isRewardedReady -> "Rewarded Video Ready — Boost War Credits"
-                        isRewardedFetching -> "Preparing Supply Video Ad..."
-                        else -> "Tap to Retry Loading Supply Video Ad"
-                    },
-                accentColor = MilitaryGold,
-                onClick = onWatchSupplyAd,
-                tag = "menu_rewarded_supply_ad"
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 9. SETTINGS
-            MenuSecondaryButton(
-                icon = Icons.Default.Settings,
-                title = "SETTINGS",
-                subtitle = "Audio, Sensitivity, Network Link",
-                accentColor = Color(0xFF90A4AE),
-                onClick = onSettings,
-                tag = "menu_settings"
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
             AdMobBannerBar()
-        }
-
-        if (showNewGameConfirmDialog) {
-            AlertDialog(
-                onDismissRequest = { showNewGameConfirmDialog = false },
-                containerColor = CarbonSurface,
-                titleContentColor = AmberWarning,
-                textContentColor = Color.White,
-                title = {
-                    Text(
-                        text = stringResource(R.string.new_game_dialog_title),
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.new_game_dialog_message),
-                        fontSize = 13.sp,
-                        color = Color(0xFFCFD8DC)
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showNewGameConfirmDialog = false
-                            onNewGame()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ThreatRed),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("confirm_new_game_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.new_game_confirm),
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color.White
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showNewGameConfirmDialog = false },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("cancel_new_game_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.new_game_cancel),
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = CyberCyan
-                        )
-                    }
-                },
-                modifier = Modifier.testTag("new_game_confirm_dialog")
-            )
         }
     }
 }
@@ -474,7 +438,7 @@ private fun PlayerProfileHeader(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color(0xDD0D1520),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3A4F)),
+        border = BorderStroke(1.dp, Color(0xFF2B3A4F)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -598,7 +562,7 @@ private fun MenuSecondaryButton(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = Color(0xCC111822),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF263238)),
+        border = BorderStroke(1.dp, Color(0xFF263238)),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)

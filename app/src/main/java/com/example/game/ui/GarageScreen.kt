@@ -129,12 +129,10 @@ fun GarageScreen(
             // Keep Hangar 3D preview focused purely on the showcase airframe (no live combat enemies/HP bars)
             enemies.clear()
             hazards.clear()
-            allBarracks.clear()
             bullets.clear()
             rockets.clear()
             missiles.clear()
             particles.clear()
-            enemyHeadquarters = null
             activeBoss = null
             camera.y = -22f
             camera.z = 40f

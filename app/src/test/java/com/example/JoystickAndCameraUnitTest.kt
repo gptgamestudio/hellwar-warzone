@@ -14,7 +14,7 @@ class JoystickAndCameraUnitTest {
 
     @Test
     fun engineMovesSmoothlyIn360DirectionsAndStopsWhenJoystickReturnsToCenter() {
-        val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.ENDLESS_SURVIVAL)
         val startX = engine.player.pos.x
         val startY = engine.player.pos.y
 
@@ -83,7 +83,7 @@ class JoystickAndCameraUnitTest {
 
     @Test
     fun automaticDynamicFlightAltitudeRemainsBoundedAndSettlesSmoothly() {
-        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         assertEquals(9.5f, engine.player.pos.z, 0.01f)
 
         // Sustained forward flight gently climbs within safe envelope without uncontrolled runaway

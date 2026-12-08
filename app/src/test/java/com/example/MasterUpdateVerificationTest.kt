@@ -77,7 +77,7 @@ class MasterUpdateVerificationTest {
 
     @Test
     fun master_cameraPulledBackWiderAndAircraftMaintainStandOffSpacing() {
-        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.CAMPAIGN)
+        val engine = GameEngine(selectedEmpire = EmpireType.ALIEN, gameMode = GameMode.ENDLESS_SURVIVAL)
         assertEquals(Camera3D.DEFAULT_FOLLOW_Y, engine.camera.y, 0.01f)
         assertEquals(Camera3D.DEFAULT_FOLLOW_Z, engine.camera.z, 0.01f)
         assertTrue(Camera3D.DEFAULT_FOLLOW_Y <= -14.5f)

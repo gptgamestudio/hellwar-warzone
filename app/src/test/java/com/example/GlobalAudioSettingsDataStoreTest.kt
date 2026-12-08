@@ -212,12 +212,9 @@ class GlobalAudioSettingsDataStoreTest {
             MyApplicationTheme {
                 MainMenuScreen(
                     profile = PlayerProfile(callsign = "ACE-AUDIO"),
-                    onPlayWar = {},
-                    onEmpireCampaign = {},
                     onEndlessBattle = {},
                     onGarage = {},
                     onWeaponsUpgrades = {},
-                    onWarCommand = {},
                     onLeaderboard = {},
                     onSettings = {},
                     soundAndMusicEnabled = menuAudioState,

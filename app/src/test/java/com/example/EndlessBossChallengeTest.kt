@@ -38,7 +38,6 @@ import com.example.game.model.PlayerProfile
 import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
 import com.example.game.network.EndlessSurvivalRecord
-import com.example.game.network.SortieCheckpoint
 import com.example.game.ui.HudOverlay
 import com.example.game.ui.MainMenuScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -403,31 +402,9 @@ class EndlessBossChallengeTest {
     }
 
     @Test
-    fun scenario11_saveAndLoad_preservesEndlessChallengeAndBossStateAndCampaignIsolation() {
+    fun scenario11_saveAndLoad_preservesEndlessChallengeAndBossState() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = CampaignProgressionManager(prefs = prefs)
-
-        // Save Campaign checkpoint first
-        manager.saveCheckpoint(
-            "pilotZ",
-            SortieCheckpoint(
-                empire = EmpireType.ORC,
-                stageNumber = 3,
-                playerX = 12f,
-                playerY = 220f,
-                hearts = 4,
-                hitsRemainingInHeart = 8,
-                score = 9900,
-                kills = 31,
-                creditsEarned = 800,
-                destroyedBarracksIds = setOf("BARRACKS_ORC_1"),
-                bossSpawned = false,
-                bossDefeated = false,
-                bossHitsRemaining = 100,
-                hqUnlocked = false,
-                hqHitsRemaining = 1000
-            )
-        )
 
         val engine = GameEngine(gameMode = GameMode.ENDLESS_SURVIVAL)
         advanceRegularKillsTo(engine, 100)
@@ -469,11 +446,6 @@ class EndlessBossChallengeTest {
         assertEquals(remainingHpBeforeSave, resumedEngine.activeBoss!!.health, 0.5f)
         assertEquals(remainingHitsBeforeSave, resumedEngine.activeBoss!!.bossHitsRemaining)
 
-        // Campaign checkpoint must remain completely intact
-        val campaignCp = manager.loadCheckpoint("pilotZ")
-        assertNotNull(campaignCp)
-        assertEquals(EmpireType.ORC, campaignCp!!.empire)
-
         val loadedRecord = manager.loadEndlessRecord("pilotZ")
         assertEquals(100, loadedRecord.totalRegularKills)
 
@@ -481,12 +453,9 @@ class EndlessBossChallengeTest {
             MyApplicationTheme {
                 MainMenuScreen(
                     profile = PlayerProfile(callsign = "ACE-Z"),
-                    onPlayWar = {},
-                    onEmpireCampaign = {},
                     onEndlessBattle = {},
                     onGarage = {},
                     onWeaponsUpgrades = {},
-                    onWarCommand = {},
                     onLeaderboard = {},
                     onSettings = {},
                     endlessResumeCheckpoint = loadedCp,
@@ -499,11 +468,10 @@ class EndlessBossChallengeTest {
     }
 
     @Test
-    fun scenario12_millionKillMilestone_announcesAndContinuesPast250kAndOneMillionWithoutCap() {
+    fun scenario12_uncappedEndlessKills_continuesPast250kAndOneMillionWithNoVictoryStop() {
         val engine = GameEngine(
             selectedEmpire = EmpireType.HUMAN,
-            gameMode = GameMode.ENDLESS_SURVIVAL,
-            otherEmpiresCappedKills = 750_000
+            gameMode = GameMode.ENDLESS_SURVIVAL
         )
         engine.restoreFromEndlessCheckpoint(
             EndlessCheckpoint(
@@ -527,11 +495,9 @@ class EndlessBossChallengeTest {
             )
         )
 
-        // Advance 2 kills -> HUMAN reaches 250,000 and 4-Empire aggregate reaches 1,000,000
+        // Advance 2 kills -> HUMAN reaches 250,000 cleanly without any cap or victory halt
         advanceRegularKillsTo(engine, 250_000)
         assertEquals(250_000, engine.endlessTotalRegularKills)
-        assertEquals(1_000_000, engine.hudState.value.endlessAggregateKills)
-        assertFalse(engine.isVictory)
         assertFalse(engine.isGameOver)
 
         // Complete HUMAN flagship boss #2,500 (Project Titan)
@@ -540,12 +506,42 @@ class EndlessBossChallengeTest {
         assertTrue(engine.activeBoss!!.name.contains("Project Titan"))
         defeatActiveBossAndResumeNextCycle(engine)
 
-        // Continue past 250,000 in HUMAN while 4-Empire aggregate caps cleanly at 1,000,000
+        // Continue past 250,000 in HUMAN cleanly
         advanceRegularKillsTo(engine, 250_003)
         assertEquals(250_003, engine.endlessTotalRegularKills)
-        assertEquals(1_000_000, engine.hudState.value.endlessAggregateKills)
         assertEquals(3, engine.endlessCycleKills)
         assertEquals(2_500, engine.endlessBossesDefeated)
+
+        // Also verify crossing 1,000,000 kills continues smoothly with uncapped boss cycles
+        engine.restoreFromEndlessCheckpoint(
+            EndlessCheckpoint(
+                currentWave = 500,
+                wavesCompleted = 499,
+                activeEmpire = EmpireType.HUMAN,
+                playerX = 0f,
+                playerY = 1800f,
+                hearts = 5,
+                hitsRemainingInHeart = 10,
+                score = 200_000_000,
+                kills = 999_998,
+                confirmedCreditsEarned = 500_000,
+                waveEnemiesDefeated = 0,
+                waveTotalEnemies = 5,
+                totalRegularKills = 999_998,
+                cycleKills = 98,
+                bossesDefeated = 9_999,
+                bossRotationIndex = EmpireType.HUMAN.ordinal,
+                bossEncounterState = BossEncounterState.NORMAL_WAVE.name
+            )
+        )
+        advanceRegularKillsTo(engine, 1_000_000)
+        assertEquals(1_000_000, engine.endlessTotalRegularKills)
+        stepUntilBossActive(engine)
+        defeatActiveBossAndResumeNextCycle(engine)
+        advanceRegularKillsTo(engine, 1_000_002)
+        assertEquals(1_000_002, engine.endlessTotalRegularKills)
+        assertEquals(10_000, engine.endlessBossesDefeated)
+        assertFalse(engine.isGameOver)
     }
 
     @Test
@@ -631,13 +627,12 @@ class EndlessBossChallengeTest {
 
         composeRule.onNodeWithTag("endless_total_kills_text")
             .assertIsDisplayed()
-            .assertTextContains("DRAGON: 100 / 250,000")
+            .assertTextContains("KILLS: 100")
         composeRule.onNodeWithTag("endless_next_boss_text")
             .assertIsDisplayed()
             .assertTextContains("Next Boss: 100 / 100")
         composeRule.onNodeWithTag("endless_aggregate_kills_text")
-            .assertIsDisplayed()
-            .assertTextContains("4-Empire: 100 / 1,000,000")
+            .assertDoesNotExist()
         composeRule.onNodeWithTag("boss_name_text")
             .assertIsDisplayed()
             .assertTextContains(GameEngine.endlessThemedBossName(EmpireType.DRAGON))

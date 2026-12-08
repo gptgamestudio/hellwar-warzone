@@ -27,7 +27,6 @@ import com.example.game.network.CampaignProgressionManager
 import com.example.game.network.EndlessCheckpoint
 import com.example.game.network.EndlessSurvivalRecord
 import com.example.game.network.EndlessWaveSettlementOutcome
-import com.example.game.network.SortieCheckpoint
 import com.example.game.ui.GamePlayScreen
 import com.example.game.ui.HudOverlay
 import com.example.game.ui.MainMenuScreen
@@ -75,17 +74,12 @@ class EndlessSurvivalTest {
         val engine = GameEngine(gameMode = GameMode.ENDLESS_SURVIVAL)
 
         assertEquals(GameMode.ENDLESS_SURVIVAL, engine.gameMode)
-        assertTrue("Endless mode must NOT spawn campaign barracks", engine.allBarracks.isEmpty())
-        assertNull("Endless mode must NOT spawn campaign HQ", engine.enemyHeadquarters)
-        assertFalse("Endless mode must never set campaign victory", engine.isVictory)
         assertEquals(1, engine.currentWave)
         assertEquals(EmpireType.DRAGON, engine.selectedEmpire)
 
         val hud = engine.hudState.value
         assertEquals(GameMode.ENDLESS_SURVIVAL, hud.gameMode)
-        assertEquals(0, hud.totalBarracks)
         assertEquals(1, hud.currentWave)
-        assertFalse(hud.isVictory)
     }
 
     @Test
@@ -165,7 +159,6 @@ class EndlessSurvivalTest {
             assertEquals(EmpireType.ORC, event.nextEmpire)
         }
         assertEquals(EmpireType.ORC, engine.selectedEmpire)
-        assertFalse(engine.isVictory)
 
         // Client must NEVER grant unverified spendable credits until Cloud Functions confirms
         assertEquals(0, engine.creditsEarned)
@@ -209,7 +202,6 @@ class EndlessSurvivalTest {
             engine.applyPlayerHit(1)
         }
         assertTrue(engine.isGameOver)
-        assertFalse(engine.isVictory)
         assertEquals(0, engine.player.hearts)
 
         engine.continueAfterAdReward()
@@ -223,29 +215,9 @@ class EndlessSurvivalTest {
     }
 
     @Test
-    fun uidScopedPersistence_endlessRecordsAndCheckpointsStayIsolatedFromCampaignAndOtherUsers() {
+    fun uidScopedPersistence_endlessRecordsAndCheckpointsStayIsolatedAcrossUsers() {
         val prefs = context.getSharedPreferences(CampaignProgressionManager.PREFS_NAME, Context.MODE_PRIVATE)
         val manager = CampaignProgressionManager(prefs = prefs)
-
-        // Save Campaign checkpoint for pilotA
-        val campaignCp = SortieCheckpoint(
-            empire = EmpireType.DRAGON,
-            stageNumber = 1,
-            playerX = 5f,
-            playerY = 120f,
-            hearts = 4,
-            hitsRemainingInHeart = 8,
-            score = 4200,
-            kills = 12,
-            creditsEarned = 600,
-            destroyedBarracksIds = setOf("BARRACKS_DRAGON_1", "BARRACKS_DRAGON_2"),
-            bossSpawned = false,
-            bossDefeated = false,
-            bossHitsRemaining = 100,
-            hqUnlocked = false,
-            hqHitsRemaining = 1000
-        )
-        manager.saveCheckpoint("pilotA", campaignCp)
 
         // Save Endless checkpoint + monotonic records for pilotA
         val endlessCp = EndlessCheckpoint(
@@ -278,11 +250,6 @@ class EndlessSurvivalTest {
         assertNull(manager.loadEndlessCheckpoint("pilotB"))
         assertEquals(0, manager.loadEndlessRecord("pilotB").highestWave)
 
-        // Verify Campaign checkpoint untouched
-        val loadedCampaign = manager.loadCheckpoint("pilotA")
-        assertNotNull(loadedCampaign)
-        assertEquals(2, loadedCampaign!!.destroyedBarracksIds.size)
-
         // Restore into GameEngine and verify exact wave/empire/hearts/settled credits
         val restoredEngine = GameEngine(gameMode = GameMode.ENDLESS_SURVIVAL)
         restoredEngine.restoreFromEndlessCheckpoint(manager.loadEndlessCheckpoint("pilotA")!!)
@@ -294,10 +261,9 @@ class EndlessSurvivalTest {
         assertEquals(16, restoredEngine.waveTotalEnemies)
         assertEquals(4, restoredEngine.waveEnemiesDefeated)
 
-        // Clearing Endless checkpoint must preserve Campaign checkpoint & Endless record
+        // Clearing Endless checkpoint must preserve Endless record
         manager.clearEndlessCheckpoint("pilotA")
         assertNull(manager.loadEndlessCheckpoint("pilotA"))
-        assertNotNull(manager.loadCheckpoint("pilotA"))
         assertEquals(7, manager.loadEndlessRecord("pilotA").highestWave)
     }
 
@@ -372,12 +338,9 @@ class EndlessSurvivalTest {
             MyApplicationTheme {
                 MainMenuScreen(
                     profile = PlayerProfile(callsign = "ACE-01", credits = 12000),
-                    onPlayWar = {},
-                    onEmpireCampaign = {},
                     onEndlessBattle = { startedEndless = true },
                     onGarage = {},
                     onWeaponsUpgrades = {},
-                    onWarCommand = {},
                     onLeaderboard = {},
                     onSettings = {},
                     endlessResumeCheckpoint = cp,
@@ -425,7 +388,6 @@ class EndlessSurvivalTest {
                 androidx.compose.runtime.key(attempt) {
                     GamePlayScreen(
                         selectedEmpire = EmpireType.DRAGON,
-                        gameMode = GameMode.ENDLESS_SURVIVAL,
                         resumeEndlessCheckpoint = if (attempt == 0) pendingCp else (latestSavedCp ?: pendingCp),
                         initialEndlessRecord = EndlessSurvivalRecord(highestWave = 3, bestSurvivalScore = 2200, totalWavesCompleted = 2),
                         onSaveEndlessCheckpoint = { latestSavedCp = it },

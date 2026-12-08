@@ -68,8 +68,8 @@ class UniversalCombatUpgradeTest {
 
     @Test
     fun deltaTimePlayerFlightMovement_smoothAccelerationDecelerationAndFrameRateConsistency() {
-        val engine60 = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
-        val engine30 = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.CAMPAIGN)
+        val engine60 = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
+        val engine30 = GameEngine(selectedEmpire = EmpireType.DRAGON, gameMode = GameMode.ENDLESS_SURVIVAL)
         engine60.enemies.clear()
         engine30.enemies.clear()
 
@@ -123,13 +123,20 @@ class UniversalCombatUpgradeTest {
     }
 
     @Test
-    fun distantIncomingFormation_andSixWaveProgressionAcrossAllFourEmpires() {
+    fun distantIncomingFormation_andEndlessWaveProgressionAcrossAllFourEmpires() {
         for (empire in EmpireType.entries) {
-            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.CAMPAIGN)
+            val engine = GameEngine(selectedEmpire = empire, gameMode = GameMode.ENDLESS_SURVIVAL)
             engine.player.isAutoFiring = false
 
-            // Initial enemies must enter from distant forward boundary (never spawned right beside player)
-            assertTrue("${empire.name} spawns initial squadron", engine.enemies.isNotEmpty())
+            // Advance past 15s initial exploration so Endless Wave 1 squadron deploys
+            repeat(160) {
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
+
+            // Initial wave enemies must enter from distant forward boundary (never spawned right beside player)
+            assertTrue("${empire.name} spawns initial Wave 1 squadron", engine.enemies.isNotEmpty())
+            assertEquals(1, engine.hudState.value.currentWave)
             for (enemy in engine.enemies) {
                 val dy = enemy.pos.y - engine.player.pos.y
                 val dx = abs(enemy.pos.x - engine.player.pos.x)
@@ -137,47 +144,21 @@ class UniversalCombatUpgradeTest {
                     "${empire.name} enemy ${enemy.id} must enter far ahead or wide flank (dy=$dy, dx=$dx)",
                     dy >= 30f || dx >= 46f
                 )
+                assertFalse("${empire.name} Endless wave enemy must stay airborne", enemy.isGroundUnit)
             }
 
-            // Progress through Campaign Wave tiers 1..6 via barracks milestones
-            assertEquals(1, engine.hudState.value.campaignWave)
-
-            engine.barracksDestroyedCount = 10
-            engine.update(0.05f)
-            assertEquals(2, engine.hudState.value.campaignWave)
-
-            engine.barracksDestroyedCount = 19
-            engine.update(0.05f)
-            assertEquals(3, engine.hudState.value.campaignWave)
-
-            engine.barracksDestroyedCount = 28
-            engine.update(0.05f)
-            assertEquals(4, engine.hudState.value.campaignWave)
-
-            engine.barracksDestroyedCount = 38
-            engine.enemies.clear()
-            repeat(20) {
-                engine.player.invulnerableTimer = 1.0f
-                engine.update(0.06f)
-            }
-            assertEquals(5, engine.hudState.value.campaignWave)
-            assertTrue(
-                "${empire.name} Wave 5 spawns Heavy Units or Airborne Mini-Boss",
-                engine.enemies.any { (it.isHeavyUnit || it.isMiniBoss) && !it.isGroundUnit }
+            // Simulate 100-kill cycle completion and verify flagship Big Boss deployment
+            val cpAt100 = engine.exportEndlessCheckpoint().copy(
+                currentWave = 4,
+                totalRegularKills = 100,
+                cycleKills = 100,
+                bossEncounterState = BossEncounterState.BOSS_ACTIVE.name
             )
-            assertTrue(
-                "${empire.name} Mini-Boss must stay airborne (never ground unit)",
-                engine.enemies.none { it.isGroundUnit }
-            )
-
-            // Final Battle flag applies on Stage 4 (Human Empire) Boss/HQ showdown
-            engine.barracksDestroyedCount = 50
-            engine.enemyHeadquarters?.isUnlocked = true
-            engine.spawnEmpireBoss()
+            engine.restoreFromEndlessCheckpoint(cpAt100)
             engine.update(0.05f)
-            assertEquals(6, engine.hudState.value.campaignWave)
-            assertEquals(empire == EmpireType.HUMAN, engine.hudState.value.isFinalBattle)
-            assertEquals(empire == EmpireType.HUMAN, engine.activeBoss?.isFinalBoss)
+            assertNotNull("${empire.name} must deploy Endless Big Boss at 100-kill cycle", engine.activeBoss)
+            assertEquals(empire, engine.activeBoss?.empire)
+            assertEquals(1, engine.activeBoss?.bossTier)
         }
     }
 
@@ -186,7 +167,13 @@ class UniversalCombatUpgradeTest {
         var fakeNowMs = 100_000L
         val audio = CombatAudioSystem(clockMsProvider = { fakeNowMs })
         try {
-            val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, audioSystem = audio, gameMode = GameMode.CAMPAIGN)
+            val engine = GameEngine(selectedEmpire = EmpireType.HUMAN, audioSystem = audio, gameMode = GameMode.ENDLESS_SURVIVAL)
+            // Transition out of initial exploration into active wave so fighter/heli AI executes
+            repeat(160) {
+                fakeNowMs += 100L
+                engine.player.invulnerableTimer = 1.0f
+                engine.update(0.10f)
+            }
             engine.player.isAutoFiring = false
             engine.enemies.clear()
 
@@ -246,10 +233,12 @@ class UniversalCombatUpgradeTest {
             var fakeNowMs = 200_000L
             val audio = CombatAudioSystem(clockMsProvider = { fakeNowMs })
             try {
-                val engine = GameEngine(selectedEmpire = empire, audioSystem = audio, gameMode = GameMode.CAMPAIGN)
+                val engine = GameEngine(selectedEmpire = empire, audioSystem = audio, gameMode = GameMode.ENDLESS_SURVIVAL)
+                val bossCheckpoint = engine.exportEndlessCheckpoint().copy(
+                    bossEncounterState = BossEncounterState.BOSS_ACTIVE.name
+                )
+                engine.restoreFromEndlessCheckpoint(bossCheckpoint)
                 engine.player.isAutoFiring = false
-                engine.enemies.clear()
-                engine.spawnEmpireBoss()
                 val boss = engine.activeBoss!!
                 boss.pos = Vector3D(0f, engine.player.pos.y + 42f, 10.5f)
                 boss.attackPhase = BossAttackPhase.PATROL
@@ -404,22 +393,28 @@ class UniversalCombatUpgradeTest {
         var fakeNowMs = 500_000L
         val audio = CombatAudioSystem(clockMsProvider = { fakeNowMs })
         try {
-            // Stage 1..4 & Final Battle music waveform generation remains clean and non-clipping
+            // Empire combat & boss music waveform generation remains clean and non-clipping
             val stage1Pcm = audio.generateStageMusicTrack(EmpireType.DRAGON, MusicPhase.REGULAR_COMBAT, stageNumber = 1, isFinalBattle = false)
-            val stage4FinalPcm = audio.generateStageMusicTrack(EmpireType.HUMAN, MusicPhase.BOSS_BATTLE, stageNumber = 4, isFinalBattle = true)
+            val bossPcm = audio.generateStageMusicTrack(EmpireType.HUMAN, MusicPhase.BOSS_BATTLE, stageNumber = 4, isFinalBattle = true)
             assertTrue(stage1Pcm.size > 22_050)
-            assertTrue(stage4FinalPcm.size > 22_050)
-            assertNotEquals(stage1Pcm.take(500), stage4FinalPcm.take(500))
+            assertTrue(bossPcm.size > 22_050)
+            assertNotEquals(stage1Pcm.take(500), bossPcm.take(500))
 
-            // Destroying Stage 4 Human HQ triggers FINAL_VICTORY cue
-            val stage4Engine = GameEngine(selectedEmpire = EmpireType.HUMAN, audioSystem = audio, gameMode = GameMode.CAMPAIGN)
-            stage4Engine.allBarracks.forEach { it.isDestroyed = true }
-            stage4Engine.barracksDestroyedCount = 50
-            stage4Engine.enemyHeadquarters?.isUnlocked = true
-            stage4Engine.destroyHeadquarters()
-            assertTrue(stage4Engine.isVictory)
+            // Defeating an Endless Big Boss transitions music phase to VICTORY_CUE without ending the endless run
+            val bossEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, audioSystem = audio, gameMode = GameMode.ENDLESS_SURVIVAL)
+            bossEngine.restoreFromEndlessCheckpoint(
+                bossEngine.exportEndlessCheckpoint().copy(
+                    bossEncounterState = BossEncounterState.BOSS_ACTIVE.name
+                )
+            )
+            val boss = bossEngine.activeBoss!!
+            boss.shield = 0f
+            boss.health = 50f
+            boss.bossHitsRemaining = 1
+            bossEngine.applyDamageToBoss(100f, boss.pos)
+            assertEquals(1, bossEngine.endlessBossesDefeated)
+            assertEquals(BossEncounterState.BOSS_DEFEATED, bossEngine.bossEncounterState)
             assertEquals(MusicPhase.VICTORY_CUE, audio.currentMusicPhase)
-            assertTrue("Final Campaign victory must fire FINAL_VICTORY SFX", audio.sfxEventHistory.contains("FINAL_VICTORY"))
 
             // Direct SFX triggers and volume/mute gating work
             audio.startMusic()
@@ -436,11 +431,13 @@ class UniversalCombatUpgradeTest {
             audio.release()
         }
 
-        // Verify HUD Stage/Wave badge, Boss Warning banner, and Pause Volume Sliders render cleanly
-        val uiEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.CAMPAIGN)
-        uiEngine.barracksDestroyedCount = 50
-        uiEngine.enemyHeadquarters?.isUnlocked = true
-        uiEngine.spawnEmpireBoss()
+        // Verify HUD Wave badge, Boss Warning banner, and Pause Volume Sliders render cleanly
+        val uiEngine = GameEngine(selectedEmpire = EmpireType.HUMAN, gameMode = GameMode.ENDLESS_SURVIVAL)
+        uiEngine.restoreFromEndlessCheckpoint(
+            uiEngine.exportEndlessCheckpoint().copy(
+                bossEncounterState = BossEncounterState.BOSS_ACTIVE.name
+            )
+        )
         uiEngine.activeBoss?.activeAttackWarning = "LASER TARGET LOCKING — DODGE!"
         uiEngine.update(0.05f)
 
@@ -479,6 +476,7 @@ class UniversalCombatUpgradeTest {
         composeRule.onNodeWithTag("pause_sfx_volume_slider").assertIsDisplayed()
 
         // Scale constants check preserved (100% player, 130% air enemy multiplier 1.75f, 175% boss multiplier 5.25f)
+        @Suppress("UNUSED_VARIABLE")
         val renderer = Renderer3D()
         assertEquals(3.0f, Renderer3D.PLAYER_SCALE_MULTIPLIER, 0.001f)
         assertEquals(1.75f, Renderer3D.AIR_ENEMY_SCALE_MULTIPLIER, 0.001f)
