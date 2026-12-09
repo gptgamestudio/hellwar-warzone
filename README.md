@@ -5,8 +5,8 @@
 <h1 align="center">HELICOPTER WAR: EMPIRE ENDLESS BATTLE</h1>
 
 <p align="center">
-  <strong>High-octane 3D vertical tactical helicopter warfare for Android</strong><br/>
-  4 Enemy Empires &bull; 200 Fortified Barracks &bull; Multi-Phase Boss Fights &bull; Cloud Firestore Sync
+  <strong>High-octane 3D tactical gunship Endless Battle for Android</strong><br/>
+  4 Unlocked Empires &bull; Uncapped Endless Waves &bull; 100-Kill Rotating Big Bosses &bull; Cloud Firestore Sync
 </p>
 
 <p align="center">
@@ -61,16 +61,16 @@ Whenever you push changes to `main` (e.g., via AI Studio **Push to GitHub**), pu
 
 ---
 
-## Four Empires Showcase & 200 Enemy Barracks
+## Four Endless Empires & 100-Kill Big Boss Cycles
 
-Battle across **4 distinct warzones**, each guarded by **50 unique fortified barracks (200 total)**, patrol aircraft, armored columns, and environmental hazards. Destroying all 50 barracks in an empire shatters its Headquarters forcefield and triggers an epic multi-phase Boss Battle:
+Deploy immediately into any of **4 distinct warzones** (*Dragon*, *Alien*, *Orc*, and *Human*), fight through uncapped aerial waves, and defeat a rotating multi-phase **Big Boss every 100 regular kills**:
 
-| Empire Theater | Fortified Targets | Supreme Flagship Boss | Environmental Hazard |
+| Empire Theater | Endless Checkpoint Sync | Supreme Flagship Boss | Environmental Hazard |
 |---|---|---|---|
-| **Dragon Empire** | 50 Volcanic Barracks | *Ignis Rex: Dragon Emperor* | Erupting Lava Geysers |
-| **Alien Empire** | 50 Plasma Pylon Barracks | *Overseer Prime: Alien Mothership* | Orbital Plasma Lightning |
-| **Orc Empire** | 50 Ironclad Siege Barracks | *Warlord Gashrak: Sky Fortress* | Burning Smog Firepits |
-| **Human Empire** | 50 Military Hangar Barracks | *Project Titan: Supreme Gunship* | EMP Defense Grids |
+| **Dragon Empire** | Independent Wave & Cycle Progress | *Ignis Rex — The World Burner* | Erupting Lava Geysers |
+| **Alien Empire** | Independent Wave & Cycle Progress | *Overseer Prime — Mothership Dreadnought* | Orbital Plasma Lightning |
+| **Orc Empire** | Independent Wave & Cycle Progress | *Warlord Gashrak's Sky Fortress* | Burning Smog Firepits |
+| **Human Empire** | Independent Wave & Cycle Progress | *Project Titan — Strategic Fortress Carrier* | EMP Defense Grids |
 
 <p align="center">
   <img src="assets/site/empire-dragon.jpg" alt="Dragon Empire Theater" width="24%" />
@@ -94,8 +94,8 @@ Battle across **4 distinct warzones**, each guarded by **50 unique fortified bar
 ## Core Game Features
 - **4 Playable Gunship Classes:** Unlock and pilot *Scout*, *Heavy Gunship*, *Stealth*, and *Ultimate War* helicopters with distinct armor, speed, shield, and ordnance specs.
 - **5 Combat Upgrade Categories:** Upgrade Engine, Armor, Weapons, Defense Shields, and Radar/Tactical systems in the Hangar.
-- **Precision Touch Controls:** Cross-shaped directional D-pad with banking roll physics, auto-firing twin 30mm autocannons, fan-spread Rocket Barrages, and Target-Lock Guided Missiles.
-- **Google Sign-In & Cloud Firestore Sync:** Zero-trust Firebase backend (`hellwar-warzone`) persists pilot credits, high scores, and every destroyed barracks/headquarters victory across devices.
+- **Precision Touch Controls:** 360-degree analog virtual joystick with banking roll physics, manual autocannons, homing MRL Rocket Barrages, and tactical zoom controls.
+- **Google Sign-In & Cloud Firestore Sync:** Zero-trust Firebase backend (`hellwar-warzone`) persists pilot credits, high scores, per-empire Endless checkpoints, wave milestones, and Hangar loadouts across devices.
 - **Rewarded Supply Airdrops:** Optional AdMob rewarded video drops grant `+1,000 CR` directly synced to Cloud Firestore.
 
 ---

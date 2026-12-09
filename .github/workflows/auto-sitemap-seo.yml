@@ -1,0 +1,65 @@
+name: Auto-Update Google Search Sitemap & SEO
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - '**.html'
+      - 'assets/site/**'
+      - 'hosting/assets/site/**'
+      - 'release-info.json'
+      - 'hosting/release-info.json'
+      - '.github/scripts/update-sitemap.py'
+      - '.github/workflows/auto-sitemap-seo.yml'
+  schedule:
+    # Weekly Monday 04:00 UTC freshness verification
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-sitemap-seo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update-sitemap:
+    if: "!contains(github.event.head_commit.message, 'chore(seo): auto-update sitemaps')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with history for accurate lastmod dates
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate and validate XML sitemaps and robots.txt
+        env:
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+        run: |
+          python3 .github/scripts/update-sitemap.py --validate --ping-indexnow
+
+      - name: Commit updated sitemaps and robots.txt if changed
+        run: |
+          TARGET_BRANCH="${{ github.ref_name }}"
+          if [ -z "$TARGET_BRANCH" ]; then
+            TARGET_BRANCH="${{ github.event.repository.default_branch }}"
+          fi
+          if [ -z "$TARGET_BRANCH" ]; then
+            TARGET_BRANCH="main"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sitemap.xml hosting/sitemap.xml robots.txt hosting/robots.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(seo): auto-update sitemaps and robots [skip ci]"
+            git push origin "HEAD:${TARGET_BRANCH}"
+          else
+            echo "All sitemaps and robots.txt are already up to date."
+          fi

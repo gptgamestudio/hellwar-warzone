@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -663,15 +664,22 @@ fun UpperGameplayBannerDock(
             }
         }
 
-        // Slim Upper Strip Divider & Ad Toggle Bar
+        // Upper Strip Divider & Ad Toggle Bar (48.dp accessible target on portrait/tablet; exact 22.dp slim bar on compact landscape < 450dp tall)
+        val isCompactLandscapeHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 450
+        val handleSizeModifier = if (isCompactLandscapeHeight) {
+            Modifier.height(22.dp)
+        } else {
+            Modifier.heightIn(min = 48.dp)
+        }
+        val handleVerticalPadding = if (isCompactLandscapeHeight) 0.dp else 6.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp)
+                .then(handleSizeModifier)
                 .background(Color(0xFF0D1520))
                 .border(width = 1.dp, color = Color(0xFF1E2D40))
                 .clickable { onSetBannerVisible(!isBannerVisible) }
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 12.dp, vertical = handleVerticalPadding)
                 .testTag("banner_dock_handle"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -679,6 +687,7 @@ fun UpperGameplayBannerDock(
             Text(
                 text = if (isBannerVisible) "TACTICAL COMMS BANNER" else "FULL COMBAT MODE",
                 fontSize = 8.5.sp,
+                lineHeight = 11.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 color = if (isBannerVisible) CyberCyan else Color(0xFF94A3B8)
@@ -701,6 +710,7 @@ fun UpperGameplayBannerDock(
                 Text(
                     text = if (isBannerVisible) "HIDE AD" else "SHOW AD",
                     fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     color = AmberWarning

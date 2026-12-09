@@ -61,7 +61,9 @@ data class EmpireEndlessCloudStats(
     val bestSurvivalScore: Int = 0,
     val totalWavesCompleted: Int = 0,
     val totalCreditsEarned: Int = 0,
-    val totalKills: Int = 0
+    val totalKills: Int = 0,
+    val bossesDefeated: Int = 0,
+    val cycleKills: Int = 0
 )
 
 data class EndlessCloudStats(
@@ -69,6 +71,7 @@ data class EndlessCloudStats(
     val bestSurvivalScore: Int = 0,
     val totalWavesCompleted: Int = 0,
     val totalEndlessCreditsEarned: Int = 0,
+    val totalBossesDefeated: Int = 0,
     val empireStats: Map<EmpireType, EmpireEndlessCloudStats> = emptyMap()
 )
 
@@ -82,7 +85,9 @@ data class EndlessWaveSettlementOutcome(
     val newTotalCredits: Int,
     val sessionScore: Int,
     val highestWave: Int,
-    val bestSurvivalScore: Int
+    val bestSurvivalScore: Int,
+    val bossesDefeated: Int = 0,
+    val cycleKills: Int = 0
 )
 
 data class CloudHangarUiState(
@@ -220,7 +225,9 @@ class CloudAuthorityRepository private constructor(
                                 bestSurvivalScore = ((rawEmp["bestSurvivalScore"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                                 totalWavesCompleted = ((rawEmp["totalWavesCompleted"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                                 totalCreditsEarned = ((rawEmp["totalCreditsEarned"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
-                                totalKills = ((rawEmp["totalKills"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+                                totalKills = ((rawEmp["totalKills"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                                bossesDefeated = ((rawEmp["bossesDefeated"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                                cycleKills = ((rawEmp["cycleKills"] as? Number)?.toInt() ?: 0).coerceIn(0, 100)
                             )
                         )
                     }
@@ -231,6 +238,8 @@ class CloudAuthorityRepository private constructor(
                         bestSurvivalScore = ((snapshot.get("bestSurvivalScore") as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                         totalWavesCompleted = ((snapshot.get("totalWavesCompleted") as? Number)?.toInt() ?: 0).coerceAtLeast(0),
                         totalEndlessCreditsEarned = ((snapshot.get("totalEndlessCreditsEarned") as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                        totalBossesDefeated = ((snapshot.get("totalBossesDefeated") as? Number)?.toInt()
+                            ?: parsedEmpires.values.sumOf { it.bossesDefeated }).coerceAtLeast(0),
                         empireStats = parsedEmpires
                     )
                 )
@@ -512,24 +521,36 @@ class CloudAuthorityRepository private constructor(
         sessionId: String,
         waveNumber: Int,
         waveKills: Int,
-        currentTotalCredits: Int = 18_500
+        currentTotalCredits: Int = 18_500,
+        cycleKills: Int? = null,
+        bossesDefeated: Int? = null
     ): Result<EndlessWaveSettlementOutcome> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Google Sign-In required"))
         if (sparkFallbackActive || sessionId.startsWith("local_")) {
             return Result.success(
-                settleLocalEndlessWave(uid, sessionId, waveNumber, waveKills, currentTotalCredits)
+                settleLocalEndlessWave(
+                    uid = uid,
+                    sessionId = sessionId,
+                    waveNumber = waveNumber,
+                    waveKills = waveKills,
+                    currentTotalCredits = currentTotalCredits,
+                    reportedCycleKills = cycleKills,
+                    reportedBossesDefeated = bossesDefeated
+                )
             )
         }
         return try {
+            val payload = hashMapOf<String, Any>(
+                "sessionId" to sessionId,
+                "waveNumber" to waveNumber,
+                "waveKills" to waveKills
+            )
+            if (cycleKills != null) payload["cycleKills"] = cycleKills.coerceIn(0, 100)
+            if (bossesDefeated != null) payload["bossesDefeated"] = bossesDefeated.coerceAtLeast(0)
+
             val result = functions.getHttpsCallable("claimEndlessWaveCompletion")
-                .call(
-                    hashMapOf(
-                        "sessionId" to sessionId,
-                        "waveNumber" to waveNumber,
-                        "waveKills" to waveKills
-                    )
-                )
+                .call(payload)
                 .await()
             val map = result.data as? Map<*, *>
                 ?: return Result.failure(IllegalStateException("Empty endless wave response"))
@@ -543,7 +564,9 @@ class CloudAuthorityRepository private constructor(
                 newTotalCredits = (map["newTotalCredits"] as? Number)?.toInt() ?: 0,
                 sessionScore = (map["sessionScore"] as? Number)?.toInt() ?: 0,
                 highestWave = (map["highestWave"] as? Number)?.toInt() ?: waveNumber,
-                bestSurvivalScore = (map["bestSurvivalScore"] as? Number)?.toInt() ?: 0
+                bestSurvivalScore = (map["bestSurvivalScore"] as? Number)?.toInt() ?: 0,
+                bossesDefeated = (map["bossesDefeated"] as? Number)?.toInt() ?: (bossesDefeated ?: 0),
+                cycleKills = (map["cycleKills"] as? Number)?.toInt() ?: (cycleKills ?: 0)
             )
             applySettledWaveStatsToState(outcome, waveKills)
             Result.success(outcome)
@@ -553,7 +576,15 @@ class CloudAuthorityRepository private constructor(
             if (isBackendFunctionMissing(e)) {
                 activateSparkFallback(uid)
                 return Result.success(
-                    settleLocalEndlessWave(uid, sessionId, waveNumber, waveKills, currentTotalCredits)
+                    settleLocalEndlessWave(
+                        uid = uid,
+                        sessionId = sessionId,
+                        waveNumber = waveNumber,
+                        waveKills = waveKills,
+                        currentTotalCredits = currentTotalCredits,
+                        reportedCycleKills = cycleKills,
+                        reportedBossesDefeated = bossesDefeated
+                    )
                 )
             }
             SafeLog.w(TAG, "claimEndlessWaveCompletion failed (${SafeLog.safeThrowableSummary(e)})")
@@ -566,7 +597,9 @@ class CloudAuthorityRepository private constructor(
         sessionId: String,
         waveNumber: Int,
         waveKills: Int,
-        currentTotalCredits: Int
+        currentTotalCredits: Int,
+        reportedCycleKills: Int? = null,
+        reportedBossesDefeated: Int? = null
     ): EndlessWaveSettlementOutcome {
         val empire = localEndlessSessions[sessionId]
             ?: EmpireType.entries.find { sessionId.contains("_${it.name.lowercase()}_") }
@@ -574,6 +607,7 @@ class CloudAuthorityRepository private constructor(
         val dedupeKey = "${uid}_${sessionId}_W$waveNumber"
         val prevSessionScore = localEndlessSessionScores[sessionId] ?: 0
         val prevStats = _state.value.endlessStats
+        val prevEmpStats = prevStats.empireStats[empire]
 
         if (!localEndlessSettledWaves.add(dedupeKey)) {
             return EndlessWaveSettlementOutcome(
@@ -586,7 +620,9 @@ class CloudAuthorityRepository private constructor(
                 newTotalCredits = currentTotalCredits,
                 sessionScore = prevSessionScore,
                 highestWave = maxOf(prevStats.highestWave, waveNumber),
-                bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, prevSessionScore)
+                bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, prevSessionScore),
+                bossesDefeated = maxOf(prevEmpStats?.bossesDefeated ?: 0, reportedBossesDefeated ?: 0),
+                cycleKills = reportedCycleKills ?: (prevEmpStats?.cycleKills ?: 0)
             )
         }
 
@@ -598,6 +634,8 @@ class CloudAuthorityRepository private constructor(
         localEndlessSessionScores[sessionId] = nextSessionScore
 
         val updatedHangar = localCache.addLocalBonusCredits(uid, creditsAwarded)
+        val resolvedBosses = maxOf(prevEmpStats?.bossesDefeated ?: 0, reportedBossesDefeated ?: 0)
+        val resolvedCycleKills = (reportedCycleKills ?: (((prevEmpStats?.totalKills ?: 0) + safeKills) % 100)).coerceIn(0, 100)
         val outcome = EndlessWaveSettlementOutcome(
             alreadyClaimed = false,
             waveNumber = safeWave,
@@ -608,7 +646,9 @@ class CloudAuthorityRepository private constructor(
             newTotalCredits = currentTotalCredits + creditsAwarded,
             sessionScore = nextSessionScore,
             highestWave = maxOf(prevStats.highestWave, safeWave),
-            bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, nextSessionScore)
+            bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, nextSessionScore),
+            bossesDefeated = resolvedBosses,
+            cycleKills = resolvedCycleKills
         )
         _state.value = _state.value.copy(
             isLocalFallbackActive = true,
@@ -632,15 +672,19 @@ class CloudAuthorityRepository private constructor(
                 bestSurvivalScore = maxOf(prevEmp.bestSurvivalScore, outcome.sessionScore),
                 totalWavesCompleted = prevEmp.totalWavesCompleted + 1,
                 totalCreditsEarned = prevEmp.totalCreditsEarned + outcome.creditsAwarded,
-                totalKills = prevEmp.totalKills + waveKills.coerceAtLeast(0)
+                totalKills = prevEmp.totalKills + waveKills.coerceAtLeast(0),
+                bossesDefeated = maxOf(prevEmp.bossesDefeated, outcome.bossesDefeated),
+                cycleKills = outcome.cycleKills.coerceIn(0, 100)
             )
         }
+        val summedBosses = updatedEmpireStats.values.sumOf { it.bossesDefeated }
         _state.value = _state.value.copy(
             endlessStats = prevStats.copy(
                 highestWave = maxOf(prevStats.highestWave, outcome.highestWave),
                 bestSurvivalScore = maxOf(prevStats.bestSurvivalScore, outcome.bestSurvivalScore),
                 totalWavesCompleted = if (outcome.alreadyClaimed) prevStats.totalWavesCompleted else prevStats.totalWavesCompleted + 1,
                 totalEndlessCreditsEarned = prevStats.totalEndlessCreditsEarned + outcome.creditsAwarded,
+                totalBossesDefeated = maxOf(prevStats.totalBossesDefeated, summedBosses),
                 empireStats = updatedEmpireStats
             )
         )
@@ -799,9 +843,10 @@ class CloudAuthorityRepository private constructor(
             )
         }
 
+        val existingLocalBonus = localCache.loadState(uid).localBonusCredits.coerceAtLeast(0)
         val nextHangar = HangarLocalState(
             creditsSpent = spent,
-            localBonusCredits = 0,
+            localBonusCredits = existingLocalBonus,
             selectedHelicopterClass = selectedClass,
             selectedSkin = selectedSkin,
             unlockedHelicopters = unlocked,

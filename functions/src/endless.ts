@@ -45,6 +45,8 @@ export interface EndlessWaveClaimResult {
   sessionScore: number;
   highestWave: number;
   bestSurvivalScore: number;
+  cycleKills?: number;
+  bossesDefeated?: number;
 }
 
 export async function startEndlessSessionCore(
@@ -99,7 +101,9 @@ export async function claimEndlessWaveCompletionCore(
   sessionIdInput: unknown,
   waveNumberInput: unknown,
   waveKillsInput: unknown,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  cycleKillsInput?: unknown,
+  bossesDefeatedInput?: unknown
 ): Promise<EndlessWaveClaimResult> {
   if (
     typeof sessionIdInput !== "string" ||
@@ -123,6 +127,15 @@ export async function claimEndlessWaveCompletionCore(
   if (waveKills < 1 || waveKills > 100) {
     throw new HttpsError("invalid-argument", "waveKills must be between 1 and 100.");
   }
+
+  const reportedCycleKills =
+    typeof cycleKillsInput === "number" && Number.isFinite(cycleKillsInput)
+      ? Math.max(0, Math.min(100, Math.floor(cycleKillsInput)))
+      : null;
+  const reportedBossesDefeated =
+    typeof bossesDefeatedInput === "number" && Number.isFinite(bossesDefeatedInput)
+      ? Math.max(0, Math.min(100_000, Math.floor(bossesDefeatedInput)))
+      : null;
 
   const sessionId = sessionIdInput;
   const waveDocId = `${sessionId}_W${waveNumber}`;
@@ -223,6 +236,28 @@ export async function claimEndlessWaveCompletionCore(
     const prevEmpWaves = Number(prevEmpRaw.totalWavesCompleted ?? 0);
     const prevEmpCredits = Number(prevEmpRaw.totalCreditsEarned ?? 0);
     const prevEmpKills = Number(prevEmpRaw.totalKills ?? 0);
+    const prevEmpBosses = Number(prevEmpRaw.bossesDefeated ?? 0);
+    const nextEmpKills = Math.min(MAX_CREDITS, prevEmpKills + waveKills);
+    const nextEmpCycleKills = reportedCycleKills !== null ? reportedCycleKills : nextEmpKills % 100;
+    const nextEmpBosses = Math.max(prevEmpBosses, reportedBossesDefeated ?? 0);
+
+    const nextEmpireStatsMap: Record<string, Record<string, unknown>> = {
+      ...prevEmpireStatsMap,
+      [empire]: {
+        empire,
+        highestWave: Math.max(prevEmpBestWave, waveNumber),
+        bestSurvivalScore: Math.max(prevEmpBestScore, nextSessionScore),
+        totalWavesCompleted: prevEmpWaves + 1,
+        totalCreditsEarned: Math.min(MAX_CREDITS, prevEmpCredits + creditsAwarded),
+        totalKills: nextEmpKills,
+        cycleKills: nextEmpCycleKills,
+        bossesDefeated: nextEmpBosses,
+      },
+    };
+    const nextTotalBosses = Object.values(nextEmpireStatsMap).reduce((sum, entry) => {
+      const b = Number((entry as Record<string, unknown>)?.bossesDefeated ?? 0);
+      return sum + (Number.isFinite(b) && b > 0 ? b : 0);
+    }, 0);
 
     tx.set(waveRef, {
       userId: uid,
@@ -255,17 +290,8 @@ export async function claimEndlessWaveCompletionCore(
         bestSurvivalScore: nextBestScore,
         totalWavesCompleted: prevTotalWaves + 1,
         totalEndlessCreditsEarned: Math.min(MAX_CREDITS, prevTotalEndlessCredits + creditsAwarded),
-        empireStats: {
-          ...prevEmpireStatsMap,
-          [empire]: {
-            empire,
-            highestWave: Math.max(prevEmpBestWave, waveNumber),
-            bestSurvivalScore: Math.max(prevEmpBestScore, nextSessionScore),
-            totalWavesCompleted: prevEmpWaves + 1,
-            totalCreditsEarned: Math.min(MAX_CREDITS, prevEmpCredits + creditsAwarded),
-            totalKills: Math.min(MAX_CREDITS, prevEmpKills + waveKills),
-          },
-        },
+        totalBossesDefeated: nextTotalBosses,
+        empireStats: nextEmpireStatsMap,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
@@ -307,6 +333,8 @@ export async function claimEndlessWaveCompletionCore(
       sessionScore: nextSessionScore,
       highestWave: nextBestWave,
       bestSurvivalScore: nextBestScore,
+      cycleKills: nextEmpCycleKills,
+      bossesDefeated: nextEmpBosses,
     };
   });
 }
@@ -333,7 +361,10 @@ export const claimEndlessWaveCompletion = onCall(async (request) => {
       uid,
       data.sessionId,
       data.waveNumber,
-      data.waveKills
+      data.waveKills,
+      Date.now(),
+      data.cycleKills,
+      data.bossesDefeated
     );
   } catch (err) {
     safeLog("warn", `claimEndlessWaveCompletion failed: ${(err as Error).message}`);

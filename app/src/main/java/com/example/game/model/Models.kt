@@ -205,12 +205,12 @@ data class HelicopterUpgrades(
 
 data class PlayerProfile(
     val callsign: String = "VIPER-7",
-    val rank: String = "WING COMMANDER",
-    val battleRating: Int = 2480,
+    val rank: String = "RECRUIT",
+    val battleRating: Int = 0,
     var credits: Int = 18500,
-    val totalKills: Int = 412,
-    val highScore: Int = 126400,
-    val missionsCompleted: Int = 28,
+    val totalKills: Int = 0,
+    val highScore: Int = 0,
+    val missionsCompleted: Int = 0,
     val selectedEmpire: EmpireType = EmpireType.DRAGON,
     var selectedHelicopterClass: HelicopterClass = HelicopterClass.SCOUT,
     var selectedSkin: HelicopterSkin = HelicopterSkin.TACTICAL_BLACK,

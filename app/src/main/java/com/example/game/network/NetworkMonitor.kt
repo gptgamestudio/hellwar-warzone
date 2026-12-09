@@ -149,7 +149,7 @@ class NetworkMonitor(
                 pingJob?.cancel()
                 _status.value = OnlineStatus.Connected(
                     latencyMs = (_status.value as? OnlineStatus.Connected)?.latencyMs ?: 32L,
-                    serverRegion = "US-EAST (VIRGINIA) CLUSTER-04",
+                    serverRegion = "US-CENTRAL1 CLOUD CLUSTER",
                     networkType = resolveNetType(capabilities)
                 )
                 startHeartbeatLocked(gen)
@@ -206,7 +206,7 @@ class NetworkMonitor(
                     if (isValidated && pingResult != null) {
                         _status.value = OnlineStatus.Connected(
                             latencyMs = pingResult,
-                            serverRegion = "US-EAST (VIRGINIA) CLUSTER-04",
+                            serverRegion = "US-CENTRAL1 CLOUD CLUSTER",
                             networkType = netType
                         )
                         startHeartbeatLocked(gen)

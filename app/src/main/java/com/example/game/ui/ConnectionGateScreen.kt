@@ -236,7 +236,7 @@ fun ConnectionGateScreen(
 
                             if (currentUser == null) {
                                 Text(
-                                    text = "Sign in with Google to synchronize your 4-Empire campaign and 200 barracks across devices.",
+                                    text = "Sign in with Google to synchronize your 4-Empire Endless Battle records, boss kills, and hangar loadout across devices.",
                                     fontSize = 10.sp,
                                     color = Color(0xFFCFD8DC),
                                     textAlign = TextAlign.Center

@@ -118,15 +118,15 @@ def main() -> int:
             )
             html_path.write_text(html, encoding="utf-8")
 
-    for sm_path in (Path("sitemap.xml"), Path("hosting/sitemap.xml")):
-        if sm_path.is_file():
-            sm = sm_path.read_text(encoding="utf-8")
-            sm = re.sub(
-                r"<lastmod>\d{4}-\d{2}-\d{2}</lastmod>",
-                f"<lastmod>{release_date}</lastmod>",
-                sm,
-            )
-            sm_path.write_text(sm, encoding="utf-8")
+    sitemap_script = Path(__file__).with_name("update-sitemap.py")
+    if sitemap_script.is_file():
+        import subprocess
+        res = subprocess.run(
+            [sys.executable, str(sitemap_script), "--date", release_date, "--validate"],
+            check=False,
+        )
+        if res.returncode != 0:
+            return res.returncode
 
     print(f"Updated release metadata for {tag} ({apk_mb}) on {release_date}")
     return 0

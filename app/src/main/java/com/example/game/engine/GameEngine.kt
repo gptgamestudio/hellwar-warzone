@@ -1507,7 +1507,7 @@ class GameEngine(
             val squadronAttackBoost = if (sin(squadronPhaseClock * 2.1f + slot * 0.75f) > -0.2f) 1.0f else 0.65f
             val canOpenFire = !peacefulPhase && enemy.incomingEntryTimer <= 0f
 
-            val theaterCenterX = (player.pos.x * 0.35f).coerceIn(minX + 54f, maxX - 54f)
+            val theaterCenterX = (player.pos.x * 0.65f).coerceIn(minX + 54f, maxX - 54f)
 
             when (enemy.category) {
                 EnemyCategory.ATTACK_HELICOPTER -> {
@@ -1521,6 +1521,11 @@ class GameEngine(
                         ) {
                             sameSlotTier++
                         }
+                    }
+                    val slotOverlapShiftX = if (sameSlotTier > 0) {
+                        if (sameSlotTier % 2 == 1) -8.5f else 8.5f
+                    } else {
+                        0f
                     }
                     val baseLaneOffsetX = if (kotlin.math.abs(enemy.laneAnchorX) > 0.1f || slot == 4) {
                         enemy.laneAnchorX.coerceIn(-46.0f, 46.0f)
@@ -1544,7 +1549,7 @@ class GameEngine(
                             0, 2 -> 0f
                             1, 3 -> 10f
                             else -> 4f
-                        } + (sameSlotTier * 13.0f)
+                        } + (sameSlotTier * 14.0f)
                     computeAircraftSeparation(enemy)
 
                     // Empire-differentiated tactical flight behavior with non-repetitive phase offsets
@@ -1568,7 +1573,7 @@ class GameEngine(
                     val targetVy = ((yDiff * 1.45f) + (sepOutY * 1.45f)).coerceIn(-maxApproachVy * alertBoost, maxApproachVy * alertBoost)
                     val turnWave = sin(enemy.strafePhase * empireSwayFreq + enemy.formationRow) * 2.6f
                     val evadeBurstX = if (enemy.dodgeTimer > 0f) enemy.evadeDir * 17.0f else 0f
-                    val desiredX = (theaterCenterX + baseLaneOffsetX + enemy.repositionOffsetX + pinchWave + turnWave)
+                    val desiredX = (theaterCenterX + baseLaneOffsetX + slotOverlapShiftX + enemy.repositionOffsetX + pinchWave + turnWave)
                         .coerceIn(minX + 6f, maxX - 6f)
                     val targetVx = (((desiredX - enemy.pos.x) * 1.55f) + evadeBurstX + (sepOutX * 1.45f))
                         .coerceIn(-15.0f * alertBoost, 15.0f * alertBoost)
@@ -1944,36 +1949,38 @@ class GameEngine(
     }
 
     private fun enforceLiveAircraftSeparation() {
-        val minLiveSep = MIN_AIRCRAFT_SEPARATION * 0.80f // ~10.8 units guaranteed in live maneuvers
+        val minLiveSep = MIN_AIRCRAFT_SEPARATION // Full 13.5u live separation prevents wing overlap across 2x-scaled squadrons
         val minLiveSepSq = minLiveSep * minLiveSep
         val airCount = enemies.size
         if (airCount < 2) return
-        for (i in 0 until airCount) {
-            val a = enemies[i]
-            if (a.isGroundUnit) continue
-            for (j in i + 1 until airCount) {
-                val b = enemies[j]
-                if (b.isGroundUnit) continue
-                val dx = a.pos.x - b.pos.x
-                val dy = a.pos.y - b.pos.y
-                val distSq = dx * dx + dy * dy
-                if (distSq < minLiveSepSq) {
-                    val pushX: Float
-                    val pushY: Float
-                    if (distSq < 0.0004f) {
-                        val dir = if (a.id < b.id) 1f else -1f
-                        pushX = dir * (minLiveSep * 0.5f)
-                        pushY = 0f
-                    } else {
-                        val dist = kotlin.math.sqrt(distSq)
-                        val overlap = (minLiveSep - dist) * 0.52f
-                        pushX = (dx / dist) * overlap
-                        pushY = (dy / dist) * overlap
+        repeat(2) {
+            for (i in 0 until airCount) {
+                val a = enemies[i]
+                if (a.isGroundUnit) continue
+                for (j in i + 1 until airCount) {
+                    val b = enemies[j]
+                    if (b.isGroundUnit) continue
+                    val dx = a.pos.x - b.pos.x
+                    val dy = a.pos.y - b.pos.y
+                    val distSq = dx * dx + dy * dy
+                    if (distSq < minLiveSepSq) {
+                        val pushX: Float
+                        val pushY: Float
+                        if (distSq < 0.0004f) {
+                            val dir = if (a.id < b.id) 1f else -1f
+                            pushX = dir * (minLiveSep * 0.5f)
+                            pushY = 0f
+                        } else {
+                            val dist = kotlin.math.sqrt(distSq)
+                            val overlap = (minLiveSep - dist) * 0.52f
+                            pushX = (dx / dist) * overlap
+                            pushY = (dy / dist) * overlap
+                        }
+                        a.pos.x = (a.pos.x + pushX).coerceIn(minX + 4f, maxX - 4f)
+                        a.pos.y = clampEnemyY(a.pos.y + pushY)
+                        b.pos.x = (b.pos.x - pushX).coerceIn(minX + 4f, maxX - 4f)
+                        b.pos.y = clampEnemyY(b.pos.y - pushY)
                     }
-                    a.pos.x = (a.pos.x + pushX).coerceIn(minX + 4f, maxX - 4f)
-                    a.pos.y = clampEnemyY(a.pos.y + pushY)
-                    b.pos.x = (b.pos.x - pushX).coerceIn(minX + 4f, maxX - 4f)
-                    b.pos.y = clampEnemyY(b.pos.y - pushY)
                 }
             }
         }
@@ -2279,7 +2286,7 @@ class GameEngine(
         val waveTier = currentCombatWaveTier()
         val pattern = selectFormationPattern(currentWave, waveTier)
         val coords = buildFormationCoordinates(targetCount, pattern)
-        val baseAnchorX = (player.pos.x * 0.35f).coerceIn(minX + 52f, maxX - 52f)
+        val baseAnchorX = (player.pos.x * 0.65f).coerceIn(minX + 52f, maxX - 52f)
         val baseAnchorY = player.pos.y + DISTANT_SPAWN_MIN_AHEAD_Y + 4f
 
         var spawned = 0

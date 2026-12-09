@@ -535,7 +535,7 @@ private fun PlayerProfileHeader(
                         )
                     }
                     Text(
-                        text = "${profile.credits} CR",
+                        text = "${NumberFormat.getIntegerInstance(Locale.US).format(profile.credits)} CR",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
                         color = MilitaryGold,

@@ -274,10 +274,10 @@ fun LeaderboardScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    StatTile("HIGH SCORE", "${maxOf(campaignState.highScore, endlessRecord.bestScoreAcrossEmpires.toLong())}", AmberWarning, Modifier.weight(1f))
-                                    StatTile("CAREER CR", "${campaignState.credits}", MilitaryGold, Modifier.weight(1f))
+                                    StatTile("HIGH SCORE", formatter.format(maxOf(campaignState.highScore, endlessRecord.bestScoreAcrossEmpires.toLong())), AmberWarning, Modifier.weight(1f))
+                                    StatTile("CAREER CR", formatter.format(campaignState.credits), MilitaryGold, Modifier.weight(1f))
                                     StatTile("KILLS", formatter.format(endlessRecord.uncappedFourEmpireKills), HealthGreen, Modifier.weight(1f))
-                                    StatTile("BOSSES", "${endlessRecord.totalBossesAcrossEmpires}", CyberCyan, Modifier.weight(1f))
+                                    StatTile("BOSSES", formatter.format(endlessRecord.totalBossesAcrossEmpires), CyberCyan, Modifier.weight(1f))
                                 }
 
                                 Row(

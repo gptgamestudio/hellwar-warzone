@@ -552,13 +552,17 @@ fun GamePlayScreen(
                     onPauseClick = {
                         isPaused = true
                         engine.isPaused = true
+                        onFlightInterruptedChanged?.invoke(false)
                     },
                     onPauseStateChange = { paused ->
                         isPaused = paused
                         engine.isPaused = paused
                         if (paused && !engine.isGameOver) {
+                            onFlightInterruptedChanged?.invoke(false)
                             publishEndlessProgress(engine, engine.wavesCompleted)
                             onSaveEndlessCheckpoint(snapshotEndlessCheckpoint(engine))
+                        } else if (!paused && !engine.isGameOver) {
+                            onFlightInterruptedChanged?.invoke(true)
                         }
                     },
                     onSaveAndReturnToDashboard = saveAndReturnToDashboard,

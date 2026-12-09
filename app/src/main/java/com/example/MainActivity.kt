@@ -354,8 +354,17 @@ private fun AuthenticatedGameNavigation(
             if (cloudEmp == null) {
                 localEmp
             } else {
+                val mergedKills = maxOf(localEmp.regularKills, cloudEmp.totalKills)
+                val mergedBosses = maxOf(localEmp.bossesDefeated, cloudEmp.bossesDefeated)
+                val mergedCycleKills = if (cloudEmp.totalKills > localEmp.regularKills) {
+                    cloudEmp.cycleKills.coerceIn(0, 100)
+                } else {
+                    localEmp.cycleKills.coerceIn(0, 100)
+                }
                 localEmp.copy(
-                    regularKills = maxOf(localEmp.regularKills, cloudEmp.totalKills),
+                    regularKills = mergedKills,
+                    cycleKills = mergedCycleKills,
+                    bossesDefeated = mergedBosses,
                     highestWave = maxOf(localEmp.highestWave, cloudEmp.highestWave),
                     bestSurvivalScore = maxOf(localEmp.bestSurvivalScore, cloudEmp.bestSurvivalScore),
                     totalWavesCompleted = maxOf(localEmp.totalWavesCompleted, cloudEmp.totalWavesCompleted)
@@ -363,7 +372,10 @@ private fun AuthenticatedGameNavigation(
             }
         }
         val uncappedFourEmpireKills = EmpireType.entries.sumOf { mergedEmpires.getValue(it).regularKills.coerceAtLeast(0) }
-        val totalBosses = EmpireType.entries.sumOf { mergedEmpires.getValue(it).bossesDefeated }
+        val totalBosses = maxOf(
+            cloudUiState.endlessStats.totalBossesDefeated,
+            EmpireType.entries.sumOf { mergedEmpires.getValue(it).bossesDefeated }
+        )
         EndlessSurvivalRecord(
             highestWave = maxOf(
                 localEndlessRecord.highestWave,
@@ -700,11 +712,15 @@ private fun AuthenticatedGameNavigation(
                         cloudAuthority.startEndlessSession(empire)
                     },
                     onClaimEndlessWave = { sid, waveNumber, waveKills ->
+                        val empireProgress = progressionManager.loadEndlessRecord(user.uid)
+                            .progressFor(activeEndlessSaveEmpire)
                         val res = cloudAuthority.claimEndlessWaveCompletion(
                             sessionId = sid,
                             waveNumber = waveNumber,
                             waveKills = waveKills,
-                            currentTotalCredits = availableCredits
+                            currentTotalCredits = availableCredits,
+                            cycleKills = empireProgress.cycleKills,
+                            bossesDefeated = empireProgress.bossesDefeated
                         )
                         if (res.isSuccess && !sid.startsWith("local_") && !cloudUiState.isLocalFallbackActive) {
                             campaignService.syncFromCloud(displayCallsign)

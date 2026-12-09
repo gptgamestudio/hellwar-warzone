@@ -22,6 +22,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_run' && (github.event.workflow_run.head_branch || 'main') || github.ref }}
+          fetch-depth: 0
+
+      - name: Refresh and validate sitemaps before deploy
+        run: python3 .github/scripts/update-sitemap.py --validate
 
       - name: Check Firebase Service Account secret
         id: check_secret

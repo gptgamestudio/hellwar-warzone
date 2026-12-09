@@ -1,14 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://gptgamestudio.github.io/hellwar-warzone/</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/app-icon.jpg</image:loc>
+      <image:title>Helicopter War App Icon</image:title>
+      <image:caption>Official launcher emblem for Helicopter War (com.hellwar.game)</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/empire-alien.jpg</image:loc>
+      <image:title>Alien Empire Endless Warfront</image:title>
+      <image:caption>Alien Empire Endless Battle plasma squadron and mothership boss</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/empire-dragon.jpg</image:loc>
+      <image:title>Dragon Empire Endless Warfront</image:title>
+      <image:caption>Dragon Empire Endless Battle squadron and flagship boss threat</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/empire-human.jpg</image:loc>
+      <image:title>Human Empire Endless Warfront</image:title>
+      <image:caption>Human Empire Endless Battle tactical squadron and carrier flagship</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/empire-orc.jpg</image:loc>
+      <image:title>Orc Empire Endless Warfront</image:title>
+      <image:caption>Orc Empire Endless Battle heavy ironclad gunship and dreadnought boss</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/hero-gunship.jpg</image:loc>
+      <image:title>Helicopter War Gunship Action</image:title>
+      <image:caption>Helicopter War: Empire Endless Battle vertical 3D gunship combat showcase</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/screenshot-boss.jpg</image:loc>
+      <image:title>Helicopter War 100-Kill Big Boss Encounter</image:title>
+      <image:caption>Flagship boss battle triggered every 100 regular enemy kills</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/screenshot-hangar.jpg</image:loc>
+      <image:title>Helicopter War Hangar Upgrades</image:title>
+      <image:caption>Gunship hangar, weapon upgrades, and Cloud Firestore loadout sync</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gptgamestudio.github.io/hellwar-warzone/assets/site/screenshot-sortie.jpg</image:loc>
+      <image:title>Helicopter War Endless Battle Sortie</image:title>
+      <image:caption>Portrait aerial combat wave across left and right battle corridors</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>https://gptgamestudio.github.io/hellwar-warzone/privacy.html</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>

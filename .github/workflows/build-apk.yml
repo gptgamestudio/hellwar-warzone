@@ -175,7 +175,7 @@ jobs:
           git fetch origin "$TARGET_BRANCH"
           git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
           python3 .github/scripts/update-release-metadata.py "${{ steps.release_meta.outputs.tag }}" "$RUNNER_TEMP/helicopter-war.apk"
-          git add README.md index.html hosting/index.html release-info.json hosting/release-info.json sitemap.xml hosting/sitemap.xml
+          git add README.md index.html hosting/index.html release-info.json hosting/release-info.json sitemap.xml hosting/sitemap.xml robots.txt hosting/robots.txt
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): update site and README for ${{ steps.release_meta.outputs.tag }} [skip ci]"
             git push origin "$TARGET_BRANCH"
