@@ -92,7 +92,27 @@ jobs:
           fs.writeFileSync(process.env.SA_PATH, JSON.stringify(parsed), { mode: 0o600 });
           EOF
 
-          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" npx --yes firebase-tools@15 deploy --only functions --project hellwar-warzone --non-interactive --force
+          DEPLOY_LOG="$RUNNER_TEMP/firebase-functions-deploy.log"
+          set +e
+          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" npx --yes firebase-tools@15 deploy --only functions --project hellwar-warzone --non-interactive --force 2>&1 | tee "$DEPLOY_LOG"
+          DEPLOY_STATUS=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then
+            if grep -qiE "Permission denied to get service|serviceusage\.services|PERMISSION_DENIED|cloudfunctions\.googleapis\.com" "$DEPLOY_LOG"; then
+              echo "::error::Deployment failed due to missing GCP Service Usage / Cloud Functions IAM permissions or disabled APIs on project hellwar-warzone."
+              {
+                echo "### Firebase Cloud Functions Deploy Blocked (GCP Permissions / APIs)"
+                echo "The service account in \`FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE\` authenticated, but GCP rejected Service Usage / Cloud Functions API access (\`403 Permission denied\`)."
+                echo ""
+                echo "**Required fixes in Google Cloud / Firebase Console for \`hellwar-warzone\`:**"
+                echo "1. Ensure project \`hellwar-warzone\` is on the **Blaze** plan and enable APIs: \`cloudfunctions.googleapis.com\`, \`run.googleapis.com\`, \`cloudbuild.googleapis.com\`, \`artifactregistry.googleapis.com\`, \`eventarc.googleapis.com\`."
+                echo "2. Grant the \`FIREBASE_SERVICE_ACCOUNT_HELLWAR_WARZONE\` service account these IAM roles: \`roles/serviceusage.serviceUsageConsumer\`, \`roles/cloudfunctions.admin\`, \`roles/run.admin\`, \`roles/iam.serviceAccountUser\`, \`roles/cloudbuild.builds.editor\`, \`roles/artifactregistry.writer\`."
+                echo "3. Re-run this workflow."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$DEPLOY_STATUS"
+          fi
 
           {
             echo "### Firebase Cloud Functions Deployed"

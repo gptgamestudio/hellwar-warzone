@@ -76,6 +76,26 @@ class SiteTarget:
     assets_rel_dir: Path
 
 
+def read_existing_lastmods(sitemap_path: Path) -> dict[str, str]:
+    """Read existing <loc> -> <lastmod> dates so non-git runs preserve unchanged pages."""
+    if not sitemap_path.is_file():
+        return {}
+    try:
+        root = ET.fromstring(sitemap_path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return {}
+
+    existing: dict[str, str] = {}
+    for url_el in root.findall(f"{{{SITEMAP_NS}}}url"):
+        loc_el = url_el.find(f"{{{SITEMAP_NS}}}loc")
+        lastmod_el = url_el.find(f"{{{SITEMAP_NS}}}lastmod")
+        loc = (loc_el.text or "").strip() if loc_el is not None else ""
+        lastmod = (lastmod_el.text or "").strip() if lastmod_el is not None else ""
+        if loc and re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+            existing[loc] = lastmod
+    return existing
+
+
 def get_git_lastmod(file_path: Path, fallback_date: str) -> str:
     """Resolve the last commit date (YYYY-MM-DD) for a tracked file, or fallback_date."""
     try:
@@ -184,6 +204,7 @@ def build_sitemap_xml(target: SiteTarget, fallback_date: str, force_date: str | 
     if not pages:
         raise ValueError(f"No indexable HTML pages discovered for {target.name} in {target.root_dir}")
 
+    existing_lastmods = read_existing_lastmods(target.sitemap_path)
     images = discover_site_images(target)
     lines: list[str] = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -193,7 +214,12 @@ def build_sitemap_xml(target: SiteTarget, fallback_date: str, force_date: str | 
     for page in pages:
         rel_posix = page.relative_to(target.root_dir).as_posix()
         loc = build_url_loc(target.base_url, rel_posix)
-        lastmod = force_date if force_date else get_git_lastmod(page, fallback_date)
+        page_fallback = existing_lastmods.get(loc, fallback_date)
+        lastmod = (
+            force_date
+            if (force_date and rel_posix == "index.html")
+            else get_git_lastmod(page, page_fallback)
+        )
         changefreq, priority = page_rule(rel_posix)
 
         lines.append("  <url>")
