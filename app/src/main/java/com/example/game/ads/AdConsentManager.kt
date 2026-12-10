@@ -190,19 +190,30 @@ object AdConsentManager {
                         return@requestConsentInfoUpdate
                     }
 
-                    gateway.loadAndShowConsentFormIfRequired(activity) { errorCode, message ->
-                        isGatheringInFlight.set(false)
-                        if (errorCode != null || !message.isNullOrBlank()) {
-                            val safeMsg = SafeLog.redactText(message ?: "UMP form error code=$errorCode")
-                            _lastConsentError.value = "code=$errorCode: $safeMsg"
-                            SafeLog.w(TAG, "Consent form dismissed with error (code=$errorCode): $safeMsg")
-                        } else {
-                            _lastConsentError.value = null
+                    try {
+                        gateway.loadAndShowConsentFormIfRequired(activity) { errorCode, message ->
+                            isGatheringInFlight.set(false)
+                            if (errorCode != null || !message.isNullOrBlank()) {
+                                val safeMsg = SafeLog.redactText(message ?: "UMP form error code=$errorCode")
+                                _lastConsentError.value = "code=$errorCode: $safeMsg"
+                                SafeLog.w(TAG, "Consent form dismissed with error (code=$errorCode): $safeMsg")
+                            } else {
+                                _lastConsentError.value = null
+                            }
+                            val allowed = runCatching { gateway.canRequestAds(appContext) }.getOrDefault(false)
+                            val privacyRequired = runCatching { gateway.isPrivacyOptionsRequired(appContext) }.getOrDefault(false)
+                            _canRequestAds.value = allowed
+                            _isPrivacyOptionsRequired.value = privacyRequired
+                            _isConsentGatheringComplete.value = true
+                            onConsentGathered(allowed)
                         }
+                    } catch (t: Throwable) {
+                        isGatheringInFlight.set(false)
+                        val summary = SafeLog.safeThrowableSummary(t)
+                        _lastConsentError.value = summary
+                        SafeLog.w(TAG, "Consent form threw ($summary)")
                         val allowed = runCatching { gateway.canRequestAds(appContext) }.getOrDefault(false)
-                        val privacyRequired = runCatching { gateway.isPrivacyOptionsRequired(appContext) }.getOrDefault(false)
                         _canRequestAds.value = allowed
-                        _isPrivacyOptionsRequired.value = privacyRequired
                         _isConsentGatheringComplete.value = true
                         onConsentGathered(allowed)
                     }

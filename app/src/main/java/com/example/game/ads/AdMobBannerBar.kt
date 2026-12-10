@@ -157,37 +157,26 @@ fun AdMobBannerBar(
             AndroidView(
                 modifier = Modifier.wrapContentSize(),
                 factory = { ctx ->
-                    AdMobManager.initialize(ctx)
-                    AdView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        )
-                        // Smallest official standard AdMob banner (320x50)
-                        setAdSize(AdSize.BANNER)
-                        this.adUnitId = adUnitId
-                        adListener = object : AdListener() {
-                            override fun onAdLoaded() {
-                                hasLoadedAd = true
-                                needsReload = false
-                            }
-
-                            override fun onAdFailedToLoad(error: LoadAdError) {
-                                hasLoadedAd = false
-                                needsReload = true
-                            }
-                        }
-                        lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
-                        try {
-                            loadAd(AdMobManager.buildAdRequest())
-                        } catch (_: Throwable) {
+                    createSafeBannerAdView(
+                        ctx = ctx,
+                        adUnitId = adUnitId,
+                        initialVisibility = View.VISIBLE,
+                        onLoaded = {
+                            hasLoadedAd = true
+                            needsReload = false
+                        },
+                        onFailed = {
+                            hasLoadedAd = false
                             needsReload = true
+                        },
+                        onBindView = { adView ->
+                            lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
+                            adViewRef = adView
                         }
-                        adViewRef = this
-                    }
+                    )
                 },
                 onRelease = { view ->
-                    view.destroy()
+                    (view as? AdView)?.destroy()
                     if (adViewRef === view) {
                         adViewRef = null
                     }
@@ -448,37 +437,26 @@ fun MovableBottomBannerDock(
                 AndroidView(
                     modifier = Modifier.wrapContentSize(),
                     factory = { ctx ->
-                        AdMobManager.initialize(ctx)
-                        AdView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            )
-                            setAdSize(AdSize.BANNER)
-                            this.adUnitId = adUnitId
-                            visibility = if (isBannerVisible) View.VISIBLE else View.GONE
-                            adListener = object : AdListener() {
-                                override fun onAdLoaded() {
-                                    hasLoadedAd = true
-                                    needsReload = false
-                                }
-
-                                override fun onAdFailedToLoad(error: LoadAdError) {
-                                    hasLoadedAd = false
-                                    needsReload = true
-                                }
-                            }
-                            lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
-                            try {
-                                loadAd(AdMobManager.buildAdRequest())
-                            } catch (_: Throwable) {
+                        createSafeBannerAdView(
+                            ctx = ctx,
+                            adUnitId = adUnitId,
+                            initialVisibility = if (isBannerVisible) View.VISIBLE else View.GONE,
+                            onLoaded = {
+                                hasLoadedAd = true
+                                needsReload = false
+                            },
+                            onFailed = {
+                                hasLoadedAd = false
                                 needsReload = true
+                            },
+                            onBindView = { adView ->
+                                lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
+                                adViewRef = adView
                             }
-                            adViewRef = this
-                        }
+                        )
                     },
                     onRelease = { view ->
-                        view.destroy()
+                        (view as? AdView)?.destroy()
                         if (adViewRef === view) {
                             adViewRef = null
                         }
@@ -625,37 +603,26 @@ fun UpperGameplayBannerDock(
                 AndroidView(
                     modifier = Modifier.wrapContentSize(),
                     factory = { ctx ->
-                        AdMobManager.initialize(ctx)
-                        AdView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            )
-                            setAdSize(AdSize.BANNER)
-                            this.adUnitId = adUnitId
-                            visibility = if (isBannerVisible) View.VISIBLE else View.GONE
-                            adListener = object : AdListener() {
-                                override fun onAdLoaded() {
-                                    hasLoadedAd = true
-                                    needsReload = false
-                                }
-
-                                override fun onAdFailedToLoad(error: LoadAdError) {
-                                    hasLoadedAd = false
-                                    needsReload = true
-                                }
-                            }
-                            lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
-                            try {
-                                loadAd(AdMobManager.buildAdRequest())
-                            } catch (_: Throwable) {
+                        createSafeBannerAdView(
+                            ctx = ctx,
+                            adUnitId = adUnitId,
+                            initialVisibility = if (isBannerVisible) View.VISIBLE else View.GONE,
+                            onLoaded = {
+                                hasLoadedAd = true
+                                needsReload = false
+                            },
+                            onFailed = {
+                                hasLoadedAd = false
                                 needsReload = true
+                            },
+                            onBindView = { adView ->
+                                lastRetryAtMs = android.os.SystemClock.elapsedRealtime()
+                                adViewRef = adView
                             }
-                            adViewRef = this
-                        }
+                        )
                     },
                     onRelease = { view ->
-                        view.destroy()
+                        (view as? AdView)?.destroy()
                         if (adViewRef === view) {
                             adViewRef = null
                         }
@@ -719,4 +686,50 @@ fun UpperGameplayBannerDock(
         }
     }
 }
+
+private fun createSafeBannerAdView(
+    ctx: android.content.Context,
+    adUnitId: String,
+    initialVisibility: Int,
+    onLoaded: () -> Unit,
+    onFailed: () -> Unit,
+    onBindView: (AdView?) -> Unit
+): View {
+    AdMobManager.initialize(ctx)
+    return try {
+        AdView(ctx).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            // Smallest official standard AdMob banner (320x50)
+            setAdSize(AdSize.BANNER)
+            this.adUnitId = adUnitId
+            visibility = initialVisibility
+            adListener = object : AdListener() {
+                override fun onAdLoaded() {
+                    onLoaded()
+                }
+
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    onFailed()
+                }
+            }
+            onBindView(this)
+            try {
+                loadAd(AdMobManager.buildAdRequest())
+            } catch (_: Throwable) {
+                onFailed()
+            }
+        }
+    } catch (_: Throwable) {
+        onBindView(null)
+        onFailed()
+        View(ctx).apply {
+            layoutParams = ViewGroup.LayoutParams(0, 0)
+            visibility = View.GONE
+        }
+    }
+}
+
 
