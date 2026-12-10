@@ -28,8 +28,8 @@
 |---|---|
 | **Direct APK Download** | **[Download `helicopter-war.apk` (Direct APK)](https://github.com/gptgamestudio/hellwar-warzone/releases/download/v1.0.6/helicopter-war.apk)** |
 | **Latest Version** | `v1.0.6` |
-| **APK File** | `helicopter-war.apk` (30.52 MB) |
-| **Release Date** | `2026-12-07` |
+| **APK File** | `helicopter-war.apk` (30.43 MB) |
+| **Release Date** | `2026-12-10` |
 | **Official Website (GitHub Pages)** | [gptgamestudio.github.io/hellwar-warzone](https://gptgamestudio.github.io/hellwar-warzone/) |
 | **Official Website (Firebase)** | [hellwar-warzone.web.app](https://hellwar-warzone.web.app/) |
 | **All Releases** | [View v1.0.6 Release Notes](https://github.com/gptgamestudio/hellwar-warzone/releases/tag/v1.0.6) |
