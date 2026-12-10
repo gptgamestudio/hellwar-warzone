@@ -154,6 +154,31 @@ class WarNetCampaignService private constructor(
         return Result.success(state)
     }
 
+    /**
+     * Synchronizes the pilot's highest score into Cloud Firestore profile and public leaderboard.
+     */
+    suspend fun syncHighScoreAndLeaderboard(
+        highScore: Long,
+        callsign: String = currentCallsign
+    ): Result<GlobalCampaignState> {
+        auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Authentication required before syncing leaderboard."))
+        val resolvedCallsign = callsign.ifBlank { currentCallsign }.take(32)
+        currentCallsign = resolvedCallsign
+
+        val syncRes = repository.syncHighScoreAndLeaderboard(
+            highScore = highScore,
+            callsign = resolvedCallsign
+        )
+        if (syncRes.isFailure) {
+            return Result.failure(syncRes.exceptionOrNull()!!)
+        }
+        profileHighScore = maxOf(profileHighScore, syncRes.getOrDefault(profileHighScore))
+        val state = buildState(isConnected = true)
+        _campaignState.value = state
+        return Result.success(state)
+    }
+
     private fun buildState(isConnected: Boolean, error: String? = null): GlobalCampaignState {
         val uid = auth.currentUser?.uid.orEmpty()
         return GlobalCampaignState(

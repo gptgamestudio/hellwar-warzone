@@ -185,8 +185,45 @@ class FirestoreCampaignRepository(
         }
     }
 
-    suspend fun getTopLeaderboardEntries(limit: Long = 5L): Result<List<LeaderboardRecord>> {
-        val safeLimit = limit.coerceIn(1L, 25L)
+    suspend fun syncHighScoreAndLeaderboard(
+        highScore: Long,
+        callsign: String? = null,
+        targetUserId: String? = null
+    ): Result<Long> {
+        val uid = try {
+            targetUserId ?: requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val safeCallsign = (callsign ?: "VIPER-7").trim()
+            .ifBlank { "VIPER-7" }
+            .take(32)
+            .let { if (it.length < 2) it.padEnd(2, '7') else it }
+        val userRef = db.collection("users").document(uid)
+        return try {
+            val profile = ensureUserProfile(safeCallsign).getOrThrow()
+            val clampedTarget = highScore.coerceIn(0L, 100_000_000L)
+            val effectiveHighScore = maxOf(profile.highScore, clampedTarget)
+            if (effectiveHighScore > profile.highScore) {
+                userRef.update(
+                    mapOf(
+                        "highScore" to effectiveHighScore,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            syncPublicLeaderboardEntry(uid).getOrThrow()
+            Result.success(effectiveHighScore)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, userRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getTopLeaderboardEntries(limit: Long = 100L): Result<List<LeaderboardRecord>> {
+        val safeLimit = limit.coerceIn(1L, 100L)
         return try {
             val snap = db.collection("leaderboard")
                 .orderBy("highScore", Query.Direction.DESCENDING)

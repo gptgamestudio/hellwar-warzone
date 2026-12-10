@@ -748,7 +748,7 @@
       <div class="panel">
         <div class="leaderboard-header-row">
           <div>
-            <h2 id="leaderboard-heading" class="section-title">Top 5 Global Pilots</h2>
+            <h2 id="leaderboard-heading" class="section-title">Top 100 Global Pilots</h2>
             <p class="section-sub" style="margin-bottom:0;">
               Live high scores fetched from Cloud Firestore across Endless Battle sorties.
             </p>
@@ -759,7 +759,7 @@
         </div>
 
         <div id="global-leaderboard-list" class="leaderboard-list" aria-live="polite">
-          <p class="release-status">Loading top 5 global pilots from Cloud Firestore...</p>
+          <p class="release-status">Loading top 100 global pilots from Cloud Firestore...</p>
         </div>
       </div>
     </section>
@@ -1148,7 +1148,7 @@
 
       function loadTopLeaderboard() {
         if (refreshBtn) refreshBtn.disabled = true;
-        renderStatus("Loading top 5 global pilots from Cloud Firestore...");
+        renderStatus("Loading top 100 global pilots from Cloud Firestore...");
 
         fetch(RUN_QUERY_URL, {
           method: "POST",
@@ -1157,7 +1157,7 @@
             structuredQuery: {
               from: [{ collectionId: "leaderboard" }],
               orderBy: [{ field: { fieldPath: "highScore" }, direction: "DESCENDING" }],
-              limit: 5
+              limit: 100
             }
           })
         })
@@ -1184,7 +1184,7 @@
                 };
               })
               .sort(function (a, b) { return b.highScore - a.highScore; })
-              .slice(0, 5);
+              .slice(0, 100);
 
             if (entries.length === 0) {
               renderStatus("No verified pilot scores published yet. Sign in inside Helicopter War and battle in Endless Mode to claim Rank #1!");

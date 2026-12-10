@@ -147,22 +147,36 @@ class WarNetCampaignRuleTest : FirestoreEmulatorTestBase() {
         }
         assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, spoofError?.code)
 
-        // Unauthenticated visitor CAN query Top 5 leaderboard sorted descending
+        // Unauthenticated visitor CAN query Top 100 leaderboard sorted descending
         auth.signOut()
         val topSnap = withTimeout(DEFAULT_TIMEOUT_MS) {
             firestore.collection("leaderboard")
                 .orderBy("highScore", Query.Direction.DESCENDING)
-                .limit(5)
+                .limit(100)
                 .get()
                 .await()
         }
         val records = topSnap.toObjects(LeaderboardRecord::class.java)
         val syncedEntry = records.firstOrNull { it.id == uid }
-        assertTrue("Synced pilot must appear in public Top 5 query", syncedEntry != null)
+        assertTrue("Synced pilot must appear in public Top 100 query", syncedEntry != null)
         assertEquals("HAWK-9", syncedEntry!!.callsign)
         assertEquals(0L, syncedEntry.highScore)
         assertEquals(0L, syncedEntry.totalBarracksDestroyed)
         assertEquals(0L, syncedEntry.hqClearedCount)
+
+        // Authenticated Endless score sync updates both users/{uid}.highScore and leaderboard/{uid}.highScore
+        signInTestUser(email)
+        val updatedScore = withTimeout(DEFAULT_TIMEOUT_MS) {
+            service.syncHighScoreAndLeaderboard(199_630L, "HAWK-9").getOrThrow()
+        }
+        assertEquals(199_630L, updatedScore.highScore)
+
+        val topAfterSync = withTimeout(DEFAULT_TIMEOUT_MS) {
+            service.repository.getTopLeaderboardEntries(100L).getOrThrow()
+        }
+        val ranked = topAfterSync.firstOrNull { it.id == uid }
+        assertTrue("Updated Endless score must be published to leaderboard", ranked != null)
+        assertEquals(199_630L, ranked!!.highScore)
     }
 
     private companion object {

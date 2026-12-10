@@ -421,7 +421,11 @@ object LocalFirebaseRuleEngine {
                 (inDragon in exDragon..(exDragon + 1L)) &&
                 (inAlien in exAlien..(exAlien + 1L))
 
-            if (!isRename && !isCampaign) {
+            val endlessScoreKeys = setOf("highScore", "updatedAt")
+            val isEndlessScoreSync = changedKeys.all { it in endlessScoreKeys } &&
+                (inScore in exScore..100_000_000L)
+
+            if (!isRename && !isCampaign && !isEndlessScoreSync) {
                 throw permissionDenied("Profile update violated allowed keys or monotonic limits on $path")
             }
             return

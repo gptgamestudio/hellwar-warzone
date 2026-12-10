@@ -213,8 +213,8 @@ class GarageUpgradeAndVisualTest {
         composeRule.waitForIdle()
 
         val listNode = composeRule.onNodeWithTag("leaderboard_scroll_list")
-        listNode.performScrollToNode(androidx.compose.ui.test.hasText("GLOBAL TOP 5 PILOTS"))
-        composeRule.onNodeWithText("GLOBAL TOP 5 PILOTS").assertIsDisplayed()
+        listNode.performScrollToNode(androidx.compose.ui.test.hasText("GLOBAL TOP 100 PILOTS"))
+        composeRule.onNodeWithText("GLOBAL TOP 100 PILOTS").assertIsDisplayed()
 
         listNode.performScrollToNode(androidx.compose.ui.test.hasTestTag("leaderboard_rank_row_1"))
         composeRule.onNodeWithTag("leaderboard_rank_row_1").assertIsDisplayed()

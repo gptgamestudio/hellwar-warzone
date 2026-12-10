@@ -94,6 +94,12 @@ service cloud.firestore {
              incoming().alienDestroyedCount <= existing().alienDestroyedCount + 1;
     }
 
+    function isEndlessScoreSyncAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['highScore', 'updatedAt']) &&
+             incoming().highScore >= existing().highScore &&
+             incoming().highScore <= 100000000;
+    }
+
     function isValidDestroyedBarracks(data, userId, docId) {
       return data.userId is string &&
              data.userId == userId &&
@@ -227,7 +233,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       (isProfileRenameAction() || isCampaignProgressAction());
+                       (isProfileRenameAction() || isCampaignProgressAction() || isEndlessScoreSyncAction());
 
       allow delete: if false;
 
@@ -339,7 +345,7 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Sanitized public leaderboard projection: zero PII, owner-only verified sync, public Top 5 read
+    // Sanitized public leaderboard projection: zero PII, owner-only verified sync, public Top 100 read
     match /leaderboard/{entryId} {
       allow get: if isValidId(entryId);
       allow list: if true;

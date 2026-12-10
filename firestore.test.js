@@ -302,6 +302,41 @@ test("Public leaderboard: unauthenticated Top 5 read succeeds while writes, spoo
     })
   );
   await assertFails(aliceDb.collection("leaderboard").doc(ALICE_UID).delete());
+
+  // Verified monotonic Endless highScore sync (without credits) succeeds up to 100,000,000 and updates leaderboard
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      highScore: 199630,
+      updatedAt: nowTimestamp(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      callsign: "ALICE-1",
+      highScore: 199630,
+      totalBarracksDestroyed: 1,
+      hqClearedCount: 0,
+      updatedAt: nowTimestamp(),
+    })
+  );
+  // Trying to decrease highScore or sneak credits into Endless score sync must still fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      highScore: 500,
+      updatedAt: nowTimestamp(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      highScore: 200000,
+      credits: 999999,
+      updatedAt: nowTimestamp(),
+    })
+  );
+  // Public Top 100 query succeeds
+  await assertSucceeds(
+    unauthDb.collection("leaderboard").orderBy("highScore", "desc").limit(100).get()
+  );
 });
 
 test("Stage 1 transitional rules: server-only collections block client writes while allowing owner status reads", async () => {

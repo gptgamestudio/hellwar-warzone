@@ -421,16 +421,53 @@ private fun AuthenticatedGameNavigation(
         (campaignState.credits.toInt() + effectiveHangarState.localBonusCredits - effectiveHangarState.creditsSpent)
             .coerceAtLeast(0)
     }
-    val syncedProfile = remember(displayCallsign, availableCredits, campaignState.highScore, effectiveHangarState) {
+    val syncedProfile = remember(
+        displayCallsign,
+        availableCredits,
+        campaignState.highScore,
+        effectiveEndlessRecord.bestScoreAcrossEmpires,
+        effectiveHangarState
+    ) {
+        val bestOverallHighScore = maxOf(
+            campaignState.highScore,
+            effectiveEndlessRecord.bestScoreAcrossEmpires.toLong()
+        ).coerceIn(0L, 100_000_000L)
         PlayerProfile(
             callsign = displayCallsign,
             credits = availableCredits,
-            highScore = campaignState.highScore.toInt(),
+            highScore = bestOverallHighScore.toInt(),
             selectedHelicopterClass = effectiveHangarState.selectedHelicopterClass,
             selectedSkin = effectiveHangarState.selectedSkin,
             unlockedHelicopters = effectiveHangarState.unlockedHelicopters.toMutableSet(),
             upgradesMap = effectiveHangarState.upgradesByClass.mapValues { (_, up) -> up.copy() }.toMutableMap()
         )
+    }
+
+    var lastSyncedLeaderboardScore by remember(user.uid) { mutableStateOf(-1L) }
+    LaunchedEffect(
+        user.uid,
+        onlineStatus,
+        campaignState.isServerConnected,
+        campaignState.highScore,
+        effectiveEndlessRecord.bestScoreAcrossEmpires,
+        displayCallsign
+    ) {
+        if (onlineStatus !is OnlineStatus.Connected || !campaignState.isServerConnected) {
+            return@LaunchedEffect
+        }
+        val targetScore = maxOf(
+            campaignState.highScore,
+            effectiveEndlessRecord.bestScoreAcrossEmpires.toLong()
+        ).coerceIn(0L, 100_000_000L)
+        if (targetScore > campaignState.highScore || lastSyncedLeaderboardScore != targetScore) {
+            val res = campaignService.syncHighScoreAndLeaderboard(
+                highScore = targetScore,
+                callsign = displayCallsign
+            )
+            if (res.isSuccess) {
+                lastSyncedLeaderboardScore = targetScore
+            }
+        }
     }
 
     val refreshProgression: () -> Unit = {
@@ -722,8 +759,19 @@ private fun AuthenticatedGameNavigation(
                             cycleKills = empireProgress.cycleKills,
                             bossesDefeated = empireProgress.bossesDefeated
                         )
-                        if (res.isSuccess && !sid.startsWith("local_") && !cloudUiState.isLocalFallbackActive) {
-                            campaignService.syncFromCloud(displayCallsign)
+                        if (res.isSuccess) {
+                            if (!sid.startsWith("local_") && !cloudUiState.isLocalFallbackActive) {
+                                campaignService.syncFromCloud(displayCallsign)
+                            }
+                            val latestScore = maxOf(
+                                campaignState.highScore,
+                                effectiveEndlessRecord.bestScoreAcrossEmpires.toLong(),
+                                (res.getOrNull()?.bestSurvivalScore ?: 0).toLong()
+                            )
+                            campaignService.syncHighScoreAndLeaderboard(
+                                highScore = latestScore,
+                                callsign = displayCallsign
+                            )
                         }
                         res
                     },

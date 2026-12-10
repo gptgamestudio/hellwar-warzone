@@ -75,6 +75,8 @@ import com.example.ui.theme.GunmetalBlack
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.MilitaryGold
 import com.example.ui.theme.ThreatRed
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -110,10 +112,25 @@ fun LeaderboardScreen(
         isLoadingLeaderboard = true
         leaderboardError = null
         val fetcher: suspend () -> Result<List<LeaderboardRecord>> = onFetchTopLeaderboard
-            ?: { FirestoreCampaignRepository(context.applicationContext).getTopLeaderboardEntries(5L) }
+            ?: {
+                val repo = FirestoreCampaignRepository(context.applicationContext)
+                if (Firebase.auth.currentUser != null) {
+                    val bestLocalScore = maxOf(
+                        campaignState.highScore,
+                        endlessRecord.bestScoreAcrossEmpires.toLong()
+                    )
+                    runCatching {
+                        repo.syncHighScoreAndLeaderboard(
+                            highScore = bestLocalScore,
+                            callsign = profile.callsign
+                        )
+                    }
+                }
+                repo.getTopLeaderboardEntries(100L)
+            }
         val result = runCatching { fetcher() }.getOrElse { Result.failure(it) }
         result.onSuccess { list ->
-            topEntries = list.sortedByDescending { it.highScore }.take(5)
+            topEntries = list.sortedByDescending { it.highScore }.take(100)
             leaderboardError = null
         }.onFailure { err ->
             leaderboardError = SafeLog.safeThrowableSummary(err)
@@ -295,7 +312,7 @@ fun LeaderboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "PUBLIC LEADERBOARD: Top 5 rankings expose only callsign & high score (zero PII). Personal saves remain strictly owner-isolated.",
+                                        text = "PUBLIC LEADERBOARD: Top 100 rankings expose only callsign & high score (zero PII). Personal saves remain strictly owner-isolated.",
                                         fontSize = 9.sp,
                                         color = Color(0xFF90A4AE),
                                         fontFamily = FontFamily.Monospace
@@ -317,13 +334,13 @@ fun LeaderboardScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.EmojiEvents,
-                                contentDescription = "Global Top 5 Pilots",
+                                contentDescription = "Global Top 100 Pilots",
                                 tint = MilitaryGold,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "GLOBAL TOP 5 PILOTS",
+                                text = "GLOBAL TOP 100 PILOTS",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MilitaryGold,
@@ -362,7 +379,7 @@ fun LeaderboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "FETCHING TOP 5 GLOBAL PILOTS...",
+                                        text = "FETCHING TOP 100 GLOBAL PILOTS...",
                                         fontSize = 10.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = Color(0xFFCFD8DC)
@@ -451,7 +468,8 @@ fun LeaderboardScreen(
                             GlobalPilotRankCard(
                                 rank = index + 1,
                                 entry = entry,
-                                isCurrentUser = isCurrentUser
+                                isCurrentUser = isCurrentUser,
+                                formatter = formatter
                             )
                         }
                     }
@@ -483,7 +501,8 @@ fun LeaderboardScreen(
 private fun GlobalPilotRankCard(
     rank: Int,
     entry: LeaderboardRecord,
-    isCurrentUser: Boolean
+    isCurrentUser: Boolean,
+    formatter: NumberFormat
 ) {
     val rankAccent = when (rank) {
         1 -> MilitaryGold
@@ -566,7 +585,7 @@ private fun GlobalPilotRankCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "${entry.highScore}",
+                    text = formatter.format(entry.highScore),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
