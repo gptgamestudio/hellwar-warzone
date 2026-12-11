@@ -4,7 +4,16 @@ on:
   push:
     branches: [ main, master ]
     paths:
-      - 'hosting/**'
+      - 'index.html'
+      - 'privacy.html'
+      - '404.html'
+      - 'sitemap.xml'
+      - 'robots.txt'
+      - 'app-ads.txt'
+      - 'release-info.json'
+      - 'assets/site/**'
+      - '.nojekyll'
+      - '.github/scripts/update-sitemap.py'
       - '.github/workflows/deploy-github-pages.yml'
   workflow_run:
     workflows: [ "Build Android APK" ]
@@ -37,21 +46,72 @@ jobs:
       - name: Refresh and validate sitemaps before deploy
         run: python3 .github/scripts/update-sitemap.py --validate
 
-      - name: Verify hosting directory contents
+      - name: Stage and verify GitHub Pages static site
         run: |
-          if [ ! -f hosting/index.html ]; then
-            echo "::error::Missing hosting/index.html; cannot build GitHub Pages artifact."
-            exit 1
+          rm -rf _site
+          mkdir -p _site
+          for required in index.html privacy.html sitemap.xml robots.txt; do
+            if [ ! -f "$required" ]; then
+              echo "::error::Missing root $required; cannot build GitHub Pages artifact."
+              exit 1
+            fi
+            cp "$required" "_site/$required"
+          done
+          for optional in .nojekyll 404.html app-ads.txt release-info.json; do
+            if [ -f "$optional" ]; then
+              cp "$optional" "_site/$optional"
+            fi
+          done
+          for verify_file in google*.html; do
+            if [ -f "$verify_file" ]; then
+              cp "$verify_file" "_site/$verify_file"
+            fi
+          done
+          if [ -d assets/site ]; then
+            mkdir -p _site/assets
+            cp -R assets/site _site/assets/site
           fi
-          ls -la hosting
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
 
-      - name: Upload hosting directory artifact
+          site_dir = Path("_site")
+          base = "https://gptgamestudio.github.io/hellwar-warzone/"
+          sitemap_text = (site_dir / "sitemap.xml").read_text(encoding="utf-8")
+          robots_text = (site_dir / "robots.txt").read_text(encoding="utf-8")
+
+          if "hellwar-warzone.web.app" in sitemap_text or "hellwar-warzone.web.app" in robots_text:
+              raise SystemExit("GitHub Pages SEO files must not reference hellwar-warzone.web.app")
+          if f"Sitemap: {base}sitemap.xml" not in robots_text:
+              raise SystemExit(f"robots.txt missing Sitemap: {base}sitemap.xml")
+
+          ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9", "img": "http://www.google.com/schemas/sitemap-image/1.1"}
+          root = ET.fromstring(sitemap_text)
+          locs = [el.text.strip() for el in root.findall("sm:url/sm:loc", ns) if el.text]
+          for expected in (base, f"{base}privacy.html"):
+              if expected not in locs:
+                  raise SystemExit(f"Missing required sitemap URL: {expected}")
+          for loc in locs:
+              if not loc.startswith(base):
+                  raise SystemExit(f"Unexpected non-GitHub Pages <loc>: {loc}")
+          for img_loc_el in root.findall("sm:url/img:image/img:loc", ns):
+              img_loc = (img_loc_el.text or "").strip()
+              if not img_loc.startswith(base):
+                  raise SystemExit(f"Unexpected non-GitHub Pages <image:loc>: {img_loc}")
+              rel = img_loc[len(base):]
+              if not (site_dir / rel).is_file():
+                  raise SystemExit(f"Missing staged image file for {img_loc}: {site_dir / rel}")
+          print(f"Verified _site/sitemap.xml ({len(locs)} URLs) and _site/robots.txt for {base}")
+          PY
+          ls -la _site
+
+      - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
         env:
           NODE_OPTIONS: --disable-warning=DEP0040
         with:
           name: github-pages
-          path: hosting
+          path: _site
 
   deploy:
     needs: build
