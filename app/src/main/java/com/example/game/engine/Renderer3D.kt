@@ -18,6 +18,12 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.example.game.duel.model.DuelConfig
+import com.example.game.duel.model.DuelPilotState
+import com.example.game.duel.model.DuelProjectile
+import com.example.game.duel.model.DuelProjectileKind
+import com.example.game.duel.model.DuelStateSnapshot
+import com.example.game.duel.model.PilotSlot
 import com.example.game.model.EmpireType
 import com.example.game.model.HelicopterClass
 import com.example.ui.theme.MilitaryGold
@@ -2299,5 +2305,605 @@ class Renderer3D(
 
         scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize - bLen, cy + rSize), 3f)
         scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize, cy + rSize - bLen), 3f)
+    }
+
+    /**
+     * Isolated 1v1 Duel Arena Renderer (reuses existing battlefield sky, terrain, and 4 helicopter silhouettes).
+     * Never alters Endless Battle rendering. Overdrive visual glows are intentionally hidden in Phase 2 Duel.
+     */
+    fun renderDuel(
+        scope: DrawScope,
+        snapshot: DuelStateSnapshot,
+        camera: Camera3D,
+        empire: EmpireType,
+        config: DuelConfig = DuelConfig(),
+        localSlot: PilotSlot = PilotSlot.PLAYER_1,
+        width: Float,
+        height: Float
+    ) {
+        if (width <= 0f || height <= 0f) return
+        val localPilot = if (localSlot == PilotSlot.PLAYER_1) snapshot.player1 else snapshot.player2
+        val opponentPilot = if (localSlot == PilotSlot.PLAYER_1) snapshot.player2 else snapshot.player1
+
+        val rawHorizonY = camera.project(Vector3D(camera.x, camera.y + 240f, 0f), width, height)?.screenPos?.y
+            ?: (height * 0.46f)
+        val horizonY = rawHorizonY.coerceIn(height * 0.22f, height * 0.64f)
+
+        scope.clipRect(left = 0f, top = 0f, right = width, bottom = height) {
+            drawAtmosphere(scope, camera, localPilot.pos.z, horizonY, width, height, empire, skyVariation = 0)
+            drawGroundTerrain(scope, camera, horizonY, width, height, empire)
+            drawDuelArenaBounds(scope, camera, config, empire, width, height)
+
+            // Ground shadows under both helicopters
+            if (opponentPilot.isAlive) {
+                drawDuelShadow(scope, camera, opponentPilot, width, height)
+            }
+            if (localPilot.isAlive) {
+                drawDuelShadow(scope, camera, localPilot, width, height)
+            }
+
+            // Depth-sort both helicopters so farther aircraft renders behind nearer aircraft
+            val localDepth = camera.project(localPilot.pos, width, height)?.depth ?: 0f
+            val oppDepth = camera.project(opponentPilot.pos, width, height)?.depth ?: Float.MAX_VALUE
+            if (oppDepth >= localDepth) {
+                if (opponentPilot.isAlive) {
+                    drawDuelHelicopter3D(scope, camera, opponentPilot, isLocalPilot = false, width = width, height = height)
+                }
+                if (localPilot.isAlive) {
+                    drawDuelHelicopter3D(scope, camera, localPilot, isLocalPilot = true, width = width, height = height)
+                }
+            } else {
+                if (localPilot.isAlive) {
+                    drawDuelHelicopter3D(scope, camera, localPilot, isLocalPilot = true, width = width, height = height)
+                }
+                if (opponentPilot.isAlive) {
+                    drawDuelHelicopter3D(scope, camera, opponentPilot, isLocalPilot = false, width = width, height = height)
+                }
+            }
+
+            // Projectiles (Autocannon, Rockets, Guided Missiles)
+            for (proj in snapshot.projectiles) {
+                drawDuelProjectile3D(scope, camera, proj, localPilot.pilotId, width, height)
+            }
+
+            // Particles & explosions
+            for (particle in snapshot.particles) {
+                drawDuelParticle(scope, camera, particle, width, height)
+            }
+
+            // Target-lock reticle on opponent + off-screen directional indicator
+            if (opponentPilot.isAlive) {
+                drawDuelTargetLockReticle(scope, camera, localPilot, opponentPilot, width, height)
+                drawDuelOffscreenIndicator(scope, camera, opponentPilot, width, height)
+            }
+        }
+    }
+
+    private fun drawDuelArenaBounds(
+        scope: DrawScope,
+        camera: Camera3D,
+        config: DuelConfig,
+        empire: EmpireType,
+        width: Float,
+        height: Float
+    ) {
+        val corners = listOf(
+            Vector3D(config.minX, config.minY, 0.1f),
+            Vector3D(config.maxX, config.minY, 0.1f),
+            Vector3D(config.maxX, config.maxY, 0.1f),
+            Vector3D(config.minX, config.maxY, 0.1f)
+        )
+        val borderColor = empire.accentColor.copy(alpha = 0.28f)
+        for (i in corners.indices) {
+            val a = corners[i]
+            val b = corners[(i + 1) % corners.size]
+            val pa = camera.project(a, width, height)
+            val pb = camera.project(b, width, height)
+            if (pa != null && pb != null) {
+                scope.drawLine(
+                    color = borderColor,
+                    start = pa.screenPos,
+                    end = pb.screenPos,
+                    strokeWidth = 2.2f,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+
+    private fun drawDuelShadow(
+        scope: DrawScope,
+        camera: Camera3D,
+        pilot: DuelPilotState,
+        width: Float,
+        height: Float
+    ) {
+        val alt = pilot.pos.z.coerceAtLeast(1f)
+        val shadowSpread = (1f + (alt - 9.5f) * 0.03f).coerceIn(0.85f, 1.18f)
+        val shadowAlpha = (0.46f - (alt - 9.5f) * 0.025f).coerceIn(0.28f, 0.52f)
+        val shadowPos = Vector3D(
+            pilot.pos.x + 0.16f * alt,
+            pilot.pos.y - 0.11f * alt,
+            0.05f
+        )
+        val proj = camera.project(shadowPos, width, height) ?: return
+        val mScale = playerModelScale(pilot.heloClass)
+        val (baseRx, baseRy) = when (pilot.heloClass) {
+            HelicopterClass.SCOUT -> 1.85f to 1.10f
+            HelicopterClass.HEAVY_GUNSHIP -> 2.15f to 1.26f
+            HelicopterClass.STEALTH -> 1.95f to 1.16f
+            HelicopterClass.ULTIMATE_WAR -> 2.08f to 1.22f
+        }
+        val rx = proj.scale * baseRx * mScale * shadowSpread
+        val ry = proj.scale * baseRy * mScale * shadowSpread
+        scope.drawOval(
+            Color.Black.copy(alpha = shadowAlpha * 0.45f),
+            Offset(proj.screenPos.x - rx * 1.18f, proj.screenPos.y - ry * 1.18f),
+            Size(rx * 2.36f, ry * 2.36f)
+        )
+        scope.drawOval(
+            Color.Black.copy(alpha = shadowAlpha),
+            Offset(proj.screenPos.x - rx, proj.screenPos.y - ry),
+            Size(rx * 2f, ry * 2f)
+        )
+    }
+
+    private fun drawDuelHelicopter3D(
+        scope: DrawScope,
+        camera: Camera3D,
+        pilot: DuelPilotState,
+        isLocalPilot: Boolean,
+        width: Float,
+        height: Float
+    ) {
+        val proj = camera.project(pilot.pos, width, height) ?: return
+        val s = proj.scale
+        val mScale = playerModelScale(pilot.heloClass)
+        val ps = (s / 20f) * mScale
+        val strokeUnit = mScale * (s / 13f).coerceIn(0.45f, 1.25f)
+        val cx = proj.screenPos.x
+        val cy = proj.screenPos.y
+
+        val roll = pilot.rollAngle
+        val pitch = pilot.pitchAngle
+        val cosR = cos(roll)
+        val sinR = sin(roll)
+        val cosP = cos(pitch)
+        val sinP = sin(pitch)
+        val face = pilot.facingSign
+
+        fun trans(lx: Float, ly: Float, lz: Float): Offset {
+            val py = (ly * cosP - lz * sinP) * face
+            val pz = ly * sinP + lz * cosP
+            val rx = (lx * cosR - pz * sinR) * face
+            val rz = lx * sinR + pz * cosR
+            val unitWorldPt = Vector3D(pilot.pos.x + rx, pilot.pos.y + py, pilot.pos.z + rz)
+            val unitProj = camera.project(unitWorldPt, width, height) ?: return Offset(cx, cy)
+            return Offset(
+                x = cx + (unitProj.screenPos.x - cx) * mScale,
+                y = cy + (unitProj.screenPos.y - cy) * mScale
+            )
+        }
+
+        val armorBody = pilot.skin.primaryColor
+        val accentTrim = if (isLocalPilot) pilot.skin.accentColor else lerp(pilot.skin.accentColor, Color(0xFFFF3D00), 0.35f)
+        val armorTopLit = lerp(armorBody, Color.White, 0.24f)
+        val armorShadow = lerp(armorBody, Color.Black, 0.36f)
+        val panelSeam = lerp(armorBody, Color.Black, 0.65f)
+
+        val heloClass = pilot.heloClass
+        val bodyScaleX = when (heloClass) {
+            HelicopterClass.SCOUT -> 0.78f
+            HelicopterClass.HEAVY_GUNSHIP -> 1.24f
+            HelicopterClass.STEALTH -> 1.04f
+            HelicopterClass.ULTIMATE_WAR -> 1.15f
+        }
+        val bodyScaleY = when (heloClass) {
+            HelicopterClass.SCOUT -> 0.90f
+            HelicopterClass.HEAVY_GUNSHIP -> 1.10f
+            HelicopterClass.STEALTH -> 1.02f
+            HelicopterClass.ULTIMATE_WAR -> 1.12f
+        }
+        val wingSpan = when (heloClass) {
+            HelicopterClass.SCOUT -> 2.8f
+            HelicopterClass.HEAVY_GUNSHIP -> 4.9f
+            HelicopterClass.STEALTH -> 3.6f
+            HelicopterClass.ULTIMATE_WAR -> 4.5f
+        }
+
+        // 1. Tail Boom & Empennage
+        val tailEnd = trans(0f, -5.8f * bodyScaleY, 0.5f)
+        val tailFinTop = trans(0f, -6.3f * bodyScaleY, 2.5f)
+        val tailFinBase = trans(0f, -5.0f * bodyScaleY, 0.4f)
+        val tailBody = trans(0f, -1.7f * bodyScaleY, 0.3f)
+
+        val tailBoomWidth = if (heloClass == HelicopterClass.HEAVY_GUNSHIP) 7f else 5f
+        val tailBoomPath = tmpPath.apply {
+            reset()
+            moveTo(tailBody.x - tailBoomWidth * ps, tailBody.y)
+            lineTo(tailEnd.x, tailEnd.y)
+            lineTo(tailBody.x + tailBoomWidth * ps, tailBody.y)
+            close()
+        }
+        scope.drawPath(tailBoomPath, armorShadow, style = Fill)
+        scope.drawPath(tailBoomPath, panelSeam, style = Stroke(width = 1.5f * strokeUnit))
+
+        if (heloClass == HelicopterClass.STEALTH) {
+            val vL = trans(-1.0f, -5.8f, 2.3f)
+            val vR = trans(1.0f, -5.8f, 2.3f)
+            scope.drawLine(armorBody, tailEnd, vL, 4.5f * ps, StrokeCap.Round)
+            scope.drawLine(armorBody, tailEnd, vR, 4.5f * ps, StrokeCap.Round)
+            scope.drawLine(accentTrim, tailFinBase, vL, 1.8f * strokeUnit, StrokeCap.Round)
+            scope.drawLine(accentTrim, tailFinBase, vR, 1.8f * strokeUnit, StrokeCap.Round)
+        } else {
+            val finPath = tmpPath.apply {
+                reset()
+                moveTo(tailFinBase.x, tailFinBase.y)
+                lineTo(tailFinTop.x, tailFinTop.y)
+                lineTo(tailEnd.x, tailEnd.y)
+                close()
+            }
+            scope.drawPath(finPath, armorBody, style = Fill)
+            scope.drawPath(finPath, panelSeam, style = Stroke(width = 1.5f * strokeUnit))
+        }
+
+        val stabSpan = if (heloClass == HelicopterClass.SCOUT) 1.3f else 2.0f
+        val stabL = trans(-stabSpan, -4.8f * bodyScaleY, 0.4f)
+        val stabR = trans(stabSpan, -4.8f * bodyScaleY, 0.4f)
+        scope.drawLine(armorTopLit, stabL, stabR, 5f * ps, StrokeCap.Round)
+        scope.drawLine(accentTrim.copy(alpha = 0.75f), stabL, stabR, 1.8f * ps, StrokeCap.Round)
+
+        val tailRotorHub = trans(0.35f, -5.9f * bodyScaleY, 1.7f)
+        val trAngle = pilot.tailRotorAngle
+        val trRadius = 21f * ps
+        if (heloClass == HelicopterClass.STEALTH) {
+            scope.drawCircle(armorShadow, trRadius * 0.9f, tailRotorHub, style = Stroke(4.5f * strokeUnit))
+            scope.drawCircle(accentTrim.copy(alpha = 0.45f), trRadius * 0.65f, tailRotorHub)
+        } else {
+            scope.drawCircle(Color(0x33B0BEC5), trRadius, tailRotorHub)
+            val tr1 = Offset(tailRotorHub.x + cos(trAngle) * trRadius, tailRotorHub.y + sin(trAngle) * trRadius)
+            val tr2 = Offset(tailRotorHub.x - cos(trAngle) * trRadius, tailRotorHub.y - sin(trAngle) * trRadius)
+            scope.drawLine(Color(0xFFE2E8F0), tr1, tr2, 2.5f * strokeUnit, StrokeCap.Round)
+            scope.drawCircle(panelSeam, 3f * ps, tailRotorHub)
+        }
+
+        // 2. Wings & Ordnance Pylons
+        val wingRoot = trans(0f, 0.2f, 0.1f)
+        val leftWingTip = trans(-wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.1f, -0.1f)
+        val rightWingTip = trans(wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.1f, -0.1f)
+
+        val wingThickness = when (heloClass) {
+            HelicopterClass.SCOUT -> 5.5f
+            HelicopterClass.HEAVY_GUNSHIP -> 10.5f
+            else -> 8f
+        }
+        scope.drawLine(armorBody, wingRoot, leftWingTip, wingThickness * ps, StrokeCap.Round)
+        scope.drawLine(armorBody, wingRoot, rightWingTip, wingThickness * ps, StrokeCap.Round)
+        scope.drawLine(accentTrim, wingRoot, leftWingTip, 2.4f * ps, StrokeCap.Round)
+        scope.drawLine(accentTrim, wingRoot, rightWingTip, 2.4f * ps, StrokeCap.Round)
+
+        if (heloClass != HelicopterClass.STEALTH) {
+            val podScale = if (heloClass == HelicopterClass.HEAVY_GUNSHIP) 1.35f else 0.95f
+            val podW = 10f * podScale * ps
+            val podH = 22f * podScale * ps
+            val podPosL = trans(-wingSpan * 0.65f, 0.3f, -0.2f)
+            val podPosR = trans(wingSpan * 0.65f, 0.3f, -0.2f)
+            val podBodyColor = lerp(armorShadow, Color(0xFF1F262B), 0.5f)
+            scope.drawRoundRect(podBodyColor, Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit))
+            scope.drawRoundRect(podBodyColor, Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit))
+            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosL.x - podW / 2, podPosL.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit), style = Stroke(1.2f * strokeUnit))
+            scope.drawRoundRect(accentTrim.copy(alpha = 0.7f), Offset(podPosR.x - podW / 2, podPosR.y - podH / 2), Size(podW, podH), androidx.compose.ui.geometry.CornerRadius(3f * strokeUnit), style = Stroke(1.2f * strokeUnit))
+        }
+
+        val misPosL = trans(-wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.4f, -0.3f)
+        val misPosR = trans(wingSpan, if (heloClass == HelicopterClass.ULTIMATE_WAR) 0.9f else 0.4f, -0.3f)
+        val wingTipColor = if (heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else Color(0xFF424D42)
+        scope.drawLine(wingTipColor, Offset(misPosL.x, misPosL.y - 12f * ps), Offset(misPosL.x, misPosL.y + 12f * ps), 3.8f * strokeUnit, StrokeCap.Round)
+        scope.drawLine(wingTipColor, Offset(misPosR.x, misPosR.y - 12f * ps), Offset(misPosR.x, misPosR.y + 12f * ps), 3.8f * strokeUnit, StrokeCap.Round)
+
+        // 3. Main Fuselage
+        val nosePt = trans(0f, 4.8f * bodyScaleY, -0.2f)
+        val noseSideL = trans(-1.45f * bodyScaleX, 3.0f * bodyScaleY, 0f)
+        val noseSideR = trans(1.45f * bodyScaleX, 3.0f * bodyScaleY, 0f)
+        val sponsonL = trans(-2.35f * bodyScaleX, 0.4f * bodyScaleY, 0.2f)
+        val sponsonR = trans(2.35f * bodyScaleX, 0.4f * bodyScaleY, 0.2f)
+        val bodyRearL = trans(-1.75f * bodyScaleX, -1.8f * bodyScaleY, 0.3f)
+        val bodyRearR = trans(1.75f * bodyScaleX, -1.8f * bodyScaleY, 0.3f)
+        val bodyTail = trans(0f, -2.6f * bodyScaleY, 0.3f)
+
+        val fusePath = tmpPath.apply {
+            reset()
+            moveTo(nosePt.x, nosePt.y)
+            lineTo(noseSideR.x, noseSideR.y)
+            lineTo(sponsonR.x, sponsonR.y)
+            lineTo(bodyRearR.x, bodyRearR.y)
+            lineTo(bodyTail.x, bodyTail.y)
+            lineTo(bodyRearL.x, bodyRearL.y)
+            lineTo(sponsonL.x, sponsonL.y)
+            lineTo(noseSideL.x, noseSideL.y)
+            close()
+        }
+        scope.drawPath(fusePath, armorBody, style = Fill)
+        scope.drawPath(
+            fusePath,
+            if (heloClass == HelicopterClass.STEALTH || heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else panelSeam,
+            style = Stroke(width = 2.2f * strokeUnit)
+        )
+        scope.drawLine(armorTopLit, nosePt, bodyTail, 4.2f * ps, StrokeCap.Round)
+        scope.drawLine(lerp(armorTopLit, Color.White, 0.38f).copy(alpha = 0.78f), nosePt, noseSideL, 2.2f * ps, StrokeCap.Round)
+        scope.drawLine(accentTrim.copy(alpha = 0.85f), noseSideL, sponsonL, 2.0f * ps, StrokeCap.Round)
+        scope.drawLine(accentTrim.copy(alpha = 0.85f), noseSideR, sponsonR, 2.0f * ps, StrokeCap.Round)
+
+        // Engine Exhaust Fairings
+        val engL = trans(-1.35f * bodyScaleX, -0.8f * bodyScaleY, 0.8f)
+        val engR = trans(1.35f * bodyScaleX, -0.8f * bodyScaleY, 0.8f)
+        scope.drawOval(armorShadow, Offset(engL.x - 5f * ps, engL.y - 7f * ps), Size(10f * ps, 14f * ps))
+        scope.drawOval(armorShadow, Offset(engR.x - 5f * ps, engR.y - 7f * ps), Size(10f * ps, 14f * ps))
+
+        // 4. Cockpit Canopy
+        val canopyNose = trans(0f, 3.8f * bodyScaleY, 0.5f)
+        val canopyGunnerL = trans(-0.85f * bodyScaleX, 2.5f * bodyScaleY, 0.7f)
+        val canopyGunnerR = trans(0.85f * bodyScaleX, 2.5f * bodyScaleY, 0.7f)
+        val canopyPilotL = trans(-0.95f * bodyScaleX, 0.9f * bodyScaleY, 0.9f)
+        val canopyPilotR = trans(0.95f * bodyScaleX, 0.9f * bodyScaleY, 0.9f)
+        val canopyAft = trans(0f, 0.2f, 0.8f)
+
+        val canopyPath = tmpPath.apply {
+            reset()
+            moveTo(canopyNose.x, canopyNose.y)
+            lineTo(canopyGunnerR.x, canopyGunnerR.y)
+            lineTo(canopyPilotR.x, canopyPilotR.y)
+            lineTo(canopyAft.x, canopyAft.y)
+            lineTo(canopyPilotL.x, canopyPilotL.y)
+            lineTo(canopyGunnerL.x, canopyGunnerL.y)
+            close()
+        }
+        val canopyGlass = if (heloClass == HelicopterClass.ULTIMATE_WAR) Color(0xFF0A2E3D) else Color(0xFF141D26)
+        scope.drawPath(canopyPath, canopyGlass, style = Fill)
+        scope.drawPath(canopyPath, accentTrim.copy(alpha = 0.65f), style = Stroke(width = 2.0f * strokeUnit))
+        scope.drawLine(Color.White.copy(alpha = 0.45f), canopyNose, canopyPilotR, 1.5f * strokeUnit)
+
+        // 5. Chin-Mounted Autocannon Turret
+        val turretGimbal = trans(0f, 4.4f * bodyScaleY, -0.6f)
+        val barrelEnd = trans(0f, 5.8f * bodyScaleY, -0.7f)
+        scope.drawCircle(panelSeam, 6f * ps, turretGimbal)
+        scope.drawLine(Color(0xFF111411), turretGimbal, barrelEnd, 4.5f * ps, StrokeCap.Square)
+        scope.drawCircle(if (heloClass == HelicopterClass.ULTIMATE_WAR) accentTrim else Color(0xFF2A342A), 3f * ps, barrelEnd)
+
+        if (pilot.muzzleFlashTimer > 0f) {
+            scope.drawCircle(if (isLocalPilot) Color(0xFFFFB300) else Color(0xFFFF5252), 16f * ps, barrelEnd)
+            scope.drawCircle(Color.White, 7f * ps, barrelEnd)
+        }
+
+        // 6. Main Rotor Assembly
+        val mastHub = trans(0f, 0.4f, 1.6f)
+        val rotorR = when (heloClass) {
+            HelicopterClass.SCOUT -> 72f * ps
+            HelicopterClass.HEAVY_GUNSHIP -> 96f * ps
+            HelicopterClass.STEALTH -> 84f * ps
+            HelicopterClass.ULTIMATE_WAR -> 92f * ps
+        }
+        scope.drawCircle(panelSeam, 7f * ps, mastHub)
+        scope.drawCircle(accentTrim.copy(alpha = 0.8f), 4f * ps, mastHub)
+        scope.drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0x44B0BEC5), Color(0x18B0BEC5), Color.Transparent),
+                center = mastHub,
+                radius = rotorR
+            ),
+            radius = rotorR,
+            center = mastHub
+        )
+
+        val bladeCount = when (heloClass) {
+            HelicopterClass.SCOUT -> 3
+            HelicopterClass.STEALTH -> 5
+            else -> 4
+        }
+        val angle = pilot.mainRotorAngle
+        for (i in 0 until bladeCount) {
+            val bladeAngle = angle + (i * (kotlin.math.PI.toFloat() * 2f) / bladeCount)
+            val bladeEnd = Offset(
+                mastHub.x + cos(bladeAngle) * rotorR * cosR,
+                mastHub.y + sin(bladeAngle) * rotorR * 0.72f
+            )
+            scope.drawLine(Color(0xFF212529), mastHub, bladeEnd, 4.0f * strokeUnit, StrokeCap.Round)
+            val tipPos = Offset(
+                mastHub.x + cos(bladeAngle) * (rotorR * 0.88f) * cosR,
+                mastHub.y + sin(bladeAngle) * (rotorR * 0.88f) * 0.72f
+            )
+            scope.drawLine(accentTrim, tipPos, bladeEnd, 4.2f * strokeUnit, StrokeCap.Round)
+        }
+        if (heloClass == HelicopterClass.ULTIMATE_WAR) {
+            val upperHub = trans(0f, 0.4f, 2.0f)
+            for (i in 0 until 4) {
+                val contraAngle = -angle * 1.15f + (i * kotlin.math.PI.toFloat() / 2f)
+                val contraEnd = Offset(
+                    upperHub.x + cos(contraAngle) * rotorR * 0.78f * cosR,
+                    upperHub.y + sin(contraAngle) * rotorR * 0.56f
+                )
+                scope.drawLine(Color(0xFF37474F), upperHub, contraEnd, 3.0f * strokeUnit, StrokeCap.Round)
+            }
+        }
+
+        // 7. Countermeasure Flare Pulse & Hit Flash (Overdrive glow omitted in Phase 2 Duel)
+        if (pilot.flareActiveTimer > 0f) {
+            val flareR = 76f * ps
+            scope.drawCircle(
+                Color(0x6600E5FF),
+                flareR,
+                Offset(cx, cy),
+                style = Stroke(4f * strokeUnit)
+            )
+            scope.drawCircle(
+                Color(0x28FFD600),
+                flareR * 0.8f,
+                Offset(cx, cy)
+            )
+        }
+        if (pilot.hitFlashTimer > 0f) {
+            scope.drawCircle(
+                Color(0x66FF1744),
+                56f * ps,
+                Offset(cx, cy),
+                style = Stroke(3.5f * strokeUnit)
+            )
+        }
+
+        // 8. World-Space Opponent Shield/Health Indicator
+        if (!isLocalPilot) {
+            val zoomFactor = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
+            val barW = (62f * (s / 20f) * mScale * 0.42f).coerceIn(36f, 110f)
+            val barH = (5.5f * zoomFactor).coerceIn(3.5f, 8f)
+            val barY = (cy - 44f * ps).coerceAtLeast(8f)
+            val hpPct = (pilot.health / pilot.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val armorPct = if (pilot.maxArmor > 0f) (pilot.armor / pilot.maxArmor).coerceIn(0f, 1f) else 0f
+            val shieldPct = if (pilot.maxShield > 0f) (pilot.shield / pilot.maxShield).coerceIn(0f, 1f) else 0f
+
+            scope.drawRect(Color(0xDD000000), Offset(cx - barW / 2 - 1.5f, barY - 1.5f), Size(barW + 3f, barH + 3f))
+            scope.drawRect(Color(0xFF1E293B), Offset(cx - barW / 2, barY), Size(barW, barH))
+            scope.drawRect(Color(0xFFFF1744), Offset(cx - barW / 2, barY), Size(barW * hpPct, barH))
+            if (armorPct > 0f) {
+                scope.drawRect(Color(0xFFFFB300), Offset(cx - barW / 2, barY - 3f), Size(barW * armorPct, 2.2f))
+            }
+            if (shieldPct > 0f) {
+                scope.drawRect(Color(0xFF00E5FF), Offset(cx - barW / 2, barY - 6f), Size(barW * shieldPct, 2.2f))
+            }
+        }
+    }
+
+    private fun drawDuelProjectile3D(
+        scope: DrawScope,
+        camera: Camera3D,
+        projItem: DuelProjectile,
+        localPilotId: String,
+        width: Float,
+        height: Float
+    ) {
+        val proj = camera.project(projItem.pos, width, height) ?: return
+        val s = proj.scale
+        val unitScale = s / 20f
+        val cx = proj.screenPos.x
+        val cy = proj.screenPos.y
+        val isLocal = projItem.ownerId == localPilotId
+
+        when (projItem.kind) {
+            DuelProjectileKind.AUTOCANNON,
+            DuelProjectileKind.PLASMA_OVERDRIVE -> {
+                val tracerLen = 17f * unitScale
+                val mainColor = if (isLocal) Color(0xFF00E5FF) else Color(0xFFFF1744)
+                val glowColor = if (isLocal) Color(0x5500E5FF) else Color(0x55FF1744)
+                val coreColor = if (isLocal) Color(0xFFE0F7FA) else Color(0xFFFFCDD2)
+                val thickness = (4.2f * unitScale.coerceIn(0.45f, 2.2f)).coerceAtLeast(1.8f)
+                val start = Offset(cx, cy - tracerLen * 0.5f)
+                val end = Offset(cx, cy + tracerLen * 0.5f)
+                scope.drawLine(glowColor, start, end, thickness * 2.2f, StrokeCap.Round)
+                scope.drawLine(mainColor, start, end, thickness, StrokeCap.Round)
+                scope.drawLine(coreColor, Offset(cx, cy - tracerLen * 0.28f), Offset(cx, cy + tracerLen * 0.28f), (thickness * 0.48f).coerceAtLeast(1.4f), StrokeCap.Round)
+            }
+            DuelProjectileKind.MRL_ROCKET -> {
+                val bodyColor = if (isLocal) Color(0xFFFFD600) else Color(0xFFFF1744)
+                val glowColor = if (isLocal) Color(0x55FFD600) else Color(0x55FF1744)
+                val coreColor = if (isLocal) Color(0xFFFFF59D) else Color(0xFFFFCDD2)
+                val velDir = projItem.velocity.normalized()
+                val aheadProj = camera.project(
+                    Vector3D(projItem.pos.x + velDir.x * 2f, projItem.pos.y + velDir.y * 2f, projItem.pos.z + velDir.z * 2f),
+                    width,
+                    height
+                )
+                val angleDeg = if (aheadProj != null) {
+                    val dx = aheadProj.screenPos.x - cx
+                    val dy = aheadProj.screenPos.y - cy
+                    (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f)
+                } else {
+                    if (isLocal) 0f else 180f
+                }
+                val rw = 4.2f * unitScale
+                val rh = 11.5f * unitScale
+                scope.withTransform({ rotate(degrees = angleDeg, pivot = Offset(cx, cy)) }) {
+                    scope.drawCircle(glowColor, rw * 2.1f, Offset(cx, cy))
+                    scope.drawRoundRect(bodyColor, Offset(cx - rw / 2, cy - rh / 2), Size(rw, rh), androidx.compose.ui.geometry.CornerRadius(2f * unitScale))
+                    scope.drawRoundRect(coreColor, Offset(cx - rw * 0.25f, cy - rh * 0.42f), Size(rw * 0.5f, rh * 0.72f), androidx.compose.ui.geometry.CornerRadius(1f * unitScale))
+                }
+            }
+            DuelProjectileKind.GUIDED_MISSILE -> {
+                val bodyColor = if (isLocal) Color(0xFFFFD600) else Color(0xFFFF1744)
+                val glowColor = if (isLocal) Color(0x55FFD600) else Color(0x55FF1744)
+                val coreColor = if (isLocal) Color(0xFFFFFDE7) else Color(0xFFFFCDD2)
+                val mw = 5.0f * unitScale
+                val mh = 15f * unitScale
+                scope.drawCircle(glowColor, mw * 2.2f, Offset(cx, cy))
+                scope.drawRoundRect(bodyColor, Offset(cx - mw / 2, cy - mh / 2), Size(mw, mh), androidx.compose.ui.geometry.CornerRadius(2.5f * unitScale))
+                scope.drawCircle(coreColor, mw * 0.75f, Offset(cx, cy))
+            }
+        }
+    }
+
+    private fun drawDuelParticle(
+        scope: DrawScope,
+        camera: Camera3D,
+        particle: com.example.game.duel.model.DuelParticle,
+        width: Float,
+        height: Float
+    ) {
+        val proj = camera.project(particle.pos, width, height) ?: return
+        val lifePct = (particle.life / particle.maxLife.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+        val radius = particle.radius * (proj.scale / 20f) * (0.4f + lifePct * 0.6f)
+        scope.drawCircle(particle.color.copy(alpha = lifePct), radius.coerceAtLeast(1f), proj.screenPos)
+    }
+
+    private fun drawDuelTargetLockReticle(
+        scope: DrawScope,
+        camera: Camera3D,
+        localPilot: DuelPilotState,
+        opponentPilot: DuelPilotState,
+        width: Float,
+        height: Float
+    ) {
+        if (localPilot.lockedTargetId != opponentPilot.pilotId || localPilot.lockProgress <= 0.05f) return
+        val proj = camera.project(opponentPilot.pos, width, height) ?: return
+        val s = proj.scale
+        val cx = proj.screenPos.x
+        val cy = proj.screenPos.y
+        val mScale = playerModelScale(opponentPilot.heloClass)
+        val rSize = 24f * (s / 20f) * mScale
+        val bLen = 7f * (s / 20f) * mScale
+
+        val lockColor = if (localPilot.lockProgress >= 0.85f) Color(0xFFFF1744) else Color(0xFFFF9100)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize + bLen, cy - rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy - rSize), Offset(cx - rSize, cy - rSize + bLen), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize - bLen, cy - rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy - rSize), Offset(cx + rSize, cy - rSize + bLen), 3f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize + bLen, cy + rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx - rSize, cy + rSize), Offset(cx - rSize, cy + rSize - bLen), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize - bLen, cy + rSize), 3f)
+        scope.drawLine(lockColor, Offset(cx + rSize, cy + rSize), Offset(cx + rSize, cy + rSize - bLen), 3f)
+    }
+
+    private fun drawDuelOffscreenIndicator(
+        scope: DrawScope,
+        camera: Camera3D,
+        opponentPilot: DuelPilotState,
+        width: Float,
+        height: Float
+    ) {
+        val proj = camera.project(opponentPilot.pos, width, height)
+        val margin = 36f
+        val isOnScreen = proj != null &&
+            proj.screenPos.x in margin..(width - margin) &&
+            proj.screenPos.y in margin..(height - margin)
+        if (isOnScreen) return
+
+        val relX = opponentPilot.pos.x - camera.x
+        val relY = opponentPilot.pos.y - camera.y
+        val dirX = relX
+        val dirY = -relY
+        val len = kotlin.math.sqrt(dirX * dirX + dirY * dirY).coerceAtLeast(0.001f)
+        val nx = dirX / len
+        val ny = dirY / len
+        val cx = (width * 0.5f + nx * (width * 0.42f)).coerceIn(margin, width - margin)
+        val cy = (height * 0.5f + ny * (height * 0.36f)).coerceIn(margin + 36f, height - margin)
+        scope.drawCircle(Color(0xDDFF1744), 10f, Offset(cx, cy))
+        scope.drawCircle(Color.White, 10f, Offset(cx, cy), style = Stroke(2f))
     }
 }

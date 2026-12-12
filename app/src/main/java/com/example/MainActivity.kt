@@ -40,8 +40,13 @@ import com.example.game.ads.RewardedAdBackendGateway
 import com.example.game.ads.RewardedAdDisplayGateway
 import com.example.game.ads.RewardedAdFlowCoordinator
 import com.example.game.ads.findActivity
+import com.example.game.duel.ai.DuelAiDifficulty
+import com.example.game.duel.model.DuelStatBalanceMode
+import com.example.game.duel.ui.DuelPlayScreen
+import com.example.game.duel.ui.DuelSetupScreen
 import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
+import com.example.game.model.HelicopterClass
 import com.example.game.model.PlayerProfile
 import com.example.game.network.ActiveFlightSession
 import com.example.game.network.AdContinueQuota
@@ -77,6 +82,8 @@ enum class GameScreen {
     MAIN_MENU,
     ENDLESS_SELECT,
     GAMEPLAY,
+    DUEL_AI_SETUP,
+    DUEL_GAMEPLAY,
     GARAGE,
     LEADERBOARD,
     SETTINGS
@@ -335,6 +342,11 @@ private fun AuthenticatedGameNavigation(
     var activeEndlessResumeCheckpoint by remember(user.uid) { mutableStateOf<EndlessCheckpoint?>(null) }
     var localEndlessRecord by remember(user.uid) { mutableStateOf(progressionManager.loadEndlessRecord(user.uid)) }
     var sortieSessionId by rememberSaveable(user.uid) { mutableIntStateOf(0) }
+    var duelAiClass by rememberSaveable(user.uid) { mutableStateOf(HelicopterClass.STEALTH) }
+    var duelAiDifficulty by rememberSaveable(user.uid) { mutableStateOf(DuelAiDifficulty.VETERAN) }
+    var duelBalanceMode by rememberSaveable(user.uid) { mutableStateOf(DuelStatBalanceMode.HANGAR_SCALED) }
+    var duelArenaEmpire by rememberSaveable(user.uid) { mutableStateOf(initialStickyEmpire) }
+    var duelSessionId by rememberSaveable(user.uid) { mutableIntStateOf(0) }
     var localHangarCache by remember(user.uid) { mutableStateOf(hangarPersistence.loadState(user.uid)) }
     var adFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var pendingReconnectSession by remember(user.uid) {
@@ -344,7 +356,9 @@ private fun AuthenticatedGameNavigation(
     }
 
     LaunchedEffect(currentScreen) {
-        onScreenOrientationChange(currentScreen == GameScreen.GAMEPLAY)
+        onScreenOrientationChange(
+            currentScreen == GameScreen.GAMEPLAY || currentScreen == GameScreen.DUEL_GAMEPLAY
+        )
     }
 
     val effectiveEndlessRecord = remember(localEndlessRecord, cloudUiState.endlessStats) {
@@ -650,6 +664,10 @@ private fun AuthenticatedGameNavigation(
                     savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
                     currentScreen = GameScreen.ENDLESS_SELECT
                 },
+                onDuelVsAi = {
+                    duelArenaEmpire = selectedEmpire
+                    currentScreen = GameScreen.DUEL_AI_SETUP
+                },
                 onGarage = {
                     garageInitialTab = 0
                     currentScreen = GameScreen.GARAGE
@@ -799,6 +817,42 @@ private fun AuthenticatedGameNavigation(
                             )
                         )
                     },
+                    modifier = modifier
+                )
+            }
+        }
+
+        GameScreen.DUEL_AI_SETUP -> {
+            BackHandler { currentScreen = GameScreen.MAIN_MENU }
+            DuelSetupScreen(
+                profile = syncedProfile,
+                selectedAiClass = duelAiClass,
+                onSelectAiClass = { duelAiClass = it },
+                selectedDifficulty = duelAiDifficulty,
+                onSelectDifficulty = { duelAiDifficulty = it },
+                selectedBalanceMode = duelBalanceMode,
+                onSelectBalanceMode = { duelBalanceMode = it },
+                selectedArena = duelArenaEmpire,
+                onSelectArena = { duelArenaEmpire = it },
+                onLaunchDuel = {
+                    duelSessionId++
+                    currentScreen = GameScreen.DUEL_GAMEPLAY
+                },
+                onBack = { currentScreen = GameScreen.MAIN_MENU },
+                modifier = modifier
+            )
+        }
+
+        GameScreen.DUEL_GAMEPLAY -> {
+            key(duelSessionId, duelAiClass, duelAiDifficulty, duelBalanceMode, duelArenaEmpire) {
+                DuelPlayScreen(
+                    profile = syncedProfile,
+                    aiClass = duelAiClass,
+                    aiDifficulty = duelAiDifficulty,
+                    balanceMode = duelBalanceMode,
+                    selectedArena = duelArenaEmpire,
+                    onChangeSetup = { currentScreen = GameScreen.DUEL_AI_SETUP },
+                    onReturnToMenu = { currentScreen = GameScreen.MAIN_MENU },
                     modifier = modifier
                 )
             }

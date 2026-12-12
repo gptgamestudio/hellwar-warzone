@@ -1,0 +1,360 @@
+package com.example.duel
+
+import com.example.game.duel.ai.DuelAiController
+import com.example.game.duel.ai.DuelAiDifficulty
+import com.example.game.duel.ai.DuelAiPosture
+import com.example.game.duel.engine.DuelEngine
+import com.example.game.duel.model.DuelConfig
+import com.example.game.duel.model.DuelInputState
+import com.example.game.duel.model.DuelMatchStatus
+import com.example.game.duel.model.DuelPilotLoadout
+import com.example.game.duel.model.DuelProjectile
+import com.example.game.duel.model.DuelProjectileKind
+import com.example.game.duel.model.DuelStatBalanceMode
+import com.example.game.duel.model.PilotSlot
+import com.example.game.duel.ui.DuelCameraFraming
+import com.example.game.engine.Camera3D
+import com.example.game.engine.Vector3D
+import com.example.game.model.HelicopterClass
+import com.example.game.model.HelicopterUpgrades
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.sin
+
+class DuelAiControllerTest {
+
+    @Test
+    fun `five second countdown locks AI and combat until exact START transition`() {
+        val config = DuelConfig(
+            countdownSec = 5.0f,
+            matchDurationSec = 120f,
+            startingDistance = 84f
+        )
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout(pilotId = "P1", callsign = "HUMAN"),
+            player2Loadout = DuelPilotLoadout(pilotId = "AI_2", callsign = "AI")
+        )
+        val ai = DuelAiController(
+            difficulty = DuelAiDifficulty.ACE,
+            aiSlot = PilotSlot.PLAYER_2
+        )
+
+        val p1Start = engine.player1.pos.copy()
+        val p2Start = engine.player2.pos.copy()
+
+        val aggressivePlayerInput = DuelInputState(
+            moveX = 1f,
+            moveY = 1f,
+            isFiringMg = true,
+            fireRockets = true,
+            fireMissile = true,
+            activateFlare = true,
+            activateOverdrive = false
+        )
+
+        // Steps 1..299 remain inside 5.0s countdown (299 * 1/60 = 4.9833s)
+        repeat(299) { step ->
+            val aiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+            assertEquals("AI must return zero input during countdown step $step", DuelInputState(), aiInput)
+
+            engine.stepFixed(p1Input = aggressivePlayerInput, p2Input = aiInput)
+            assertEquals(DuelMatchStatus.COUNTDOWN, engine.status)
+            assertEquals(120f, engine.matchTimeRemainingSec, 0.001f)
+            assertTrue("No projectiles may spawn during countdown", engine.projectiles.isEmpty())
+            assertEquals(p1Start.x, engine.player1.pos.x, 0.001f)
+            assertEquals(p1Start.y, engine.player1.pos.y, 0.001f)
+            assertEquals(p2Start.x, engine.player2.pos.x, 0.001f)
+            assertEquals(p2Start.y, engine.player2.pos.y, 0.001f)
+        }
+
+        // Step 300 completes 5.0s and unlocks ACTIVE status for START!
+        val transitionAiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+        assertEquals(DuelInputState(), transitionAiInput)
+        engine.stepFixed(p1Input = aggressivePlayerInput, p2Input = transitionAiInput)
+        assertEquals(DuelMatchStatus.ACTIVE, engine.status)
+        assertEquals(0f, engine.countdownRemainingSec, 0.001f)
+
+        // Step 301 is the first live combat step: AI & timer become active
+        val firstActiveAiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+        assertFalse(firstActiveAiInput.activateOverdrive)
+        assertTrue(
+            "AI must immediately take tactical action once START unlocks",
+            abs(firstActiveAiInput.moveX) > 0.01f ||
+                abs(firstActiveAiInput.moveY) > 0.01f ||
+                firstActiveAiInput.isFiringMg
+        )
+        engine.stepFixed(p1Input = DuelInputState(), p2Input = firstActiveAiInput)
+        assertTrue("Match timer must start counting down after START!", engine.matchTimeRemainingSec < 120f)
+    }
+
+    @Test
+    fun `overdrive plasma remains permanently disabled for AI across all difficulties`() {
+        for (difficulty in DuelAiDifficulty.entries) {
+            val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.HANGAR_SCALED)
+            val engine = DuelEngine(config = config)
+            val ai = DuelAiController(difficulty = difficulty, aiSlot = PilotSlot.PLAYER_2)
+
+            // Force 100% Overdrive charge to verify AI never triggers activateOverdrive
+            engine.player2.overdriveCharge = 100f
+
+            repeat(60) {
+                engine.player2.overdriveCharge = 100f
+                val aiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+                assertFalse(
+                    "Overdrive must remain disabled for $difficulty",
+                    aiInput.activateOverdrive
+                )
+                engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+                assertTrue(
+                    "No Overdrive plasma bolts may be fired in Phase 2",
+                    engine.projectiles.none { it.kind == DuelProjectileKind.PLASMA_OVERDRIVE }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `all four helicopter classes operate tactically within bounded arena`() {
+        val upgrades = HelicopterUpgrades(
+            engineLevel = 3,
+            armorLevel = 3,
+            weaponLevel = 3,
+            defenseLevel = 3,
+            radarLevel = 3
+        )
+        for (heloClass in HelicopterClass.entries) {
+            for (balanceMode in listOf(DuelStatBalanceMode.HANGAR_SCALED, DuelStatBalanceMode.STANDARDIZED)) {
+                val config = DuelConfig(countdownSec = 0f, statBalanceMode = balanceMode)
+                val engine = DuelEngine(
+                    config = config,
+                    player1Loadout = DuelPilotLoadout(
+                        pilotId = "P1",
+                        callsign = "PLAYER",
+                        heloClass = HelicopterClass.SCOUT,
+                        upgrades = upgrades
+                    ),
+                    player2Loadout = DuelPilotLoadout(
+                        pilotId = "AI_2",
+                        callsign = "AI_${heloClass.name}",
+                        heloClass = heloClass,
+                        upgrades = upgrades
+                    )
+                )
+                val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+                val initialPos = engine.player2.pos.copy()
+
+                repeat(240) { step ->
+                    val playerStrafe = sin(step * 0.05f) * 0.85f
+                    val p1Input = DuelInputState(
+                        moveX = playerStrafe,
+                        moveY = 0.25f,
+                        isFiringMg = step % 2 == 0
+                    )
+                    val p2Input = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+                    assertTrue(p2Input.moveX in -1f..1f)
+                    assertTrue(p2Input.moveY in -1f..1f)
+                    assertFalse(p2Input.activateOverdrive)
+
+                    engine.stepFixed(p1Input = p1Input, p2Input = p2Input)
+                    assertTrue(engine.player2.pos.x in config.minX..config.maxX)
+                    assertTrue(engine.player2.pos.y in config.minY..config.maxY)
+                }
+
+                val movedDist = kotlin.math.hypot(
+                    engine.player2.pos.x - initialPos.x,
+                    engine.player2.pos.y - initialPos.y
+                )
+                assertTrue(
+                    "AI flying $heloClass ($balanceMode) must actively maneuver (moved=$movedDist)",
+                    movedDist > 2.0f
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `ai dodges incoming guided missile corridor and triggers countermeasure flares`() {
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(config = config)
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        // Inject an incoming P1 guided missile closing on AI at (0, 42, 9.5) from 18 units away
+        engine.projectiles.add(
+            DuelProjectile(
+                id = "incoming_missile",
+                ownerId = engine.player1.pilotId,
+                targetId = engine.player2.pilotId,
+                kind = DuelProjectileKind.GUIDED_MISSILE,
+                pos = Vector3D(0.1f, 24f, 9.5f),
+                velocity = Vector3D(0f, 48f, 0f),
+                damage = 28f,
+                splashRadius = 4f,
+                life = 3f,
+                homingTurnRate = 6.4f,
+                maxSpeed = 52f
+            )
+        )
+        // Step once without moving AI so the snapshot includes the closing projectile cleanly
+        engine.stepFixed(DuelInputState(), DuelInputState())
+
+        val aiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+        assertTrue("AI should deploy flares against incoming locked missile", aiInput.activateFlare)
+        assertTrue("AI should laterally evade incoming missile corridor", abs(aiInput.moveX) > 0.25f)
+
+        // Execute the AI's flare input and confirm the missile is intercepted
+        engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+        assertTrue("AI flare timer should become active", engine.player2.flareActiveTimer > 0f)
+        assertTrue(
+            "Active flare should intercept close incoming guided missile",
+            engine.projectiles.none { it.id == "incoming_missile" }
+        )
+    }
+
+    @Test
+    fun `ai launches guided missiles on sufficient lock and holds fire when player flares`() {
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(config = config)
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        // Position opponent directly ahead within radar range
+        engine.player1.pos = Vector3D(0f, -8f, 9.5f)
+        engine.player2.pos = Vector3D(0f, 40f, 9.5f)
+        val baseSnapshot = engine.state.value
+
+        // 1. Insufficient target lock progress -> must NOT fire guided missiles
+        val lowLockSnapshot = baseSnapshot.copy(
+            player1 = baseSnapshot.player1.copy(pos = Vector3D(0f, -8f, 9.5f), flareActiveTimer = 0f),
+            player2 = baseSnapshot.player2.copy(
+                pos = Vector3D(0f, 40f, 9.5f),
+                lockedTargetId = baseSnapshot.player1.pilotId,
+                lockProgress = 0.40f
+            )
+        )
+        val lowLockInput = ai.computeInput(lowLockSnapshot, config, DuelEngine.FIXED_DT)
+        assertFalse("AI must not waste missiles before reaching lock threshold", lowLockInput.fireMissile)
+
+        // 2. Sufficient target lock + opponent not flaring -> fires guided missiles
+        ai.reset()
+        val lockedSnapshot = baseSnapshot.copy(
+            player1 = baseSnapshot.player1.copy(pos = Vector3D(0f, -8f, 9.5f), flareActiveTimer = 0f),
+            player2 = baseSnapshot.player2.copy(
+                pos = Vector3D(0f, 40f, 9.5f),
+                lockedTargetId = baseSnapshot.player1.pilotId,
+                lockProgress = 0.85f
+            )
+        )
+        val lockedInput = ai.computeInput(lockedSnapshot, config, DuelEngine.FIXED_DT)
+        assertTrue("AI must launch guided missiles once target lock is established", lockedInput.fireMissile)
+        assertTrue("AI should also engage aligned rockets", lockedInput.fireRockets)
+
+        // 3. Opponent actively flaring -> suppress both missiles and rockets
+        ai.reset()
+        val flaringOpponentSnapshot = baseSnapshot.copy(
+            player1 = baseSnapshot.player1.copy(pos = Vector3D(0f, -8f, 9.5f), flareActiveTimer = 0.9f),
+            player2 = baseSnapshot.player2.copy(
+                pos = Vector3D(0f, 40f, 9.5f),
+                lockedTargetId = baseSnapshot.player1.pilotId,
+                lockProgress = 0.95f
+            )
+        )
+        val suppressInput = ai.computeInput(flaringOpponentSnapshot, config, DuelEngine.FIXED_DT)
+        assertFalse("AI must hold guided missiles while opponent flares are active", suppressInput.fireMissile)
+        assertFalse("AI must hold rocket salvo while opponent flares are active", suppressInput.fireRockets)
+    }
+
+    @Test
+    fun `ai adapts tactical posture between shield recovery kiting and pressure`() {
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(config = config)
+        val baseSnapshot = engine.state.value
+
+        // Depleted AI shield & damaged hull vs healthy opponent -> RECOVER_SHIELDS
+        val kitingAi = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+        val damagedSnapshot = baseSnapshot.copy(
+            player2 = baseSnapshot.player2.copy(
+                shield = baseSnapshot.player2.maxShield * 0.08f,
+                armor = baseSnapshot.player2.maxArmor * 0.45f,
+                health = baseSnapshot.player2.maxHealth * 0.70f
+            )
+        )
+        kitingAi.computeInput(damagedSnapshot, config, DuelEngine.FIXED_DT)
+        assertEquals(DuelAiPosture.RECOVER_SHIELDS, kitingAi.currentPosture)
+
+        // Opponent shields down while AI maintains strong shields -> PRESSURE
+        val pressureAi = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+        val pressureSnapshot = baseSnapshot.copy(
+            player1 = baseSnapshot.player1.copy(shield = 0f),
+            player2 = baseSnapshot.player2.copy(shield = baseSnapshot.player2.maxShield * 0.90f)
+        )
+        pressureAi.computeInput(pressureSnapshot, config, DuelEngine.FIXED_DT)
+        assertEquals(DuelAiPosture.PRESSURE, pressureAi.currentPosture)
+    }
+
+    @Test
+    fun `difficulty presets scale reaction speed lead aiming and flare sensitivity`() {
+        assertTrue(DuelAiDifficulty.ACE.decisionIntervalSec < DuelAiDifficulty.VETERAN.decisionIntervalSec)
+        assertTrue(DuelAiDifficulty.VETERAN.decisionIntervalSec < DuelAiDifficulty.TACTICAL.decisionIntervalSec)
+        assertTrue(DuelAiDifficulty.TACTICAL.decisionIntervalSec < DuelAiDifficulty.ROOKIE.decisionIntervalSec)
+
+        assertTrue(DuelAiDifficulty.ACE.leadPredictionFactor > DuelAiDifficulty.ROOKIE.leadPredictionFactor)
+        assertTrue(DuelAiDifficulty.ACE.flareReactionRadius > DuelAiDifficulty.ROOKIE.flareReactionRadius)
+
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(config = config)
+        val baseSnapshot = engine.state.value
+        val fastLateralPlayer = baseSnapshot.copy(
+            player1 = baseSnapshot.player1.copy(
+                pos = Vector3D(18f, -15f, 9.5f),
+                velocity = Vector3D(18f, 0f, 0f)
+            ),
+            player2 = baseSnapshot.player2.copy(
+                pos = Vector3D(18f, 35f, 9.5f)
+            )
+        )
+
+        val rookieAi = DuelAiController(difficulty = DuelAiDifficulty.ROOKIE, aiSlot = PilotSlot.PLAYER_2)
+        val aceAi = DuelAiController(difficulty = DuelAiDifficulty.ACE, aiSlot = PilotSlot.PLAYER_2)
+
+        val rookieInput = rookieAi.computeInput(fastLateralPlayer, config, DuelEngine.FIXED_DT)
+        val aceInput = aceAi.computeInput(fastLateralPlayer, config, DuelEngine.FIXED_DT)
+
+        assertTrue(
+            "ACE lead prediction should track further ahead in +X than ROOKIE (ace=${aceInput.moveX}, rookie=${rookieInput.moveX})",
+            aceInput.moveX > rookieInput.moveX
+        )
+    }
+
+    @Test
+    fun `dual helicopter camera framing keeps both aircraft visible on landscape viewports`() {
+        val p1Spawn = Vector3D(0f, -42f, 9.5f)
+        val p2Spawn = Vector3D(0f, 42f, 9.5f)
+        val camTarget = DuelCameraFraming.computeCameraTarget(p1Spawn, p2Spawn)
+        val camera = Camera3D(x = camTarget.x, y = camTarget.y, z = camTarget.z)
+
+        val viewports = listOf(
+            1920f to 1080f,
+            2400f to 1080f,
+            800f to 400f
+        )
+
+        for ((width, height) in viewports) {
+            val p1Proj = camera.project(p1Spawn, width, height)
+            val p2Proj = camera.project(p2Spawn, width, height)
+            assertNotNull("Player 1 must be projected in viewport ${width}x$height", p1Proj)
+            assertNotNull("AI Opponent must be projected in viewport ${width}x$height", p2Proj)
+
+            val p1Screen = p1Proj!!.screenPos
+            val p2Screen = p2Proj!!.screenPos
+            assertTrue(p1Screen.x in 0f..width)
+            assertTrue(p1Screen.y in 0f..height)
+            assertTrue(p2Screen.x in 0f..width)
+            assertTrue(p2Screen.y in 0f..height)
+            assertTrue("Opponent must render above player in landscape duel frame", p2Screen.y < p1Screen.y)
+        }
+    }
+}

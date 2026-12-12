@@ -1,0 +1,915 @@
+package com.example.game.duel.engine
+
+import androidx.compose.ui.graphics.Color
+import com.example.game.duel.model.DuelConfig
+import com.example.game.duel.model.DuelInputState
+import com.example.game.duel.model.DuelMatchStatus
+import com.example.game.duel.model.DuelOutcome
+import com.example.game.duel.model.DuelParticle
+import com.example.game.duel.model.DuelPilotLoadout
+import com.example.game.duel.model.DuelPilotState
+import com.example.game.duel.model.DuelProjectile
+import com.example.game.duel.model.DuelProjectileKind
+import com.example.game.duel.model.DuelStateSnapshot
+import com.example.game.duel.model.DuelWinReason
+import com.example.game.duel.model.PilotSlot
+import com.example.game.engine.Vector3D
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/**
+ * Isolated, headless, deterministic 1v1 bounded-arena combat simulation.
+ * Completely independent from Endless Battle's GameEngine, auto-scroll, wave spawning, and 5-heart logic.
+ */
+class DuelEngine(
+    val config: DuelConfig = DuelConfig(),
+    private val player1Loadout: DuelPilotLoadout = DuelPilotLoadout(
+        pilotId = "P1",
+        callsign = "PLAYER 1"
+    ),
+    private val player2Loadout: DuelPilotLoadout = DuelPilotLoadout(
+        pilotId = "P2",
+        callsign = "PLAYER 2"
+    )
+) {
+    lateinit var player1: DuelPilotState
+        private set
+    lateinit var player2: DuelPilotState
+        private set
+
+    val projectiles = mutableListOf<DuelProjectile>()
+    val particles = mutableListOf<DuelParticle>()
+
+    var status: DuelMatchStatus = DuelMatchStatus.COUNTDOWN
+        private set
+    var countdownRemainingSec: Float = 0f
+        private set
+    var matchTimeRemainingSec: Float = config.matchDurationSec
+        private set
+    var elapsedMatchSec: Float = 0f
+        private set
+    var outcome: DuelOutcome = DuelOutcome.None
+        private set
+    var fixedStepCount: Long = 0L
+        private set
+
+    private var rng: Random = Random(config.seed)
+    private var nextProjectileSequence: Long = 0L
+    private var stepAccumulatorSec: Float = 0f
+
+    private val _state: MutableStateFlow<DuelStateSnapshot>
+
+    init {
+        initMatchState(config.seed)
+        _state = MutableStateFlow(buildSnapshot())
+    }
+
+    val state: StateFlow<DuelStateSnapshot> = _state.asStateFlow()
+
+    private fun initMatchState(seed: Long) {
+        val (p1SpawnY, p2SpawnY) = config.computeSpawnYCoordinates()
+        player1 = DuelPilotState.create(
+            loadout = player1Loadout,
+            slot = PilotSlot.PLAYER_1,
+            spawnY = p1SpawnY,
+            balanceMode = config.statBalanceMode
+        )
+        player2 = DuelPilotState.create(
+            loadout = player2Loadout,
+            slot = PilotSlot.PLAYER_2,
+            spawnY = p2SpawnY,
+            balanceMode = config.statBalanceMode
+        )
+        projectiles.clear()
+        particles.clear()
+
+        countdownRemainingSec = config.countdownSec.coerceAtLeast(0f)
+        status = if (countdownRemainingSec > 0f) {
+            DuelMatchStatus.COUNTDOWN
+        } else {
+            DuelMatchStatus.ACTIVE
+        }
+        matchTimeRemainingSec = config.matchDurationSec.coerceAtLeast(1f)
+        elapsedMatchSec = 0f
+        outcome = DuelOutcome.None
+        fixedStepCount = 0L
+        nextProjectileSequence = 0L
+        stepAccumulatorSec = 0f
+        rng = Random(seed)
+    }
+
+    fun resetMatch(seed: Long = config.seed) {
+        initMatchState(seed)
+        publishSnapshot()
+    }
+
+    fun startMatchNow() {
+        if (status == DuelMatchStatus.COUNTDOWN || status == DuelMatchStatus.WAITING) {
+            countdownRemainingSec = 0f
+            status = DuelMatchStatus.ACTIVE
+            publishSnapshot()
+        }
+    }
+
+    /**
+     * Advances simulation using a deterministic fixed-timestep accumulator (1/60s).
+     */
+    fun update(
+        deltaSec: Float,
+        p1Input: DuelInputState = DuelInputState(),
+        p2Input: DuelInputState = DuelInputState()
+    ) {
+        if (!deltaSec.isFinite() || deltaSec <= 0f) return
+        if (status == DuelMatchStatus.FINISHED || status == DuelMatchStatus.WAITING) return
+
+        val clampedDelta = deltaSec.coerceIn(0f, MAX_FRAME_DELTA_SEC)
+        stepAccumulatorSec += clampedDelta
+
+        var stepsExecuted = 0
+        while (stepAccumulatorSec + FIXED_DT_EPSILON >= FIXED_DT &&
+            stepsExecuted < MAX_SUBSTEPS_PER_UPDATE &&
+            status != DuelMatchStatus.FINISHED
+        ) {
+            stepAccumulatorSec = (stepAccumulatorSec - FIXED_DT).coerceAtLeast(0f)
+            runFixedStep(p1Input, p2Input)
+            stepsExecuted++
+        }
+
+        if (stepsExecuted > 0) {
+            publishSnapshot()
+        }
+    }
+
+    /**
+     * Executes exactly one fixed timestep (1/60s). Exposed for deterministic verification tests.
+     */
+    fun stepFixed(
+        p1Input: DuelInputState = DuelInputState(),
+        p2Input: DuelInputState = DuelInputState()
+    ) {
+        if (status == DuelMatchStatus.FINISHED || status == DuelMatchStatus.WAITING) return
+        runFixedStep(p1Input, p2Input)
+        publishSnapshot()
+    }
+
+    private fun runFixedStep(p1Input: DuelInputState, p2Input: DuelInputState) {
+        fixedStepCount++
+        val dt = FIXED_DT
+
+        updateParticles(dt)
+        advancePilotRotorsAndTimers(player1, dt)
+        advancePilotRotorsAndTimers(player2, dt)
+
+        if (status == DuelMatchStatus.COUNTDOWN) {
+            countdownRemainingSec = (countdownRemainingSec - dt).coerceAtLeast(0f)
+            if (countdownRemainingSec <= FIXED_DT_EPSILON) {
+                countdownRemainingSec = 0f
+                status = DuelMatchStatus.ACTIVE
+            }
+            return
+        }
+
+        if (status != DuelMatchStatus.ACTIVE) return
+
+        elapsedMatchSec += dt
+        matchTimeRemainingSec = (matchTimeRemainingSec - dt).let { rem ->
+            if (rem <= FIXED_DT_EPSILON) 0f else rem
+        }
+
+        // 1. Movement & Arena Bounds
+        updatePilotMovement(player1, p1Input, dt)
+        updatePilotMovement(player2, p2Input, dt)
+        enforcePilotSeparation()
+
+        // 2. Target Lock & Shield Regeneration
+        updateTargetLock(player1, player2, dt)
+        updateTargetLock(player2, player1, dt)
+        regenerateShield(player1, dt)
+        regenerateShield(player2, dt)
+
+        // 3. Weapon Cooldowns, Ammo Recharge & Manual/Auto Inputs
+        updateWeaponsAndProcessInputs(player1, player2, p1Input, dt)
+        updateWeaponsAndProcessInputs(player2, player1, p2Input, dt)
+
+        // 4. Projectile Flight & Homing Guidance
+        updateProjectiles(dt)
+
+        // 5. Flare Interception & Collision Detection
+        processActiveFlareInterception(player1)
+        processActiveFlareInterception(player2)
+        checkProjectileCollisions()
+
+        // 6. Match Outcome Evaluation
+        evaluateMatchOutcome()
+    }
+
+    private fun advancePilotRotorsAndTimers(pilot: DuelPilotState, dt: Float) {
+        pilot.mainRotorAngle = (pilot.mainRotorAngle + dt * 28f) % TWO_PI
+        pilot.tailRotorAngle = (pilot.tailRotorAngle + dt * 42f) % TWO_PI
+        pilot.hitFlashTimer = (pilot.hitFlashTimer - dt).coerceAtLeast(0f)
+        pilot.muzzleFlashTimer = (pilot.muzzleFlashTimer - dt).coerceAtLeast(0f)
+        pilot.flareActiveTimer = (pilot.flareActiveTimer - dt).coerceAtLeast(0f)
+        pilot.overdriveBeamTimer = (pilot.overdriveBeamTimer - dt).coerceAtLeast(0f)
+    }
+
+    private fun updatePilotMovement(pilot: DuelPilotState, input: DuelInputState, dt: Float) {
+        if (!pilot.isAlive) return
+
+        val rawX = if (input.moveX.isFinite()) input.moveX.coerceIn(-1f, 1f) else 0f
+        val rawY = if (input.moveY.isFinite()) input.moveY.coerceIn(-1f, 1f) else 0f
+        val inputLen = sqrt(rawX * rawX + rawY * rawY)
+        val dirX: Float
+        val dirY: Float
+        if (inputLen > 1f) {
+            dirX = rawX / inputLen
+            dirY = rawY / inputLen
+        } else if (inputLen > 0.001f) {
+            dirX = rawX
+            dirY = rawY
+        } else {
+            dirX = 0f
+            dirY = 0f
+        }
+
+        val speed = pilot.flightSpeed
+        // Forward/backward asymmetry aligned with each pilot's facingSign (+Y for P1, -Y for P2)
+        val forwardComponent = dirY * pilot.facingSign
+        val yScale = if (forwardComponent < 0f) 0.92f else 1.0f
+        val targetVelX = dirX * speed
+        val targetVelY = dirY * speed * yScale
+
+        val prevVelX = pilot.velocity.x
+        val prevVelY = pilot.velocity.y
+        val reversingX = dirX * prevVelX < -0.1f
+        val reversingY = dirY * prevVelY < -0.1f
+
+        val decelAlpha = 1f - exp(-DECEL_RATE * dt)
+
+        if (dirX != 0f) {
+            val accelAlphaX = 1f - exp(-(if (reversingX) REVERSE_ACCEL_RATE else NORMAL_ACCEL_RATE) * dt)
+            pilot.velocity.x += (targetVelX - pilot.velocity.x) * accelAlphaX
+        } else {
+            pilot.velocity.x *= (1f - decelAlpha)
+            if (abs(pilot.velocity.x) < 0.12f) pilot.velocity.x = 0f
+        }
+
+        if (dirY != 0f) {
+            val accelRateY = when {
+                reversingY -> REVERSE_ACCEL_RATE
+                forwardComponent < 0f -> BACKWARD_ACCEL_RATE
+                else -> NORMAL_ACCEL_RATE
+            }
+            val accelAlphaY = 1f - exp(-accelRateY * dt)
+            pilot.velocity.y += (targetVelY - pilot.velocity.y) * accelAlphaY
+        } else {
+            pilot.velocity.y *= (1f - decelAlpha)
+            if (abs(pilot.velocity.y) < 0.12f) pilot.velocity.y = 0f
+        }
+
+        val stepVelX = if (reversingX) pilot.velocity.x else (prevVelX + pilot.velocity.x) * 0.5f
+        val stepVelY = if (reversingY) pilot.velocity.y else (prevVelY + pilot.velocity.y) * 0.5f
+        pilot.pos.x += stepVelX * dt
+        pilot.pos.y += stepVelY * dt
+
+        // Hard boundary clamp — strictly bounded arena with zero +Y auto-scroll
+        val clampedX = pilot.pos.x.coerceIn(config.minX, config.maxX)
+        if (clampedX != pilot.pos.x) {
+            pilot.pos.x = clampedX
+            pilot.velocity.x = 0f
+        }
+        val clampedY = pilot.pos.y.coerceIn(config.minY, config.maxY)
+        if (clampedY != pilot.pos.y) {
+            pilot.pos.y = clampedY
+            pilot.velocity.y = 0f
+        }
+
+        // Smooth hover altitude Z around 9.5f
+        val hoverBob = if (inputLen <= 0.001f) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
+        val targetZ = (DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z +
+            forwardComponent * 1.5f +
+            abs(dirX) * 0.15f +
+            hoverBob).coerceIn(7.8f, 11.2f)
+        val zDiff = targetZ - pilot.pos.z
+        val desiredVelZ = (zDiff * 3.2f).coerceIn(-5.5f, 5.5f)
+        val velZSmooth = 1f - exp(-7.0f * dt)
+        pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
+        pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
+
+        // Bank/pitch tilt (relative to pilot facing direction)
+        val targetRoll = -dirX * pilot.facingSign * MAX_BANK_ANGLE_RAD
+        pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-12.0f * dt))
+
+        val targetPitch = forwardComponent * MAX_PITCH_ANGLE_RAD
+        pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-10.0f * dt))
+    }
+
+    private fun enforcePilotSeparation() {
+        if (!player1.isAlive || !player2.isAlive) return
+        val dx = player2.pos.x - player1.pos.x
+        val dy = player2.pos.y - player1.pos.y
+        val distSq = dx * dx + dy * dy
+        val minSepSq = MIN_DUEL_SEPARATION * MIN_DUEL_SEPARATION
+        if (distSq >= minSepSq) return
+
+        val pushX: Float
+        val pushY: Float
+        if (distSq < 0.0004f) {
+            pushX = 0f
+            pushY = MIN_DUEL_SEPARATION * 0.5f
+        } else {
+            val dist = sqrt(distSq)
+            val halfOverlap = (MIN_DUEL_SEPARATION - dist) * 0.5f
+            pushX = (dx / dist) * halfOverlap
+            pushY = (dy / dist) * halfOverlap
+        }
+
+        player1.pos.x = (player1.pos.x - pushX).coerceIn(config.minX, config.maxX)
+        player1.pos.y = (player1.pos.y - pushY).coerceIn(config.minY, config.maxY)
+        player2.pos.x = (player2.pos.x + pushX).coerceIn(config.minX, config.maxX)
+        player2.pos.y = (player2.pos.y + pushY).coerceIn(config.minY, config.maxY)
+    }
+
+    private fun updateTargetLock(pilot: DuelPilotState, opponent: DuelPilotState, dt: Float) {
+        if (!pilot.isAlive || !opponent.isAlive || opponent.flareActiveTimer > 0f) {
+            pilot.lockProgress = (pilot.lockProgress - 3.0f * dt).coerceAtLeast(0f)
+            if (pilot.lockProgress <= 0f) pilot.lockedTargetId = null
+            return
+        }
+
+        val dx = opponent.pos.x - pilot.pos.x
+        val dy = opponent.pos.y - pilot.pos.y
+        val dz = opponent.pos.z - pilot.pos.z
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+
+        val forwardDot = if (dist > 0.001f) (dy * pilot.facingSign) / dist else 0f
+        val inForwardCone = dist <= pilot.radarRange && forwardDot >= TARGET_LOCK_MIN_FORWARD_DOT
+
+        if (inForwardCone) {
+            pilot.lockedTargetId = opponent.pilotId
+            pilot.lockProgress = (pilot.lockProgress + pilot.lockSpeed * dt).coerceAtMost(1.0f)
+        } else {
+            pilot.lockProgress = (pilot.lockProgress - 2.5f * dt).coerceAtLeast(0f)
+            if (pilot.lockProgress <= 0f) {
+                pilot.lockedTargetId = null
+            }
+        }
+    }
+
+    private fun regenerateShield(pilot: DuelPilotState, dt: Float) {
+        if (!pilot.isAlive || pilot.shield >= pilot.maxShield) return
+        pilot.shield = min(pilot.maxShield, pilot.shield + pilot.shieldRechargeRate * dt)
+    }
+
+    private fun updateWeaponsAndProcessInputs(
+        pilot: DuelPilotState,
+        opponent: DuelPilotState,
+        input: DuelInputState,
+        dt: Float
+    ) {
+        if (!pilot.isAlive) return
+
+        pilot.mgCooldown = (pilot.mgCooldown - dt).coerceAtLeast(0f)
+        pilot.rocketCooldown = (pilot.rocketCooldown - dt).coerceAtLeast(0f)
+        pilot.missileCooldown = (pilot.missileCooldown - dt).coerceAtLeast(0f)
+        pilot.flareCooldown = (pilot.flareCooldown - dt).coerceAtLeast(0f)
+
+        // Ammo auto-recharge
+        if (pilot.rocketAmmo < pilot.maxRocketAmmo) {
+            pilot.rocketRechargeTimer += dt
+            if (pilot.rocketRechargeTimer >= pilot.rocketRechargeInterval) {
+                pilot.rocketRechargeTimer -= pilot.rocketRechargeInterval
+                pilot.rocketAmmo = min(pilot.maxRocketAmmo, pilot.rocketAmmo + 1)
+            }
+        } else {
+            pilot.rocketRechargeTimer = 0f
+        }
+
+        if (pilot.missileAmmo < pilot.maxMissileAmmo) {
+            pilot.missileRechargeTimer += dt
+            if (pilot.missileRechargeTimer >= pilot.missileRechargeInterval) {
+                pilot.missileRechargeTimer -= pilot.missileRechargeInterval
+                pilot.missileAmmo = min(pilot.maxMissileAmmo, pilot.missileAmmo + 1)
+            }
+        } else {
+            pilot.missileRechargeTimer = 0f
+        }
+
+        // Passive Overdrive charge (+3.5%/sec)
+        if (pilot.overdriveCharge < 100f) {
+            pilot.overdriveCharge = min(100f, pilot.overdriveCharge + OVERDRIVE_PASSIVE_CHARGE_PER_SEC * dt)
+        }
+
+        // Process tactical actions cleanly with enforced cooldowns
+        if (input.activateFlare && pilot.flareCooldown <= 0f) {
+            triggerFlares(pilot)
+        }
+        if (input.activateOverdrive && pilot.overdriveCharge >= 100f) {
+            triggerOverdrive(pilot)
+        }
+        if (input.isFiringMg && pilot.mgCooldown <= 0f) {
+            fireAutocannon(pilot, opponent)
+        }
+        if (input.fireRockets && pilot.rocketCooldown <= 0f && pilot.rocketAmmo > 0) {
+            fireRocketSalvo(pilot, opponent)
+        }
+        if (input.fireMissile && pilot.missileCooldown <= 0f && pilot.missileAmmo >= 2) {
+            fireGuidedMissiles(pilot, opponent)
+        }
+    }
+
+    private fun fireAutocannon(pilot: DuelPilotState, opponent: DuelPilotState) {
+        pilot.mgCooldown = pilot.mgFireRate
+        pilot.muzzleFlashTimer = 0.06f
+
+        val muzzleY = pilot.pos.y + 4.0f * pilot.facingSign
+        val muzzleZ = pilot.pos.z - 0.1f
+        val leftMuzzle = Vector3D(pilot.pos.x - 2.2f, muzzleY, muzzleZ)
+        val rightMuzzle = Vector3D(pilot.pos.x + 2.2f, muzzleY, muzzleZ)
+
+        val dyForward = (opponent.pos.y - pilot.pos.y) * pilot.facingSign
+        val elevationVz = if (opponent.isAlive && dyForward > 2f && abs(opponent.pos.x - pilot.pos.x) <= 12f) {
+            val travelSec = dyForward.coerceAtLeast(8f) / AUTOCANNON_SPEED
+            ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-12f, 14f)
+        } else {
+            0f
+        }
+
+        val vel = Vector3D(0f, pilot.facingSign * AUTOCANNON_SPEED, elevationVz)
+        addProjectile(
+            DuelProjectile(
+                id = nextProjectileId(),
+                ownerId = pilot.pilotId,
+                kind = DuelProjectileKind.AUTOCANNON,
+                pos = leftMuzzle,
+                velocity = vel.copy(),
+                damage = pilot.mgDamage,
+                life = 2.6f
+            )
+        )
+        addProjectile(
+            DuelProjectile(
+                id = nextProjectileId(),
+                ownerId = pilot.pilotId,
+                kind = DuelProjectileKind.AUTOCANNON,
+                pos = rightMuzzle,
+                velocity = vel.copy(),
+                damage = pilot.mgDamage,
+                life = 2.6f
+            )
+        )
+    }
+
+    private fun fireRocketSalvo(pilot: DuelPilotState, opponent: DuelPilotState) {
+        val countToFire = min(4, pilot.rocketAmmo)
+        if (countToFire <= 0) return
+
+        pilot.rocketAmmo -= countToFire
+        pilot.rocketCooldown = pilot.rocketCooldownMax
+
+        val spreads = listOf(-3.0f, -1.0f, 1.0f, 3.0f)
+        val targetForward = opponent.isAlive &&
+            (opponent.pos.y - pilot.pos.y) * pilot.facingSign >= -6f &&
+            opponent.flareActiveTimer <= 0f
+        val targetId = if (targetForward) opponent.pilotId else null
+
+        for (i in 0 until countToFire) {
+            val spread = spreads[i]
+            val podOffset = Vector3D(
+                pilot.pos.x + spread * 0.9f,
+                pilot.pos.y + 2.8f * pilot.facingSign,
+                pilot.pos.z - 0.2f
+            )
+            addProjectile(
+                DuelProjectile(
+                    id = nextProjectileId(),
+                    ownerId = pilot.pilotId,
+                    targetId = targetId,
+                    kind = DuelProjectileKind.MRL_ROCKET,
+                    pos = podOffset,
+                    velocity = Vector3D(spread * 1.5f, pilot.facingSign * 26.0f, 0f),
+                    damage = pilot.rocketDamage,
+                    splashRadius = 4.2f,
+                    life = 3.2f,
+                    homingTurnRate = 5.4f,
+                    maxSpeed = 46f
+                )
+            )
+        }
+        spawnDeterministicParticles(
+            Vector3D(pilot.pos.x, pilot.pos.y + 2.8f * pilot.facingSign, pilot.pos.z),
+            Color(0xFFFFD600),
+            count = 4,
+            speed = 4f
+        )
+    }
+
+    private fun fireGuidedMissiles(pilot: DuelPilotState, opponent: DuelPilotState) {
+        if (pilot.missileAmmo < 2) return
+        pilot.missileAmmo -= 2
+        pilot.missileCooldown = pilot.missileCooldownMax
+
+        val targetId = if (pilot.lockedTargetId == opponent.pilotId &&
+            pilot.lockProgress >= 0.5f &&
+            opponent.isAlive &&
+            opponent.flareActiveTimer <= 0f
+        ) {
+            opponent.pilotId
+        } else {
+            null
+        }
+
+        val podY = pilot.pos.y + 2.4f * pilot.facingSign
+        val leftPod = Vector3D(pilot.pos.x - 4.2f, podY, pilot.pos.z - 0.3f)
+        val rightPod = Vector3D(pilot.pos.x + 4.2f, podY, pilot.pos.z - 0.3f)
+
+        addProjectile(
+            DuelProjectile(
+                id = nextProjectileId(),
+                ownerId = pilot.pilotId,
+                targetId = targetId,
+                kind = DuelProjectileKind.GUIDED_MISSILE,
+                pos = leftPod,
+                velocity = Vector3D(-2.5f, pilot.facingSign * 22.0f, 0f),
+                damage = pilot.missileDamage,
+                splashRadius = 4.0f,
+                life = 4.0f,
+                homingTurnRate = 6.4f,
+                maxSpeed = 52f
+            )
+        )
+        addProjectile(
+            DuelProjectile(
+                id = nextProjectileId(),
+                ownerId = pilot.pilotId,
+                targetId = targetId,
+                kind = DuelProjectileKind.GUIDED_MISSILE,
+                pos = rightPod,
+                velocity = Vector3D(2.5f, pilot.facingSign * 22.0f, 0f),
+                damage = pilot.missileDamage,
+                splashRadius = 4.0f,
+                life = 4.0f,
+                homingTurnRate = 6.4f,
+                maxSpeed = 52f
+            )
+        )
+        spawnDeterministicParticles(leftPod, Color(0xFFFF6D00), count = 4, speed = 5f)
+        spawnDeterministicParticles(rightPod, Color(0xFFFF6D00), count = 4, speed = 5f)
+    }
+
+    private fun triggerFlares(pilot: DuelPilotState) {
+        pilot.flareCooldown = pilot.flareCooldownMax
+        pilot.flareActiveTimer = FLARE_ACTIVE_DURATION_SEC
+        opponentOf(pilot.pilotId)?.let { attacker ->
+            if (attacker.lockedTargetId == pilot.pilotId) {
+                attacker.lockedTargetId = null
+                attacker.lockProgress = 0f
+            }
+        }
+        spawnDeterministicParticles(pilot.pos, Color(0xFF00E5FF), count = 10, speed = 9f)
+        interceptIncomingOrdnance(pilot, radius = FLARE_INITIAL_INTERCEPT_RADIUS)
+    }
+
+    private fun processActiveFlareInterception(pilot: DuelPilotState) {
+        if (!pilot.isAlive || pilot.flareActiveTimer <= 0f) return
+        interceptIncomingOrdnance(pilot, radius = FLARE_ACTIVE_AURA_RADIUS)
+    }
+
+    private fun interceptIncomingOrdnance(pilot: DuelPilotState, radius: Float) {
+        val rSq = radius * radius
+        val it = projectiles.iterator()
+        while (it.hasNext()) {
+            val proj = it.next()
+            if (proj.ownerId == pilot.pilotId) continue
+            val isInterceptable = proj.kind == DuelProjectileKind.GUIDED_MISSILE ||
+                proj.kind == DuelProjectileKind.MRL_ROCKET
+            if (!isInterceptable) continue
+
+            val dx = proj.pos.x - pilot.pos.x
+            val dy = proj.pos.y - pilot.pos.y
+            val dz = proj.pos.z - pilot.pos.z
+            if (dx * dx + dy * dy + dz * dz <= rSq) {
+                spawnDeterministicParticles(proj.pos, Color(0xFF00E5FF), count = 6, speed = 7f)
+                it.remove()
+            }
+        }
+    }
+
+    private fun triggerOverdrive(pilot: DuelPilotState) {
+        pilot.overdriveCharge = 0f
+        pilot.overdriveBeamTimer = 0.85f
+        val offsets = listOf(-4.2f, -2.1f, 0f, 2.1f, 4.2f)
+        val plasmaDmg = pilot.mgDamage * 2.2f
+        for (xOff in offsets) {
+            val origin = Vector3D(
+                pilot.pos.x + xOff,
+                pilot.pos.y + 4.2f * pilot.facingSign,
+                pilot.pos.z - 0.1f
+            )
+            addProjectile(
+                DuelProjectile(
+                    id = nextProjectileId(),
+                    ownerId = pilot.pilotId,
+                    kind = DuelProjectileKind.PLASMA_OVERDRIVE,
+                    pos = origin,
+                    velocity = Vector3D(xOff * 1.4f, pilot.facingSign * OVERDRIVE_PLASMA_SPEED, 0f),
+                    damage = plasmaDmg,
+                    life = 2.0f
+                )
+            )
+        }
+        spawnDeterministicParticles(
+            Vector3D(pilot.pos.x, pilot.pos.y + 3f * pilot.facingSign, pilot.pos.z),
+            Color(0xFF00E5FF),
+            count = 10,
+            speed = 8f
+        )
+    }
+
+    private fun updateProjectiles(dt: Float) {
+        val it = projectiles.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            p.life -= dt
+            if (p.life <= 0f) {
+                it.remove()
+                continue
+            }
+
+            // Homing steering toward targetId if target is alive and not flaring
+            val targetId = p.targetId
+            if (targetId != null && p.homingTurnRate > 0f && p.maxSpeed > 0f) {
+                val targetPilot = pilotById(targetId)
+                if (targetPilot != null && targetPilot.isAlive && targetPilot.flareActiveTimer <= 0f) {
+                    val toTarget = (targetPilot.pos - p.pos).normalized()
+                    val currentSpeed = p.velocity.length().coerceAtLeast(p.maxSpeed * 0.6f)
+                    val desiredVel = toTarget * p.maxSpeed
+                    val blend = (p.homingTurnRate * dt).coerceIn(0f, 1f)
+                    p.velocity.x += (desiredVel.x - p.velocity.x) * blend
+                    p.velocity.y += (desiredVel.y - p.velocity.y) * blend
+                    p.velocity.z += (desiredVel.z - p.velocity.z) * blend
+                    val newSpeed = p.velocity.length()
+                    if (newSpeed > 0.001f) {
+                        val targetMag = min(p.maxSpeed, max(currentSpeed, newSpeed))
+                        p.velocity = p.velocity.normalized() * targetMag
+                    }
+                } else if (targetPilot != null && targetPilot.flareActiveTimer > 0f) {
+                    // Break lock on flaring target
+                    p.targetId = null
+                }
+            }
+
+            p.pos.x += p.velocity.x * dt
+            p.pos.y += p.velocity.y * dt
+            p.pos.z += p.velocity.z * dt
+
+            // Despawn if far outside arena bounds
+            if (p.pos.x < config.minX - 24f ||
+                p.pos.x > config.maxX + 24f ||
+                p.pos.y < config.minY - 24f ||
+                p.pos.y > config.maxY + 24f
+            ) {
+                it.remove()
+            }
+        }
+    }
+
+    private fun checkProjectileCollisions() {
+        val it = projectiles.iterator()
+        while (it.hasNext()) {
+            val proj = it.next()
+            val target = opponentOf(proj.ownerId) ?: continue
+            if (!target.isAlive) continue
+
+            // Strict ownership rule: a projectile NEVER damages its owner
+            if (proj.ownerId == target.pilotId) continue
+
+            val prevPos = Vector3D(
+                proj.pos.x - proj.velocity.x * FIXED_DT,
+                proj.pos.y - proj.velocity.y * FIXED_DT,
+                proj.pos.z - proj.velocity.z * FIXED_DT
+            )
+            val hitRadius = hitRadiusForKind(proj.kind)
+            if (distanceFromPointToSegment(target.pos, prevPos, proj.pos) <= hitRadius) {
+                target.applySequentialDamage(proj.damage)
+                pilotById(proj.ownerId)?.let { attacker ->
+                    if (attacker.isAlive) {
+                        attacker.overdriveCharge = min(100f, attacker.overdriveCharge + hitOverdriveGain(proj.kind))
+                    }
+                }
+                spawnDeterministicParticles(
+                    proj.pos,
+                    impactColorForKind(proj.kind),
+                    count = if (proj.kind == DuelProjectileKind.GUIDED_MISSILE) 10 else 4,
+                    speed = 8f
+                )
+                it.remove()
+            }
+        }
+    }
+
+    private fun evaluateMatchOutcome() {
+        val p1Alive = player1.isAlive
+        val p2Alive = player2.isAlive
+
+        if (!p1Alive && !p2Alive) {
+            status = DuelMatchStatus.FINISHED
+            outcome = DuelOutcome.Draw(DuelWinReason.TIE_DRAW)
+            return
+        }
+        if (!p2Alive) {
+            status = DuelMatchStatus.FINISHED
+            outcome = DuelOutcome.Victory(
+                winnerId = player1.pilotId,
+                loserId = player2.pilotId,
+                reason = DuelWinReason.OPPONENT_DESTROYED
+            )
+            return
+        }
+        if (!p1Alive) {
+            status = DuelMatchStatus.FINISHED
+            outcome = DuelOutcome.Victory(
+                winnerId = player2.pilotId,
+                loserId = player1.pilotId,
+                reason = DuelWinReason.OPPONENT_DESTROYED
+            )
+            return
+        }
+
+        if (matchTimeRemainingSec <= FIXED_DT_EPSILON) {
+            matchTimeRemainingSec = 0f
+            status = DuelMatchStatus.FINISHED
+            val ratio1 = player1.effectiveDurabilityRatio()
+            val ratio2 = player2.effectiveDurabilityRatio()
+            outcome = when {
+                abs(ratio1 - ratio2) < 0.0005f -> DuelOutcome.Draw(DuelWinReason.TIE_DRAW)
+                ratio1 > ratio2 -> DuelOutcome.Victory(
+                    winnerId = player1.pilotId,
+                    loserId = player2.pilotId,
+                    reason = DuelWinReason.TIME_EXPIRED_HIGHER_HP
+                )
+                else -> DuelOutcome.Victory(
+                    winnerId = player2.pilotId,
+                    loserId = player1.pilotId,
+                    reason = DuelWinReason.TIME_EXPIRED_HIGHER_HP
+                )
+            }
+        }
+    }
+
+    private fun updateParticles(dt: Float) {
+        val it = particles.iterator()
+        while (it.hasNext()) {
+            val pt = it.next()
+            pt.life -= dt
+            if (pt.life <= 0f) {
+                it.remove()
+                continue
+            }
+            pt.pos.x += pt.velocity.x * dt
+            pt.pos.y += pt.velocity.y * dt
+            pt.pos.z += pt.velocity.z * dt
+        }
+    }
+
+    private fun spawnDeterministicParticles(origin: Vector3D, color: Color, count: Int, speed: Float) {
+        for (i in 0 until count) {
+            if (particles.size >= MAX_PARTICLES) {
+                particles.removeAt(0)
+            }
+            val angle = rng.nextFloat() * TWO_PI
+            val mag = (0.35f + rng.nextFloat() * 0.65f) * speed
+            val vz = (rng.nextFloat() - 0.5f) * speed * 0.5f
+            val life = 0.25f + rng.nextFloat() * 0.30f
+            particles.add(
+                DuelParticle(
+                    pos = origin.copy(),
+                    velocity = Vector3D(cos(angle) * mag, sin(angle) * mag, vz),
+                    color = color,
+                    radius = 0.6f + rng.nextFloat() * 0.7f,
+                    life = life,
+                    maxLife = life
+                )
+            )
+        }
+    }
+
+    private fun addProjectile(projectile: DuelProjectile) {
+        if (projectiles.size >= MAX_PROJECTILES) {
+            projectiles.removeAt(0)
+        }
+        projectiles.add(projectile)
+    }
+
+    private fun nextProjectileId(): String = "proj_${++nextProjectileSequence}"
+
+    private fun pilotById(pilotId: String): DuelPilotState? = when (pilotId) {
+        player1.pilotId -> player1
+        player2.pilotId -> player2
+        else -> null
+    }
+
+    private fun opponentOf(pilotId: String): DuelPilotState? = when (pilotId) {
+        player1.pilotId -> player2
+        player2.pilotId -> player1
+        else -> null
+    }
+
+    private fun hitRadiusForKind(kind: DuelProjectileKind): Float = when (kind) {
+        DuelProjectileKind.AUTOCANNON -> 3.4f
+        DuelProjectileKind.PLASMA_OVERDRIVE -> 3.8f
+        DuelProjectileKind.MRL_ROCKET -> 4.2f
+        DuelProjectileKind.GUIDED_MISSILE -> 4.0f
+    }
+
+    private fun hitOverdriveGain(kind: DuelProjectileKind): Float = when (kind) {
+        DuelProjectileKind.AUTOCANNON -> 2.0f
+        DuelProjectileKind.MRL_ROCKET -> 5.0f
+        DuelProjectileKind.GUIDED_MISSILE -> 10.0f
+        DuelProjectileKind.PLASMA_OVERDRIVE -> 0f
+    }
+
+    private fun impactColorForKind(kind: DuelProjectileKind): Color = when (kind) {
+        DuelProjectileKind.AUTOCANNON -> Color(0xFFFFD600)
+        DuelProjectileKind.PLASMA_OVERDRIVE -> Color(0xFF00E5FF)
+        DuelProjectileKind.MRL_ROCKET -> Color(0xFFFF6D00)
+        DuelProjectileKind.GUIDED_MISSILE -> Color(0xFFFF3D00)
+    }
+
+    private fun distanceFromPointToSegment(point: Vector3D, segStart: Vector3D, segEnd: Vector3D): Float {
+        val abx = segEnd.x - segStart.x
+        val aby = segEnd.y - segStart.y
+        val abz = segEnd.z - segStart.z
+        val abLenSq = abx * abx + aby * aby + abz * abz
+        if (abLenSq <= 0.00001f) {
+            val dx = point.x - segStart.x
+            val dy = point.y - segStart.y
+            val dz = point.z - segStart.z
+            return sqrt(dx * dx + dy * dy + dz * dz)
+        }
+        val apx = point.x - segStart.x
+        val apy = point.y - segStart.y
+        val apz = point.z - segStart.z
+        val t = ((apx * abx + apy * aby + apz * abz) / abLenSq).coerceIn(0f, 1f)
+        val closestX = segStart.x + abx * t
+        val closestY = segStart.y + aby * t
+        val closestZ = segStart.z + abz * t
+        val dx = point.x - closestX
+        val dy = point.y - closestY
+        val dz = point.z - closestZ
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun buildSnapshot(): DuelStateSnapshot = DuelStateSnapshot(
+        status = status,
+        countdownRemainingSec = countdownRemainingSec,
+        matchTimeRemainingSec = matchTimeRemainingSec,
+        elapsedMatchSec = elapsedMatchSec,
+        player1 = player1.copySnapshot(),
+        player2 = player2.copySnapshot(),
+        projectiles = projectiles.map { it.copySnapshot() },
+        particles = particles.map { it.copySnapshot() },
+        outcome = outcome,
+        fixedStepCount = fixedStepCount
+    )
+
+    private fun publishSnapshot() {
+        _state.value = buildSnapshot()
+    }
+
+    companion object {
+        const val FIXED_DT = 1f / 60f
+        private const val FIXED_DT_EPSILON = 0.00001f
+        private const val MAX_FRAME_DELTA_SEC = 0.1f
+        private const val MAX_SUBSTEPS_PER_UPDATE = 6
+        const val MIN_DUEL_SEPARATION = 14f
+
+        private const val NORMAL_ACCEL_RATE = 13.0f
+        private const val BACKWARD_ACCEL_RATE = 14.5f
+        private const val REVERSE_ACCEL_RATE = 22.0f
+        private const val DECEL_RATE = 15.5f
+        private val MAX_BANK_ANGLE_RAD = Math.toRadians(22.0).toFloat()
+        private val MAX_PITCH_ANGLE_RAD = Math.toRadians(10.0).toFloat()
+        private const val TWO_PI = (kotlin.math.PI * 2.0).toFloat()
+
+        const val AUTOCANNON_SPEED = 75.0f
+        const val OVERDRIVE_PLASMA_SPEED = 88.0f
+        const val FLARE_ACTIVE_DURATION_SEC = 1.2f
+        const val FLARE_INITIAL_INTERCEPT_RADIUS = 28.0f
+        const val FLARE_ACTIVE_AURA_RADIUS = 18.0f
+        const val OVERDRIVE_PASSIVE_CHARGE_PER_SEC = 3.5f
+        const val TARGET_LOCK_MIN_FORWARD_DOT = 0.25f
+
+        const val MAX_PROJECTILES = 160
+        const val MAX_PARTICLES = 160
+    }
+}

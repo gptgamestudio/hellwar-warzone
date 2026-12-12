@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,7 @@ fun MainMenuScreen(
     onSelectEmpire: (EmpireType) -> Unit = {},
     onDeployEndless: (EmpireType) -> Unit = {},
     onEndlessBattle: () -> Unit,
+    onDuelVsAi: () -> Unit = {},
     onGarage: () -> Unit,
     onWeaponsUpgrades: () -> Unit,
     onLeaderboard: () -> Unit,
@@ -359,6 +361,17 @@ fun MainMenuScreen(
                     accentColor = ThreatRed,
                     onClick = onEndlessBattle,
                     tag = "menu_endless_battle"
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                MenuSecondaryButton(
+                    icon = Icons.Default.FlashOn,
+                    title = stringResource(R.string.menu_duel_ai_title),
+                    subtitle = stringResource(R.string.menu_duel_ai_subtitle),
+                    accentColor = CyberCyan,
+                    onClick = onDuelVsAi,
+                    tag = "menu_duel_vs_ai"
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
