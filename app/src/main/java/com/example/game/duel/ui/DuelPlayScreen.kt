@@ -53,23 +53,36 @@ import com.example.game.model.HelicopterSkin
 import com.example.game.model.HelicopterUpgrades
 import com.example.game.model.PlayerProfile
 import com.example.game.network.TacticalSettingsManager
+import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.hypot
+import kotlin.math.sin
 
 internal object DuelCameraFraming {
     fun computeCameraTarget(
         p1Pos: Vector3D,
-        p2Pos: Vector3D,
-        config: DuelConfig = DuelConfig()
+        @Suppress("UNUSED_PARAMETER") p2Pos: Vector3D,
+        @Suppress("UNUSED_PARAMETER") config: DuelConfig = DuelConfig(),
+        p1Vel: Vector3D = Vector3D(0f, 0f, 0f),
+        p1HeadingAngle: Float = 0f
     ): Vector3D {
-        val anchorY = max(p1Pos.y - 24f, min(p1Pos.y, p2Pos.y - 8f)).coerceAtMost(p1Pos.y)
-        val lateralLead = ((p2Pos.x - p1Pos.x) * 0.28f).coerceIn(-18f, 18f)
-        val minCamX = (config.minX + 12f).coerceAtMost(0f)
-        val maxCamX = (config.maxX - 12f).coerceAtLeast(0f)
-        val targetX = (p1Pos.x + lateralLead).coerceIn(minCamX, maxCamX)
-        val targetY = anchorY + Camera3D.DEFAULT_FOLLOW_Y
-        return Vector3D(targetX, targetY, Camera3D.DEFAULT_FOLLOW_Z)
+        // Camera orientation stays fixed upright while smoothly tracking player position, velocity, and heading.
+        val fwdX = sin(p1HeadingAngle)
+        val fwdY = cos(p1HeadingAngle)
+        val southFacingBlend = ((-fwdY) * 0.5f + 0.5f).coerceIn(0f, 1f)
+
+        val leadX = (p1Vel.x * 0.14f + fwdX * 4.5f).coerceIn(-10f, 10f)
+        val baseFollowY = Camera3D.DEFAULT_FOLLOW_Y - southFacingBlend * 18.0f
+        val leadY = (p1Vel.y * 0.09f).coerceIn(-6.5f, 4.5f)
+        val speedXY = hypot(p1Vel.x, p1Vel.y)
+        val speedZoomZ = (speedXY * 0.032f).coerceIn(0f, 2.2f)
+        val leadZ = (p1Vel.z * 0.14f).coerceIn(-0.8f, 0.9f)
+
+        val targetX = p1Pos.x + leadX
+        val targetY = p1Pos.y + baseFollowY + leadY
+        val targetZ = (p1Pos.z + Camera3D.FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ + southFacingBlend * 3.0f)
+            .coerceIn(36.0f, 53.0f)
+        return Vector3D(targetX, targetY, targetZ)
     }
 
     fun updateCamera(
@@ -77,16 +90,24 @@ internal object DuelCameraFraming {
         p1Pos: Vector3D,
         p2Pos: Vector3D,
         deltaSec: Float,
-        config: DuelConfig = DuelConfig()
+        config: DuelConfig = DuelConfig(),
+        p1Vel: Vector3D = Vector3D(0f, 0f, 0f),
+        p1HeadingAngle: Float = 0f
     ) {
         val safeDelta = deltaSec.coerceIn(0.001f, 0.1f)
-        val target = computeCameraTarget(p1Pos, p2Pos, config)
+        val target = computeCameraTarget(
+            p1Pos = p1Pos,
+            p2Pos = p2Pos,
+            config = config,
+            p1Vel = p1Vel,
+            p1HeadingAngle = p1HeadingAngle
+        )
         val smoothX = 1f - exp(-7.5f * safeDelta)
-        val smoothY = 1f - exp(-8.0f * safeDelta)
+        val smoothY = 1f - exp(-8.5f * safeDelta)
         val smoothZ = 1f - exp(-5.0f * safeDelta)
         camera.x += (target.x - camera.x) * smoothX
         camera.y += (target.y - camera.y) * smoothY
-        camera.z += (target.z - camera.z) * smoothZ
+        camera.z = (camera.z + (target.z - camera.z) * smoothZ).coerceIn(34.0f, 54.0f)
     }
 }
 
@@ -142,8 +163,8 @@ fun DuelPlayScreen(
     val playerLoadout = remember(profile) {
         DuelPilotLoadout.fromPlayerProfile(pilotId = "P1", profile = profile)
     }
-    val aiUpgrades = remember(profile) {
-        val pUpg = profile.getUpgrades(profile.selectedHelicopterClass)
+    val aiUpgrades = remember(playerLoadout) {
+        val pUpg = playerLoadout.upgrades
         val avgLevel = (
             pUpg.engineLevel +
                 pUpg.armorLevel +
@@ -200,7 +221,13 @@ fun DuelPlayScreen(
     }
 
     val initialTarget = remember(engine) {
-        DuelCameraFraming.computeCameraTarget(engine.player1.pos, engine.player2.pos, engine.config)
+        DuelCameraFraming.computeCameraTarget(
+            p1Pos = engine.player1.pos,
+            p2Pos = engine.player2.pos,
+            config = engine.config,
+            p1Vel = engine.player1.velocity,
+            p1HeadingAngle = engine.player1.headingAngle
+        )
     }
     val camera = remember(engine) {
         Camera3D(x = initialTarget.x, y = initialTarget.y, z = initialTarget.z)
@@ -354,7 +381,15 @@ fun DuelPlayScreen(
                         audioSystem.playMissileLaunch()
                     }
 
-                    DuelCameraFraming.updateCamera(camera, engine.player1.pos, engine.player2.pos, delta, engine.config)
+                    DuelCameraFraming.updateCamera(
+                        camera = camera,
+                        p1Pos = engine.player1.pos,
+                        p2Pos = engine.player2.pos,
+                        deltaSec = delta,
+                        config = engine.config,
+                        p1Vel = engine.player1.velocity,
+                        p1HeadingAngle = engine.player1.headingAngle
+                    )
                 }
                 lastFrameTime = frameTimeNanos
                 frameTick++

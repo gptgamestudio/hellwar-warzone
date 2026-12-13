@@ -748,11 +748,14 @@ private fun DuelVirtualJoystick(
     var knobOffsetPx by remember { mutableStateOf(Offset.Zero) }
     var isDragging by remember { mutableStateOf(false) }
 
+    val currentEnabled by androidx.compose.runtime.rememberUpdatedState(isEnabled)
+    val currentOnVectorChange by androidx.compose.runtime.rememberUpdatedState(onVectorChange)
+
     DisposableEffect(Unit) {
         onDispose {
             knobOffsetPx = Offset.Zero
             isDragging = false
-            onVectorChange(0f, 0f)
+            currentOnVectorChange(0f, 0f)
         }
     }
 
@@ -760,7 +763,7 @@ private fun DuelVirtualJoystick(
         if (!isEnabled) {
             knobOffsetPx = Offset.Zero
             isDragging = false
-            onVectorChange(0f, 0f)
+            currentOnVectorChange(0f, 0f)
         }
     }
 
@@ -770,16 +773,21 @@ private fun DuelVirtualJoystick(
             .onSizeChanged { containerSize = it }
             .semantics { contentDescription = "Duel flight navigation joystick" }
             .testTag("duel_virtual_joystick")
-            .pointerInput(isEnabled) {
-                if (!isEnabled) return@pointerInput
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val activePointerId = down.id
-                    isDragging = true
 
                     fun updateVector(pointerPos: Offset) {
-                        val widthPx = containerSize.width.toFloat().coerceAtLeast(1f)
-                        val heightPx = containerSize.height.toFloat().coerceAtLeast(1f)
+                        if (!currentEnabled) {
+                            knobOffsetPx = Offset.Zero
+                            isDragging = false
+                            currentOnVectorChange(0f, 0f)
+                            return
+                        }
+                        isDragging = true
+                        val widthPx = (if (size.width > 0) size.width else containerSize.width).toFloat().coerceAtLeast(1f)
+                        val heightPx = (if (size.height > 0) size.height else containerSize.height).toFloat().coerceAtLeast(1f)
                         val center = Offset(widthPx / 2f, heightPx / 2f)
                         val maxRadius = (minOf(widthPx, heightPx) * 0.34f).coerceAtLeast(1f)
 
@@ -795,7 +803,7 @@ private fun DuelVirtualJoystick(
 
                         val normX = (clampedX / maxRadius).coerceIn(-1f, 1f)
                         val normY = (-clampedY / maxRadius).coerceIn(-1f, 1f)
-                        onVectorChange(normX, normY)
+                        currentOnVectorChange(normX, normY)
                     }
 
                     updateVector(down.position)
@@ -812,7 +820,7 @@ private fun DuelVirtualJoystick(
                     } finally {
                         knobOffsetPx = Offset.Zero
                         isDragging = false
-                        onVectorChange(0f, 0f)
+                        currentOnVectorChange(0f, 0f)
                     }
                 }
             },
@@ -874,17 +882,21 @@ private fun DuelHoldFireButton(
     modifier: Modifier = Modifier
 ) {
     var isHolding by remember { mutableStateOf(false) }
+    val currentEnabled by androidx.compose.runtime.rememberUpdatedState(isEnabled)
+    val currentOnHoldChanged by androidx.compose.runtime.rememberUpdatedState(onHoldChanged)
+    val currentOnFireTap by androidx.compose.runtime.rememberUpdatedState(onFireTap)
+    val currentOnPressPulse by androidx.compose.runtime.rememberUpdatedState(onPressPulse)
 
     DisposableEffect(Unit) {
         onDispose {
             isHolding = false
-            onHoldChanged(false)
+            currentOnHoldChanged(false)
         }
     }
     LaunchedEffect(isEnabled) {
         if (!isEnabled) {
             isHolding = false
-            onHoldChanged(false)
+            currentOnHoldChanged(false)
         }
     }
 
@@ -905,25 +917,25 @@ private fun DuelHoldFireButton(
                 shape = CircleShape
             )
             .semantics { contentDescription = contentDesc }
-            .pointerInput(isEnabled) {
-                if (!isEnabled) return@pointerInput
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
                     down.consume()
                     isHolding = true
-                    onPressPulse()
-                    onFireTap()
-                    onHoldChanged(true)
+                    currentOnPressPulse()
+                    currentOnFireTap()
+                    currentOnHoldChanged(true)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val active = event.changes.firstOrNull { it.id == down.id }
-                            if (active == null || !active.pressed) break
+                            if (active == null || !active.pressed || !currentEnabled) break
                             active.consume()
                         }
                     } finally {
                         isHolding = false
-                        onHoldChanged(false)
+                        currentOnHoldChanged(false)
                     }
                 }
             },
@@ -960,6 +972,8 @@ private fun DuelTacticalActionButton(
     modifier: Modifier = Modifier
 ) {
     var isPressed by remember { mutableStateOf(false) }
+    val currentEnabled by androidx.compose.runtime.rememberUpdatedState(isEnabled)
+    val currentOnTrigger by androidx.compose.runtime.rememberUpdatedState(onTrigger)
 
     LaunchedEffect(isEnabled) {
         if (!isEnabled) isPressed = false
@@ -978,13 +992,13 @@ private fun DuelTacticalActionButton(
                 shape = CircleShape
             )
             .semantics { contentDescription = "$contentDesc ($badge)" }
-            .pointerInput(isEnabled) {
-                if (!isEnabled) return@pointerInput
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
                     down.consume()
                     isPressed = true
-                    onTrigger()
+                    currentOnTrigger()
                     try {
                         while (true) {
                             val event = awaitPointerEvent()

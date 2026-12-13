@@ -859,4 +859,69 @@ class DuelEngineTest {
             assertTrue("Mode $mode must sustain longer engagement >= 3.0s before KO (actual=${koTimeSec}s)", koTimeSec >= 3.0f)
         }
     }
+
+    @Test
+    fun `verify 360 degree joystick movement rotation heading aligned firing and target lock`() {
+        val engine = DuelEngine(
+            config = DuelConfig(countdownSec = 0f, startingDistance = 840f),
+            player1Loadout = DuelPilotLoadout("P1", "SCOUT", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("P2", "STEALTH", HelicopterClass.STEALTH)
+        )
+
+        // Initial headings: P1 faces North (0 rad -> +Y), P2 faces South (PI rad -> -Y)
+        assertEquals(0f, engine.player1.headingAngle, 0.001f)
+        assertEquals(kotlin.math.PI.toFloat(), engine.player2.headingAngle, 0.001f)
+
+        // 1. Push East (+X) -> moves +X and rotates heading smoothly toward +PI/2
+        repeat(60) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 1f, moveY = 0f))
+        }
+        assertTrue("P1 moved East (+X)", engine.player1.pos.x > 25f)
+        assertEquals(kotlin.math.PI.toFloat() * 0.5f, engine.player1.headingAngle, 0.08f)
+
+        // Fire autocannon while facing East -> bullets travel +X
+        engine.projectiles.clear()
+        engine.stepFixed(p1Input = DuelInputState(moveX = 1f, moveY = 0f, isFiringMg = true))
+        val eastBullets = engine.projectiles.filter { it.ownerId == "P1" && it.kind == DuelProjectileKind.AUTOCANNON }
+        assertEquals(2, eastBullets.size)
+        assertTrue("East-facing autocannon fires +X", eastBullets.all { it.velocity.x > 65f && abs(it.velocity.y) < 10f })
+
+        // 2. Push South (-Y) -> moves -Y and turns smoothly through 180 degrees to PI
+        val preSouthY = engine.player1.pos.y
+        repeat(60) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = -1f))
+        }
+        assertTrue("P1 moved South (-Y)", engine.player1.pos.y < preSouthY - 25f)
+        assertEquals(kotlin.math.PI.toFloat(), abs(engine.player1.headingAngle), 0.08f)
+
+        // Place P2 South of P1 and verify radar target lock & Southward missile launch work cleanly
+        engine.player2.pos = Vector3D(engine.player1.pos.x, engine.player1.pos.y - 45f, 9.5f)
+        repeat(24) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = -1f))
+        }
+        assertEquals("P2", engine.player1.lockedTargetId)
+        assertEquals(1.0f, engine.player1.lockProgress, 0.02f)
+
+        engine.projectiles.clear()
+        engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
+        val southMissile = engine.projectiles.single { it.ownerId == "P1" && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        assertTrue("South-facing missile launches Southward (-Y)", southMissile.velocity.y < -15f)
+        assertEquals("P2", southMissile.targetId)
+
+        // 3. Push West (-X) -> moves -X and turns toward -PI/2 without sticking on boundaries
+        val preWestX = engine.player1.pos.x
+        repeat(60) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = -1f, moveY = 0f))
+        }
+        assertTrue("P1 moved West (-X)", engine.player1.pos.x < preWestX - 25f)
+        assertEquals(-kotlin.math.PI.toFloat() * 0.5f, engine.player1.headingAngle, 0.08f)
+
+        // 4. Diagonal NE along boundary wall slides smoothly along maxX without locking Y movement
+        engine.player1.pos = Vector3D(engine.config.maxX, 0f, 9.5f)
+        repeat(45) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 0.7f, moveY = 0.7f))
+        }
+        assertEquals(engine.config.maxX, engine.player1.pos.x, 0.001f)
+        assertTrue("Sliding NE against East wall must still allow free +Y flight", engine.player1.pos.y > 15f)
+    }
 }

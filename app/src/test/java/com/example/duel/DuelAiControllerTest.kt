@@ -450,4 +450,87 @@ class DuelAiControllerTest {
             engine.elapsedMatchSec > 12f
         )
     }
+
+    @Test
+    fun `camera smoothly follows player across full arena independent of heading and opponent position`() {
+        val cfg = DuelConfig()
+        val cam = Camera3D(x = 0f, y = -420f + Camera3D.DEFAULT_FOLLOW_Y, z = Camera3D.DEFAULT_FOLLOW_Z)
+
+        // Flying to far East/North wall while opponent stays far South-West -> camera tracks player freely, never tethered back to P2
+        val p1Corner = Vector3D(cfg.maxX, cfg.maxY - 10f, 9.5f)
+        val p2Opposite = Vector3D(cfg.minX, cfg.minY + 10f, 9.5f)
+        val cornerTarget = DuelCameraFraming.computeCameraTarget(
+            p1Pos = p1Corner,
+            p2Pos = p2Opposite,
+            config = cfg,
+            p1Vel = Vector3D(35f, 20f, 0f),
+            p1HeadingAngle = kotlin.math.PI.toFloat() * 0.25f
+        )
+        assertTrue(
+            "Camera must follow player out to maxX without artificial X clamp blocking arena exploration (targetX=${cornerTarget.x})",
+            cornerTarget.x >= cfg.maxX
+        )
+        assertTrue(
+            "Camera must track player near maxY without being dragged backward by opponent (targetY=${cornerTarget.y})",
+            cornerTarget.y > cfg.maxY - 40f
+        )
+
+        // Turning South shifts camera follow Y smoothly so player remains clear of lower HUD without jumping
+        val northTarget = DuelCameraFraming.computeCameraTarget(
+            p1Pos = Vector3D(0f, 0f, 9.5f),
+            p2Pos = Vector3D(0f, -60f, 9.5f),
+            config = cfg,
+            p1Vel = Vector3D(0f, 30f, 0f),
+            p1HeadingAngle = 0f
+        )
+        val southTarget = DuelCameraFraming.computeCameraTarget(
+            p1Pos = Vector3D(0f, 0f, 9.5f),
+            p2Pos = Vector3D(0f, -60f, 9.5f),
+            config = cfg,
+            p1Vel = Vector3D(0f, -30f, 0f),
+            p1HeadingAngle = kotlin.math.PI.toFloat()
+        )
+        assertTrue(
+            "Turning South adjusts camera Y framing smoothly for clear South visibility",
+            southTarget.y < northTarget.y - 12f
+        )
+
+        repeat(40) {
+            DuelCameraFraming.updateCamera(
+                camera = cam,
+                p1Pos = Vector3D(120f, 180f, 9.5f),
+                p2Pos = p2Opposite,
+                deltaSec = DuelEngine.FIXED_DT,
+                config = cfg,
+                p1Vel = Vector3D(25f, 15f, 0f),
+                p1HeadingAngle = 0.8f
+            )
+        }
+        assertTrue("Smooth follow camera catches up toward player position", cam.x > 80f && cam.y > 100f)
+    }
+
+    @Test
+    fun `ai turns freely 360 degrees to engage opponent behind or to the flank`() {
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.SCOUT)
+        )
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        // Place P1 directly BEHIND (North of) P2 while P2 starts facing South (PI rad)
+        engine.player2.pos = Vector3D(0f, 0f, 9.5f)
+        engine.player1.pos = Vector3D(0f, 45f, 9.5f)
+
+        repeat(60) {
+            val aiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
+            engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+        }
+
+        assertTrue(
+            "AI must turn North (~0 rad) toward flanking/rear player instead of staying locked South (heading=${engine.player2.headingAngle})",
+            abs(engine.player2.headingAngle) < 0.75f
+        )
+    }
 }

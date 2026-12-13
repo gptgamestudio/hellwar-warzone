@@ -7,9 +7,11 @@ import com.example.game.model.HelicopterClass
 import com.example.game.model.HelicopterSkin
 import com.example.game.model.HelicopterUpgrades
 import com.example.game.model.PlayerProfile
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import kotlin.math.sin
 
 enum class PilotSlot {
     PLAYER_1,
@@ -74,6 +76,7 @@ data class DuelClassMovementTuning(
     val backwardAccelRate: Float = 14.0f,
     val reverseAccelRate: Float = 16.5f,
     val decelRate: Float = 11.5f,
+    val turnRateRadPerSec: Float = 6.4f,
     val bankSmoothRate: Float = 11.0f,
     val pitchSmoothRate: Float = 9.5f,
     val maxBankDegrees: Float = 22f,
@@ -93,6 +96,7 @@ data class DuelMovementTuning(
         backwardAccelRate = 15.0f,
         reverseAccelRate = 18.5f,
         decelRate = 12.6f,
+        turnRateRadPerSec = 7.4f,
         bankSmoothRate = 12.5f,
         pitchSmoothRate = 10.5f,
         maxBankDegrees = 24f,
@@ -105,6 +109,7 @@ data class DuelMovementTuning(
         backwardAccelRate = 13.6f,
         reverseAccelRate = 16.8f,
         decelRate = 11.4f,
+        turnRateRadPerSec = 6.6f,
         bankSmoothRate = 11.2f,
         pitchSmoothRate = 9.6f,
         maxBankDegrees = 22f,
@@ -117,6 +122,7 @@ data class DuelMovementTuning(
         backwardAccelRate = 11.2f,
         reverseAccelRate = 14.2f,
         decelRate = 9.8f,
+        turnRateRadPerSec = 5.8f,
         bankSmoothRate = 9.4f,
         pitchSmoothRate = 8.4f,
         maxBankDegrees = 20f,
@@ -129,6 +135,7 @@ data class DuelMovementTuning(
         backwardAccelRate = 8.2f,
         reverseAccelRate = 10.6f,
         decelRate = 7.8f,
+        turnRateRadPerSec = 4.6f,
         bankSmoothRate = 7.0f,
         pitchSmoothRate = 6.5f,
         maxBankDegrees = 17f,
@@ -620,6 +627,7 @@ data class DuelPilotState(
     var pos: Vector3D,
     var velocity: Vector3D = Vector3D(0f, 0f, 0f),
     val facingSign: Float,
+    var headingAngle: Float = if (facingSign >= 0f) 0f else kotlin.math.PI.toFloat(),
     var rollAngle: Float = 0f,
     var pitchAngle: Float = 0f,
     var mainRotorAngle: Float = 0f,
@@ -672,6 +680,10 @@ data class DuelPilotState(
     var isAlive: Boolean = true,
     val powerRating: Int
 ) {
+    fun forwardVectorXY(): Vector3D = Vector3D(sin(headingAngle), cos(headingAngle), 0f)
+
+    fun rightVectorXY(): Vector3D = Vector3D(cos(headingAngle), -sin(headingAngle), 0f)
+
     fun effectiveDurabilityRatio(): Float {
         val maxPool = maxHealth + maxArmor + maxShield
         if (maxPool <= 0f) return 0f
@@ -737,6 +749,7 @@ data class DuelPilotState(
                 balanceMode = balanceMode
             )
             val facingSign = if (slot == PilotSlot.PLAYER_1) 1f else -1f
+            val initialHeading = if (slot == PilotSlot.PLAYER_1) 0f else kotlin.math.PI.toFloat()
             return DuelPilotState(
                 pilotId = loadout.pilotId,
                 slot = slot,
@@ -747,6 +760,7 @@ data class DuelPilotState(
                 pos = Vector3D(0f, spawnY, DEFAULT_FLIGHT_ALTITUDE_Z),
                 velocity = Vector3D(0f, 0f, 0f),
                 facingSign = facingSign,
+                headingAngle = initialHeading,
                 health = stats.maxHealth,
                 maxHealth = stats.maxHealth,
                 armor = stats.maxArmor,

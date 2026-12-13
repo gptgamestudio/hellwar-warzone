@@ -17,12 +17,14 @@ import com.example.game.engine.Vector3D
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -260,11 +262,8 @@ class DuelEngine(
 
         val tuning = config.movementTuning.forClass(pilot.heloClass)
         val speed = pilot.flightSpeed * tuning.speedMultiplier
-        // Forward/backward asymmetry aligned with each pilot's facingSign (+Y for P1, -Y for P2)
-        val forwardComponent = dirY * pilot.facingSign
-        val yScale = if (forwardComponent < 0f) tuning.backwardSpeedScale else 1.0f
         val targetVelX = dirX * speed
-        val targetVelY = dirY * speed * yScale
+        val targetVelY = dirY * speed
 
         val prevVelX = pilot.velocity.x
         val prevVelY = pilot.velocity.y
@@ -282,12 +281,7 @@ class DuelEngine(
         }
 
         if (dirY != 0f) {
-            val accelRateY = when {
-                reversingY -> tuning.reverseAccelRate
-                forwardComponent < 0f -> tuning.backwardAccelRate
-                else -> tuning.normalAccelRate
-            }
-            val accelAlphaY = 1f - exp(-accelRateY * dt)
+            val accelAlphaY = 1f - exp(-(if (reversingY) tuning.reverseAccelRate else tuning.normalAccelRate) * dt)
             pilot.velocity.y += (targetVelY - pilot.velocity.y) * accelAlphaY
         } else {
             pilot.velocity.y *= (1f - decelAlpha)
@@ -299,7 +293,7 @@ class DuelEngine(
         pilot.pos.x += stepVelX * dt
         pilot.pos.y += stepVelY * dt
 
-        // Hard boundary clamp — strictly bounded arena with zero +Y auto-scroll
+        // Hard boundary clamp — strictly bounded arena with smooth wall sliding
         val clampedX = pilot.pos.x.coerceIn(config.minX, config.maxX)
         if (clampedX != pilot.pos.x) {
             pilot.pos.x = clampedX
@@ -311,11 +305,31 @@ class DuelEngine(
             pilot.velocity.y = 0f
         }
 
+        // Smooth 360-degree heading rotation toward joystick travel vector (independent of camera orientation)
+        var deltaHeading = 0f
+        if (inputLen > 0.02f) {
+            val targetHeading = atan2(dirX, dirY)
+            val headingDiff = normalizeAngleRad(targetHeading - pilot.headingAngle)
+            if (abs(headingDiff) > 0.0005f) {
+                val smoothStep = headingDiff * (1f - exp(-tuning.turnRateRadPerSec * dt))
+                val minLinearStep = min(abs(headingDiff), tuning.turnRateRadPerSec * 0.45f * dt) * sign(headingDiff)
+                deltaHeading = if (abs(smoothStep) >= abs(minLinearStep)) smoothStep else minLinearStep
+                pilot.headingAngle = normalizeAngleRad(pilot.headingAngle + deltaHeading)
+            }
+        }
+
+        val fwd = pilot.forwardVectorXY()
+        val right = pilot.rightVectorXY()
+        val safeSpeed = speed.coerceAtLeast(1f)
+        val fwdSpeedRatio = ((pilot.velocity.x * fwd.x + pilot.velocity.y * fwd.y) / safeSpeed).coerceIn(-1f, 1f)
+        val rightSpeedRatio = ((pilot.velocity.x * right.x + pilot.velocity.y * right.y) / safeSpeed).coerceIn(-1f, 1f)
+
         // Smooth hover altitude Z around 9.5f
         val hoverBob = if (inputLen <= 0.001f) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
+        val activeMoveRatio = min(1f, inputLen)
         val targetZ = (DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z +
-            forwardComponent * 1.5f +
-            abs(dirX) * 0.15f +
+            fwdSpeedRatio * 1.4f +
+            activeMoveRatio * 0.20f +
             hoverBob).coerceIn(7.8f, 11.2f)
         val zDiff = targetZ - pilot.pos.z
         val desiredVelZ = (zDiff * 3.2f).coerceIn(-5.5f, 5.5f)
@@ -323,14 +337,24 @@ class DuelEngine(
         pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
         pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
 
-        // Class-tuned bank/pitch tilt (relative to pilot facing direction)
+        // Class-tuned aerodynamic bank & pitch tilt in aircraft-local frame
         val maxBankRad = Math.toRadians(tuning.maxBankDegrees.toDouble()).toFloat()
-        val targetRoll = -dirX * pilot.facingSign * maxBankRad
+        val angularBankSignal = (deltaHeading / (tuning.turnRateRadPerSec * dt).coerceAtLeast(0.001f)).coerceIn(-1f, 1f)
+        val bankSignal = (rightSpeedRatio * 0.55f + angularBankSignal * 0.85f).coerceIn(-1f, 1f)
+        val targetRoll = -bankSignal * maxBankRad
         pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-tuning.bankSmoothRate * dt))
 
         val maxPitchRad = Math.toRadians(tuning.maxPitchDegrees.toDouble()).toFloat()
-        val targetPitch = forwardComponent * maxPitchRad
+        val targetPitch = fwdSpeedRatio * maxPitchRad
         pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-tuning.pitchSmoothRate * dt))
+    }
+
+    private fun normalizeAngleRad(angle: Float): Float {
+        var a = angle
+        val pi = PI.toFloat()
+        while (a > pi) a -= TWO_PI
+        while (a <= -pi) a += TWO_PI
+        return a
     }
 
     private fun enforcePilotSeparation() {
@@ -371,7 +395,8 @@ class DuelEngine(
         val dz = opponent.pos.z - pilot.pos.z
         val dist = sqrt(dx * dx + dy * dy + dz * dz)
 
-        val forwardDot = if (dist > 0.001f) (dy * pilot.facingSign) / dist else 0f
+        val fwd = pilot.forwardVectorXY()
+        val forwardDot = if (dist > 0.001f) (dx * fwd.x + dy * fwd.y) / dist else 0f
         val inForwardCone = dist <= pilot.radarRange && forwardDot >= TARGET_LOCK_MIN_FORWARD_DOT
 
         if (inForwardCone) {
@@ -451,20 +476,28 @@ class DuelEngine(
         pilot.mgCooldown = pilot.mgFireRate
         pilot.muzzleFlashTimer = 0.06f
 
-        val muzzleY = pilot.pos.y + 4.0f * pilot.facingSign
-        val muzzleZ = pilot.pos.z - 0.1f
-        val leftMuzzle = Vector3D(pilot.pos.x - 2.2f, muzzleY, muzzleZ)
-        val rightMuzzle = Vector3D(pilot.pos.x + 2.2f, muzzleY, muzzleZ)
+        val fwd = pilot.forwardVectorXY()
+        val right = pilot.rightVectorXY()
+        val muzzleBase = Vector3D(
+            pilot.pos.x + fwd.x * 4.0f,
+            pilot.pos.y + fwd.y * 4.0f,
+            pilot.pos.z - 0.1f
+        )
+        val leftMuzzle = Vector3D(muzzleBase.x - right.x * 2.2f, muzzleBase.y - right.y * 2.2f, muzzleBase.z)
+        val rightMuzzle = Vector3D(muzzleBase.x + right.x * 2.2f, muzzleBase.y + right.y * 2.2f, muzzleBase.z)
 
-        val dyForward = (opponent.pos.y - pilot.pos.y) * pilot.facingSign
-        val elevationVz = if (opponent.isAlive && dyForward > 2f && abs(opponent.pos.x - pilot.pos.x) <= 12f) {
+        val toOppX = opponent.pos.x - pilot.pos.x
+        val toOppY = opponent.pos.y - pilot.pos.y
+        val dyForward = toOppX * fwd.x + toOppY * fwd.y
+        val lateralError = abs(toOppX * right.x + toOppY * right.y)
+        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 12f) {
             val travelSec = dyForward.coerceAtLeast(8f) / AUTOCANNON_SPEED
             ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-12f, 14f)
         } else {
             0f
         }
 
-        val vel = Vector3D(0f, pilot.facingSign * AUTOCANNON_SPEED, elevationVz)
+        val vel = Vector3D(fwd.x * AUTOCANNON_SPEED, fwd.y * AUTOCANNON_SPEED, elevationVz)
         addProjectile(
             DuelProjectile(
                 id = nextProjectileId(),
@@ -496,17 +529,22 @@ class DuelEngine(
         pilot.rocketAmmo -= countToFire
         pilot.rocketCooldown = pilot.rocketCooldownMax
 
+        val fwd = pilot.forwardVectorXY()
+        val right = pilot.rightVectorXY()
+        val toOppX = opponent.pos.x - pilot.pos.x
+        val toOppY = opponent.pos.y - pilot.pos.y
+
         val spreads = listOf(-3.0f, -1.0f, 1.0f, 3.0f)
         val targetForward = opponent.isAlive &&
-            (opponent.pos.y - pilot.pos.y) * pilot.facingSign >= -6f &&
+            (toOppX * fwd.x + toOppY * fwd.y) >= -6f &&
             opponent.flareActiveTimer <= 0f
         val targetId = if (targetForward) opponent.pilotId else null
 
         for (i in 0 until countToFire) {
             val spread = spreads[i]
             val podOffset = Vector3D(
-                pilot.pos.x + spread * 0.9f,
-                pilot.pos.y + 2.8f * pilot.facingSign,
+                pilot.pos.x + fwd.x * 2.8f + right.x * (spread * 0.9f),
+                pilot.pos.y + fwd.y * 2.8f + right.y * (spread * 0.9f),
                 pilot.pos.z - 0.2f
             )
             addProjectile(
@@ -516,7 +554,11 @@ class DuelEngine(
                     targetId = targetId,
                     kind = DuelProjectileKind.MRL_ROCKET,
                     pos = podOffset,
-                    velocity = Vector3D(spread * 1.5f, pilot.facingSign * 26.0f, 0f),
+                    velocity = Vector3D(
+                        fwd.x * 26.0f + right.x * (spread * 1.5f),
+                        fwd.y * 26.0f + right.y * (spread * 1.5f),
+                        0f
+                    ),
                     damage = pilot.rocketDamage,
                     splashRadius = 4.2f,
                     life = 3.2f,
@@ -526,7 +568,7 @@ class DuelEngine(
             )
         }
         spawnDeterministicParticles(
-            Vector3D(pilot.pos.x, pilot.pos.y + 2.8f * pilot.facingSign, pilot.pos.z),
+            Vector3D(pilot.pos.x + fwd.x * 2.8f, pilot.pos.y + fwd.y * 2.8f, pilot.pos.z),
             Color(0xFFFFD600),
             count = 4,
             speed = 4f
@@ -548,12 +590,17 @@ class DuelEngine(
             null
         }
 
+        val fwd = pilot.forwardVectorXY()
+        val right = pilot.rightVectorXY()
         val isLeftPylon = pilot.nextMissilePodLeft
-        val lateralSign = (if (isLeftPylon) -1f else 1f) * pilot.facingSign
+        val lateralSign = if (isLeftPylon) -1f else 1f
         pilot.nextMissilePodLeft = !isLeftPylon
 
-        val podY = pilot.pos.y + 2.4f * pilot.facingSign
-        val podPos = Vector3D(pilot.pos.x + lateralSign * 4.2f, podY, pilot.pos.z - 0.3f)
+        val podPos = Vector3D(
+            pilot.pos.x + fwd.x * 2.4f + right.x * (lateralSign * 4.2f),
+            pilot.pos.y + fwd.y * 2.4f + right.y * (lateralSign * 4.2f),
+            pilot.pos.z - 0.3f
+        )
 
         addProjectile(
             DuelProjectile(
@@ -562,7 +609,11 @@ class DuelEngine(
                 targetId = targetId,
                 kind = DuelProjectileKind.GUIDED_MISSILE,
                 pos = podPos,
-                velocity = Vector3D(lateralSign * 1.8f, pilot.facingSign * 22.0f, 0f),
+                velocity = Vector3D(
+                    fwd.x * 22.0f + right.x * (lateralSign * 1.8f),
+                    fwd.y * 22.0f + right.y * (lateralSign * 1.8f),
+                    0f
+                ),
                 damage = pilot.missileDamage,
                 splashRadius = 4.0f,
                 life = 4.0f,
@@ -614,12 +665,14 @@ class DuelEngine(
     private fun triggerOverdrive(pilot: DuelPilotState) {
         pilot.overdriveCharge = 0f
         pilot.overdriveBeamTimer = 0.85f
+        val fwd = pilot.forwardVectorXY()
+        val right = pilot.rightVectorXY()
         val offsets = listOf(-4.2f, -2.1f, 0f, 2.1f, 4.2f)
         val plasmaDmg = pilot.mgDamage * 2.2f
         for (xOff in offsets) {
             val origin = Vector3D(
-                pilot.pos.x + xOff,
-                pilot.pos.y + 4.2f * pilot.facingSign,
+                pilot.pos.x + fwd.x * 4.2f + right.x * xOff,
+                pilot.pos.y + fwd.y * 4.2f + right.y * xOff,
                 pilot.pos.z - 0.1f
             )
             addProjectile(
@@ -628,14 +681,18 @@ class DuelEngine(
                     ownerId = pilot.pilotId,
                     kind = DuelProjectileKind.PLASMA_OVERDRIVE,
                     pos = origin,
-                    velocity = Vector3D(xOff * 1.4f, pilot.facingSign * OVERDRIVE_PLASMA_SPEED, 0f),
+                    velocity = Vector3D(
+                        fwd.x * OVERDRIVE_PLASMA_SPEED + right.x * (xOff * 1.4f),
+                        fwd.y * OVERDRIVE_PLASMA_SPEED + right.y * (xOff * 1.4f),
+                        0f
+                    ),
                     damage = plasmaDmg,
                     life = 2.0f
                 )
             )
         }
         spawnDeterministicParticles(
-            Vector3D(pilot.pos.x, pilot.pos.y + 3f * pilot.facingSign, pilot.pos.z),
+            Vector3D(pilot.pos.x + fwd.x * 3f, pilot.pos.y + fwd.y * 3f, pilot.pos.z),
             Color(0xFF00E5FF),
             count = 10,
             speed = 8f
