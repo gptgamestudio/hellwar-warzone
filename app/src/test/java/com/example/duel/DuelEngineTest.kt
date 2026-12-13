@@ -31,11 +31,16 @@ class DuelEngineTest {
 
     @Test
     fun `verify starting distance clamping and symmetric opposing spawns`() {
-        val defaultCfg = DuelConfig(startingDistance = 84f)
+        assertEquals(DuelConfig.BASELINE_STARTING_DISTANCE * 10f, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
+        assertEquals(840f, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
+
+        val defaultCfg = DuelConfig()
         val (defP1Y, defP2Y) = defaultCfg.computeSpawnYCoordinates()
-        assertEquals(84f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
-        assertEquals(-42f, defP1Y, 0.001f)
-        assertEquals(42f, defP2Y, 0.001f)
+        assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(-420f, defP1Y, 0.001f)
+        assertEquals(420f, defP2Y, 0.001f)
+        assertTrue(defP1Y in defaultCfg.minY..defaultCfg.maxY)
+        assertTrue(defP2Y in defaultCfg.minY..defaultCfg.maxY)
 
         val tooCloseCfg = DuelConfig(startingDistance = 5f)
         val (minP1Y, minP2Y) = tooCloseCfg.computeSpawnYCoordinates()
@@ -43,17 +48,18 @@ class DuelEngineTest {
         assertEquals(-12f, minP1Y, 0.001f)
         assertEquals(12f, minP2Y, 0.001f)
 
-        val tooFarCfg = DuelConfig(startingDistance = 200f)
+        val tooFarCfg = DuelConfig(startingDistance = 1500f)
         val (maxP1Y, maxP2Y) = tooFarCfg.computeSpawnYCoordinates()
-        assertEquals(116f, tooFarCfg.resolveClampedStartingDistance(), 0.001f)
-        assertEquals(-58f, maxP1Y, 0.001f)
-        assertEquals(58f, maxP2Y, 0.001f)
+        val expectedMaxSafe = (defaultCfg.maxY - defaultCfg.minY) - 2f * defaultCfg.edgeMarginY
+        assertEquals(expectedMaxSafe, tooFarCfg.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(-expectedMaxSafe * 0.5f, maxP1Y, 0.001f)
+        assertEquals(expectedMaxSafe * 0.5f, maxP2Y, 0.001f)
 
         val engine = DuelEngine(config = DuelConfig(countdownSec = 0f))
         assertEquals(PilotSlot.PLAYER_1, engine.player1.slot)
         assertEquals(PilotSlot.PLAYER_2, engine.player2.slot)
-        assertEquals(-42f, engine.player1.pos.y, 0.001f)
-        assertEquals(42f, engine.player2.pos.y, 0.001f)
+        assertEquals(-420f, engine.player1.pos.y, 0.001f)
+        assertEquals(420f, engine.player2.pos.y, 0.001f)
         assertEquals(1f, engine.player1.facingSign, 0.001f)
         assertEquals(-1f, engine.player2.facingSign, 0.001f)
     }
@@ -132,41 +138,62 @@ class DuelEngineTest {
         assertTrue("Ultimate has highest standardized shield", ultimate.maxShield > stealth.maxShield && stealth.maxShield > heavy.maxShield)
         assertTrue("Stealth has highest radar range & lock speed", stealth.radarRange > scout.radarRange && stealth.lockSpeed > scout.lockSpeed)
 
-        // Equalized 240 Twin MG DPS in STANDARDIZED mode
+        // Equalized 100 Twin MG DPS in STANDARDIZED mode (reduced from 240 for longer tactical fights)
         for (stats in listOf(scout, heavy, stealth, ultimate)) {
             val twinDps = (2f * stats.mgDamage) / stats.mgFireRate
-            assertEquals("Twin MG DPS must equalize to 240", 240f, twinDps, 0.05f)
+            assertEquals("Twin MG DPS must equalize to 100", 100f, twinDps, 0.05f)
         }
 
-        // Exact STANDARDIZED numbers check
-        assertEquals(138.75f, scout.maxHealth, 0.05f)
-        assertEquals(64.75f, scout.maxArmor, 0.05f)
-        assertEquals(74.00f, scout.maxShield, 0.05f)
+        // Exact STANDARDIZED numbers check (2x survivability pool, reduced autocannon & missile damage)
+        assertEquals(277.50f, scout.maxHealth, 0.05f)
+        assertEquals(129.50f, scout.maxArmor, 0.05f)
+        assertEquals(148.00f, scout.maxShield, 0.05f)
         assertEquals(40.60f, scout.flightSpeed, 0.05f)
-        assertEquals(12.00f, scout.mgDamage, 0.05f)
+        assertEquals(5.00f, scout.mgDamage, 0.05f)
         assertEquals(16.00f, scout.rocketDamage, 0.05f)
-        assertEquals(28.00f, scout.missileDamage, 0.05f)
+        assertEquals(18.00f, scout.missileDamage, 0.05f)
 
-        assertEquals(150.68f, heavy.maxHealth, 0.05f)
-        assertEquals(100.45f, heavy.maxArmor, 0.05f)
-        assertEquals(80.36f, heavy.maxShield, 0.05f)
+        assertEquals(301.36f, heavy.maxHealth, 0.05f)
+        assertEquals(200.90f, heavy.maxArmor, 0.05f)
+        assertEquals(160.72f, heavy.maxShield, 0.05f)
         assertEquals(26.68f, heavy.flightSpeed, 0.05f)
-        assertEquals(10.80f, heavy.mgDamage, 0.05f)
+        assertEquals(4.50f, heavy.mgDamage, 0.05f)
         assertEquals(24, heavy.maxRocketAmmo)
         assertEquals(12, heavy.maxMissileAmmo)
 
-        // Verify HANGAR_SCALED directly invokes HelicopterUpgrades helpers
+        // Verify HANGAR_SCALED applies symmetric duel survivability increase & weapon damage reduction
         val hangarStats = DuelStatCalculator.computeStats(
             heloClass = HelicopterClass.ULTIMATE_WAR,
             upgrades = bridged.upgrades,
             balanceMode = DuelStatBalanceMode.HANGAR_SCALED
         )
-        assertEquals(bridged.upgrades.calculateEffectiveHealth(HelicopterClass.ULTIMATE_WAR.baseHealth), hangarStats.maxHealth, 0.01f)
-        assertEquals(bridged.upgrades.calculateEffectiveArmor(HelicopterClass.ULTIMATE_WAR.baseArmor), hangarStats.maxArmor, 0.01f)
-        assertEquals(bridged.upgrades.calculateEffectiveShield(HelicopterClass.ULTIMATE_WAR.baseShield), hangarStats.maxShield, 0.01f)
+        assertEquals(
+            bridged.upgrades.calculateEffectiveHealth(HelicopterClass.ULTIMATE_WAR.baseHealth) * DuelStatCalculator.HANGAR_HEALTH_DUEL_SCALE,
+            hangarStats.maxHealth,
+            0.01f
+        )
+        assertEquals(
+            bridged.upgrades.calculateEffectiveArmor(HelicopterClass.ULTIMATE_WAR.baseArmor) * DuelStatCalculator.HANGAR_ARMOR_DUEL_SCALE,
+            hangarStats.maxArmor,
+            0.01f
+        )
+        assertEquals(
+            bridged.upgrades.calculateEffectiveShield(HelicopterClass.ULTIMATE_WAR.baseShield) * DuelStatCalculator.HANGAR_SHIELD_DUEL_SCALE,
+            hangarStats.maxShield,
+            0.01f
+        )
         assertEquals(6f + bridged.upgrades.defenseLevel * 2f, hangarStats.shieldRechargeRate, 0.01f)
         assertEquals(bridged.upgrades.calculateEffectiveSpeed(HelicopterClass.ULTIMATE_WAR.baseSpeed), hangarStats.flightSpeed, 0.01f)
-        assertEquals(bridged.upgrades.calculateEffectiveMgDamage(HelicopterClass.ULTIMATE_WAR.baseMgDamage), hangarStats.mgDamage, 0.01f)
+        assertEquals(
+            bridged.upgrades.calculateEffectiveMgDamage(HelicopterClass.ULTIMATE_WAR.baseMgDamage) * DuelStatCalculator.HANGAR_MG_DUEL_SCALE,
+            hangarStats.mgDamage,
+            0.01f
+        )
+        assertEquals(
+            bridged.upgrades.calculateEffectiveMissileDamage(HelicopterClass.ULTIMATE_WAR.baseMissileDamage) * DuelStatCalculator.HANGAR_MISSILE_DUEL_SCALE,
+            hangarStats.missileDamage,
+            0.01f
+        )
         assertEquals(bridged.upgrades.calculateEffectiveRocketAmmo(HelicopterClass.ULTIMATE_WAR.baseRocketCapacity), hangarStats.maxRocketAmmo)
         assertEquals(HelicopterClass.ULTIMATE_WAR.baseMissileCapacity + (bridged.upgrades.weaponLevel - 1) / 2, hangarStats.maxMissileAmmo)
     }
@@ -185,14 +212,14 @@ class DuelEngineTest {
         val ultimateLv1 = DuelStatCalculator.computeStats(HelicopterClass.ULTIMATE_WAR, lv1, DuelStatBalanceMode.POWER_BRACKET)
         val ultimateLv5 = DuelStatCalculator.computeStats(HelicopterClass.ULTIMATE_WAR, lv5, DuelStatBalanceMode.POWER_BRACKET)
 
-        assertEquals(570, scoutLv1.powerRating)
-        assertEquals(833, scoutLv5.powerRating)
-        assertEquals(696, stealthLv1.powerRating)
-        assertEquals(1014, stealthLv5.powerRating)
-        assertEquals(866, heavyLv1.powerRating)
-        assertEquals(1277, heavyLv5.powerRating)
-        assertEquals(1042, ultimateLv1.powerRating)
-        assertEquals(1523, ultimateLv5.powerRating)
+        assertEquals(610, scoutLv1.powerRating)
+        assertEquals(902, scoutLv5.powerRating)
+        assertEquals(722, stealthLv1.powerRating)
+        assertEquals(1069, stealthLv5.powerRating)
+        assertEquals(965, heavyLv1.powerRating)
+        assertEquals(1445, heavyLv5.powerRating)
+        assertEquals(1039, ultimateLv1.powerRating)
+        assertEquals(1547, ultimateLv5.powerRating)
 
         // Bracket classifications
         assertEquals(DuelPowerBracket.BRACKET_1, DuelPowerBracket.fromPowerRating(scoutLv1.powerRating))
@@ -258,44 +285,44 @@ class DuelEngineTest {
             player2Loadout = DuelPilotLoadout("P2", "P2", HelicopterClass.SCOUT)
         )
 
-        // Scout Lv1: Health=75, Armor=35, Shield=40
+        // Scout Lv1 in HANGAR_SCALED: Health=187.5 (75*2.5), Armor=56 (35*1.6), Shield=56 (40*1.4)
         val target = engine.player2
-        assertEquals(40f, target.shield, 0.001f)
-        assertEquals(35f, target.armor, 0.001f)
-        assertEquals(75f, target.health, 0.001f)
+        assertEquals(56f, target.shield, 0.001f)
+        assertEquals(56f, target.armor, 0.001f)
+        assertEquals(187.5f, target.health, 0.001f)
         assertEquals(1.0f, target.effectiveDurabilityRatio(), 0.0001f)
 
-        // Hit 1: 25 damage -> purely shield (no armor/health bleed-through)
-        val b1 = target.applySequentialDamage(25f)
-        assertEquals(25f, b1.shieldAbsorbed, 0.001f)
+        // Hit 1: 30 damage -> purely shield (no armor/health bleed-through)
+        val b1 = target.applySequentialDamage(30f)
+        assertEquals(30f, b1.shieldAbsorbed, 0.001f)
         assertEquals(0f, b1.armorAbsorbed, 0.001f)
         assertEquals(0f, b1.healthDamage, 0.001f)
-        assertEquals(15f, target.shield, 0.001f)
-        assertEquals(35f, target.armor, 0.001f)
-        assertEquals(75f, target.health, 0.001f)
+        assertEquals(26f, target.shield, 0.001f)
+        assertEquals(56f, target.armor, 0.001f)
+        assertEquals(187.5f, target.health, 0.001f)
 
-        // Hit 2: 30 damage -> remaining 15 shield + 15 armor, 0 health
-        val b2 = target.applySequentialDamage(30f)
-        assertEquals(15f, b2.shieldAbsorbed, 0.001f)
-        assertEquals(15f, b2.armorAbsorbed, 0.001f)
+        // Hit 2: 50 damage -> remaining 26 shield + 24 armor, 0 health
+        val b2 = target.applySequentialDamage(50f)
+        assertEquals(26f, b2.shieldAbsorbed, 0.001f)
+        assertEquals(24f, b2.armorAbsorbed, 0.001f)
         assertEquals(0f, b2.healthDamage, 0.001f)
         assertEquals(0f, target.shield, 0.001f)
-        assertEquals(20f, target.armor, 0.001f)
-        assertEquals(75f, target.health, 0.001f)
+        assertEquals(32f, target.armor, 0.001f)
+        assertEquals(187.5f, target.health, 0.001f)
 
-        // Hit 3: 45 damage -> remaining 20 armor + 25 health
-        val b3 = target.applySequentialDamage(45f)
+        // Hit 3: 62 damage -> remaining 32 armor + 30 health
+        val b3 = target.applySequentialDamage(62f)
         assertEquals(0f, b3.shieldAbsorbed, 0.001f)
-        assertEquals(20f, b3.armorAbsorbed, 0.001f)
-        assertEquals(25f, b3.healthDamage, 0.001f)
+        assertEquals(32f, b3.armorAbsorbed, 0.001f)
+        assertEquals(30f, b3.healthDamage, 0.001f)
         assertEquals(0f, target.armor, 0.001f)
-        assertEquals(50f, target.health, 0.001f)
+        assertEquals(157.5f, target.health, 0.001f)
         assertTrue(target.isAlive)
-        assertEquals(50f / 150f, target.effectiveDurabilityRatio(), 0.0001f)
+        assertEquals(157.5f / 299.5f, target.effectiveDurabilityRatio(), 0.0001f)
 
         // Overkill clamped >= 0 and sets isAlive = false
-        val b4 = target.applySequentialDamage(200f)
-        assertEquals(50f, b4.healthDamage, 0.001f)
+        val b4 = target.applySequentialDamage(300f)
+        assertEquals(157.5f, b4.healthDamage, 0.001f)
         assertEquals(0f, target.health, 0.001f)
         assertFalse(target.isAlive)
         assertEquals(0f, target.effectiveDurabilityRatio(), 0.0001f)
@@ -544,8 +571,8 @@ class DuelEngineTest {
         assertEquals(0, resetSnap.projectiles.size)
         assertEquals(0L, resetSnap.fixedStepCount)
         assertEquals(DuelOutcome.None, resetSnap.outcome)
-        assertEquals(-42f, resetSnap.player1.pos.y, 0.001f)
-        assertEquals(42f, resetSnap.player2.pos.y, 0.001f)
+        assertEquals(-420f, resetSnap.player1.pos.y, 0.001f)
+        assertEquals(420f, resetSnap.player2.pos.y, 0.001f)
         assertTrue(abs(resetSnap.player1.health - resetSnap.player1.maxHealth) < 0.001f)
         assertNotNull(resetSnap.player2)
     }
@@ -804,5 +831,32 @@ class DuelEngineTest {
         assertFalse("Eliminated pilot must never respawn", engine.player2.isAlive)
         assertEquals(DuelMatchStatus.FINISHED, engine.status)
         assertEquals("Simulation stays halted after KO", finishedStepCount, engine.fixedStepCount)
+    }
+
+    @Test
+    fun `verify symmetrical duel survivability produces longer yet winnable combat`() {
+        for (mode in listOf(DuelStatBalanceMode.STANDARDIZED, DuelStatBalanceMode.HANGAR_SCALED)) {
+            val engine = DuelEngine(
+                config = DuelConfig(countdownSec = 0f, startingDistance = 40f, statBalanceMode = mode),
+                player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+                player2Loadout = DuelPilotLoadout("P2", "AI", HelicopterClass.SCOUT)
+            )
+            // Symmetric stats on both sides
+            assertEquals(engine.player1.maxHealth, engine.player2.maxHealth, 0.001f)
+            assertEquals(engine.player1.mgDamage, engine.player2.mgDamage, 0.001f)
+            assertEquals(engine.player1.missileDamage, engine.player2.missileDamage, 0.001f)
+
+            // Hold autocannon fire directly at stationary opponent -> survives at least 3.0s (not instant melt) yet KO finishes reliably
+            var koTimeSec = -1f
+            for (step in 1..900) {
+                engine.stepFixed(p1Input = DuelInputState(isFiringMg = true), p2Input = DuelInputState())
+                if (engine.status == DuelMatchStatus.FINISHED) {
+                    koTimeSec = engine.elapsedMatchSec
+                    break
+                }
+            }
+            assertTrue("Mode $mode must end in decisive KO (not invincible), koTimeSec=$koTimeSec", koTimeSec > 0f)
+            assertTrue("Mode $mode must sustain longer engagement >= 3.0s before KO (actual=${koTimeSec}s)", koTimeSec >= 3.0f)
+        }
     }
 }

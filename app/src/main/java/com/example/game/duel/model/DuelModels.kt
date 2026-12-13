@@ -173,14 +173,15 @@ data class DuelConfig(
     }
 
     companion object {
-        const val DEFAULT_MIN_X = -85f
-        const val DEFAULT_MAX_X = 85f
-        const val DEFAULT_MIN_Y = -70f
-        const val DEFAULT_MAX_Y = 70f
+        const val BASELINE_STARTING_DISTANCE = 84f
+        const val DEFAULT_MIN_X = -220f
+        const val DEFAULT_MAX_X = 220f
+        const val DEFAULT_MIN_Y = -560f
+        const val DEFAULT_MAX_Y = 560f
         const val DEFAULT_EDGE_MARGIN_Y = 12f
         const val DEFAULT_MIN_STARTING_DISTANCE = 24f
-        const val DEFAULT_STARTING_DISTANCE = 84f
-        const val DEFAULT_MATCH_DURATION_SEC = 120f
+        const val DEFAULT_STARTING_DISTANCE = BASELINE_STARTING_DISTANCE * 10f
+        const val DEFAULT_MATCH_DURATION_SEC = 180f
         const val DEFAULT_COUNTDOWN_SEC = 5f
     }
 }
@@ -392,18 +393,22 @@ data class DuelComputedStats(
 )
 
 object DuelStatCalculator {
-    const val STANDARD_BASE_POOL = 300f
+    const val STANDARD_BASE_POOL = 600f
     const val STANDARD_SPEED_REF = 30f
     const val STANDARD_TANK_WEIGHT = 0.015f
-    const val STANDARD_TWIN_MG_DPS = 240f
+    const val STANDARD_TWIN_MG_DPS = 100f
     const val STANDARD_ROCKET_BASE_DAMAGE = 16f
-    const val STANDARD_MISSILE_BASE_DAMAGE = 28f
+    const val STANDARD_MISSILE_BASE_DAMAGE = 18f
     const val STANDARD_SHIELD_RECHARGE_RATE = 12f
     const val STANDARD_RADAR_BASE_RANGE = 65f
     const val STANDARD_RADAR_BASE_LOCK_SPEED = 3.5f
 
+    const val HANGAR_HEALTH_DUEL_SCALE = 2.50f
+    const val HANGAR_ARMOR_DUEL_SCALE = 1.60f
+    const val HANGAR_SHIELD_DUEL_SCALE = 1.40f
+    const val HANGAR_MG_DUEL_SCALE = 0.32f
     const val HANGAR_ROCKET_DUEL_SCALE = 0.28f
-    const val HANGAR_MISSILE_DUEL_SCALE = 0.35f
+    const val HANGAR_MISSILE_DUEL_SCALE = 0.22f
 
     const val ROCKET_COOLDOWN_SEC = 2.6f
     const val ROCKET_RECHARGE_SEC = 1.5f
@@ -527,14 +532,14 @@ object DuelStatCalculator {
             radarLevel = upgrades.radarLevel.coerceIn(1, 5)
         )
 
-        val maxHealth = clamped.calculateEffectiveHealth(heloClass.baseHealth)
-        val maxArmor = clamped.calculateEffectiveArmor(heloClass.baseArmor)
-        val maxShield = clamped.calculateEffectiveShield(heloClass.baseShield)
+        val maxHealth = clamped.calculateEffectiveHealth(heloClass.baseHealth) * HANGAR_HEALTH_DUEL_SCALE
+        val maxArmor = clamped.calculateEffectiveArmor(heloClass.baseArmor) * HANGAR_ARMOR_DUEL_SCALE
+        val maxShield = clamped.calculateEffectiveShield(heloClass.baseShield) * HANGAR_SHIELD_DUEL_SCALE
         val shieldRechargeRate = 6f + clamped.defenseLevel * 2f
         val flightSpeed = clamped.calculateEffectiveSpeed(heloClass.baseSpeed)
 
         val mgFireRate = nativeMgFireRate(heloClass)
-        val mgDamage = clamped.calculateEffectiveMgDamage(heloClass.baseMgDamage)
+        val mgDamage = clamped.calculateEffectiveMgDamage(heloClass.baseMgDamage) * HANGAR_MG_DUEL_SCALE
 
         val baseRocketDmg = nativeBaseRocketDamage(heloClass)
         val rocketDamage = clamped.calculateEffectiveRocketDamage(baseRocketDmg) * HANGAR_ROCKET_DUEL_SCALE

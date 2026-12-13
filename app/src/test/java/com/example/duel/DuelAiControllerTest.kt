@@ -183,14 +183,14 @@ class DuelAiControllerTest {
         val engine = DuelEngine(config = config)
         val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
 
-        // Inject an incoming P1 guided missile closing on AI at (0, 42, 9.5) from 18 units away
+        // Inject an incoming P1 guided missile closing on AI from 18 units away
         engine.projectiles.add(
             DuelProjectile(
                 id = "incoming_missile",
                 ownerId = engine.player1.pilotId,
                 targetId = engine.player2.pilotId,
                 kind = DuelProjectileKind.GUIDED_MISSILE,
-                pos = Vector3D(0.1f, 24f, 9.5f),
+                pos = Vector3D(0.1f, engine.player2.pos.y - 18f, 9.5f),
                 velocity = Vector3D(0f, 48f, 0f),
                 damage = 28f,
                 splashRadius = 4f,
@@ -330,10 +330,15 @@ class DuelAiControllerTest {
     }
 
     @Test
-    fun `dual helicopter camera framing keeps both aircraft visible on landscape viewports`() {
-        val p1Spawn = Vector3D(0f, -42f, 9.5f)
-        val p2Spawn = Vector3D(0f, 42f, 9.5f)
-        val camTarget = DuelCameraFraming.computeCameraTarget(p1Spawn, p2Spawn)
+    fun `dual helicopter camera framing keeps both aircraft visible on landscape viewports at 10x distance`() {
+        val defaultCfg = DuelConfig()
+        val (p1Y, p2Y) = defaultCfg.computeSpawnYCoordinates()
+        assertEquals(-420f, p1Y, 0.001f)
+        assertEquals(420f, p2Y, 0.001f)
+
+        val p1Spawn = Vector3D(0f, p1Y, 9.5f)
+        val p2Spawn = Vector3D(0f, p2Y, 9.5f)
+        val camTarget = DuelCameraFraming.computeCameraTarget(p1Spawn, p2Spawn, defaultCfg)
         val camera = Camera3D(x = camTarget.x, y = camTarget.y, z = camTarget.z)
 
         val viewports = listOf(
@@ -355,6 +360,20 @@ class DuelAiControllerTest {
             assertTrue(p2Screen.x in 0f..width)
             assertTrue(p2Screen.y in 0f..height)
             assertTrue("Opponent must render above player in landscape duel frame", p2Screen.y < p1Screen.y)
+        }
+
+        // Verify exploring far edges and flying past opponent still keeps local pilot centered in viewport
+        val edgeCases = listOf(
+            Vector3D(-200f, -300f, 9.5f) to Vector3D(200f, 350f, 9.5f),
+            Vector3D(180f, 220f, 9.5f) to Vector3D(-120f, -240f, 9.5f)
+        )
+        for ((p1Pos, p2Pos) in edgeCases) {
+            val target = DuelCameraFraming.computeCameraTarget(p1Pos, p2Pos, defaultCfg)
+            val edgeCam = Camera3D(x = target.x, y = target.y, z = target.z)
+            val p1Proj = edgeCam.project(p1Pos, 1920f, 1080f)
+            assertNotNull("Local pilot must remain projected when exploring", p1Proj)
+            assertTrue(p1Proj!!.screenPos.x in 0f..1920f)
+            assertTrue(p1Proj.screenPos.y in 0f..1080f)
         }
     }
 
@@ -386,6 +405,49 @@ class DuelAiControllerTest {
         assertEquals(
             1,
             engine.projectiles.count { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        )
+    }
+
+    @Test
+    fun `ai closes 10x starting distance maneuvers within bounds and finishes winnable battle`() {
+        val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.HANGAR_SCALED)
+        assertEquals(840f, config.resolveClampedStartingDistance(), 0.001f)
+
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "HUMAN", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.SCOUT)
+        )
+        val ai1 = DuelAiController(difficulty = DuelAiDifficulty.TACTICAL, aiSlot = PilotSlot.PLAYER_1)
+        val ai2 = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        // Simulate up to full 180s match at 60 FPS
+        var reachedCombatRange = false
+        for (step in 1..(180 * 60)) {
+            val snap = engine.state.value
+            val p1In = ai1.computeInput(snap, config, DuelEngine.FIXED_DT)
+            val p2In = ai2.computeInput(snap, config, DuelEngine.FIXED_DT)
+            engine.stepFixed(p1In, p2In)
+
+            assertTrue(engine.player1.pos.x in config.minX..config.maxX)
+            assertTrue(engine.player1.pos.y in config.minY..config.maxY)
+            assertTrue(engine.player2.pos.x in config.minX..config.maxX)
+            assertTrue(engine.player2.pos.y in config.minY..config.maxY)
+
+            val sep = abs(engine.player2.pos.y - engine.player1.pos.y)
+            if (sep <= 80f) {
+                reachedCombatRange = true
+            }
+            if (engine.status == DuelMatchStatus.FINISHED) {
+                break
+            }
+        }
+
+        assertTrue("Opponents must close 840u starting distance into combat range", reachedCombatRange)
+        assertEquals(DuelMatchStatus.FINISHED, engine.status)
+        assertTrue(
+            "10x distance + high HP duel should last beyond 12s (actual=${engine.elapsedMatchSec}s)",
+            engine.elapsedMatchSec > 12f
         )
     }
 }

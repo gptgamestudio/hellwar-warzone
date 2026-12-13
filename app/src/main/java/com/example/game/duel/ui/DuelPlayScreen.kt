@@ -54,19 +54,33 @@ import com.example.game.model.HelicopterUpgrades
 import com.example.game.model.PlayerProfile
 import com.example.game.network.TacticalSettingsManager
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 
 internal object DuelCameraFraming {
-    fun computeCameraTarget(p1Pos: Vector3D, p2Pos: Vector3D): Vector3D {
-        val anchorY = min(p1Pos.y, p2Pos.y - 8f).coerceAtMost(p1Pos.y)
-        val targetX = (p1Pos.x * 0.72f + p2Pos.x * 0.28f).coerceIn(-68f, 68f)
+    fun computeCameraTarget(
+        p1Pos: Vector3D,
+        p2Pos: Vector3D,
+        config: DuelConfig = DuelConfig()
+    ): Vector3D {
+        val anchorY = max(p1Pos.y - 24f, min(p1Pos.y, p2Pos.y - 8f)).coerceAtMost(p1Pos.y)
+        val lateralLead = ((p2Pos.x - p1Pos.x) * 0.28f).coerceIn(-18f, 18f)
+        val minCamX = (config.minX + 12f).coerceAtMost(0f)
+        val maxCamX = (config.maxX - 12f).coerceAtLeast(0f)
+        val targetX = (p1Pos.x + lateralLead).coerceIn(minCamX, maxCamX)
         val targetY = anchorY + Camera3D.DEFAULT_FOLLOW_Y
         return Vector3D(targetX, targetY, Camera3D.DEFAULT_FOLLOW_Z)
     }
 
-    fun updateCamera(camera: Camera3D, p1Pos: Vector3D, p2Pos: Vector3D, deltaSec: Float) {
+    fun updateCamera(
+        camera: Camera3D,
+        p1Pos: Vector3D,
+        p2Pos: Vector3D,
+        deltaSec: Float,
+        config: DuelConfig = DuelConfig()
+    ) {
         val safeDelta = deltaSec.coerceIn(0.001f, 0.1f)
-        val target = computeCameraTarget(p1Pos, p2Pos)
+        val target = computeCameraTarget(p1Pos, p2Pos, config)
         val smoothX = 1f - exp(-7.5f * safeDelta)
         val smoothY = 1f - exp(-8.0f * safeDelta)
         val smoothZ = 1f - exp(-5.0f * safeDelta)
@@ -186,7 +200,7 @@ fun DuelPlayScreen(
     }
 
     val initialTarget = remember(engine) {
-        DuelCameraFraming.computeCameraTarget(engine.player1.pos, engine.player2.pos)
+        DuelCameraFraming.computeCameraTarget(engine.player1.pos, engine.player2.pos, engine.config)
     }
     val camera = remember(engine) {
         Camera3D(x = initialTarget.x, y = initialTarget.y, z = initialTarget.z)
@@ -340,7 +354,7 @@ fun DuelPlayScreen(
                         audioSystem.playMissileLaunch()
                     }
 
-                    DuelCameraFraming.updateCamera(camera, engine.player1.pos, engine.player2.pos, delta)
+                    DuelCameraFraming.updateCamera(camera, engine.player1.pos, engine.player2.pos, delta, engine.config)
                 }
                 lastFrameTime = frameTimeNanos
                 frameTick++
