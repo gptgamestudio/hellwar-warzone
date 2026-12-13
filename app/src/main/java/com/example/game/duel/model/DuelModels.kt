@@ -67,6 +67,82 @@ data class DuelPilotLoadout(
     }
 }
 
+data class DuelClassMovementTuning(
+    val speedMultiplier: Float = 1.0f,
+    val backwardSpeedScale: Float = 0.92f,
+    val normalAccelRate: Float = 13.0f,
+    val backwardAccelRate: Float = 14.0f,
+    val reverseAccelRate: Float = 16.5f,
+    val decelRate: Float = 11.5f,
+    val bankSmoothRate: Float = 11.0f,
+    val pitchSmoothRate: Float = 9.5f,
+    val maxBankDegrees: Float = 22f,
+    val maxPitchDegrees: Float = 10f
+)
+
+/**
+ * Duel-only per-class flight handling profiles applied in DuelEngine without modifying Endless GameEngine.kt.
+ * Keeps class speed hierarchy (SCOUT > ULTIMATE_WAR > STEALTH > HEAVY_GUNSHIP) while giving agile aircraft
+ * smooth responsiveness and Heavy Gunship deliberate armored momentum.
+ */
+data class DuelMovementTuning(
+    val scout: DuelClassMovementTuning = DuelClassMovementTuning(
+        speedMultiplier = 1.04f,
+        backwardSpeedScale = 0.94f,
+        normalAccelRate = 13.8f,
+        backwardAccelRate = 15.0f,
+        reverseAccelRate = 18.5f,
+        decelRate = 12.6f,
+        bankSmoothRate = 12.5f,
+        pitchSmoothRate = 10.5f,
+        maxBankDegrees = 24f,
+        maxPitchDegrees = 11f
+    ),
+    val stealth: DuelClassMovementTuning = DuelClassMovementTuning(
+        speedMultiplier = 1.02f,
+        backwardSpeedScale = 0.93f,
+        normalAccelRate = 12.6f,
+        backwardAccelRate = 13.6f,
+        reverseAccelRate = 16.8f,
+        decelRate = 11.4f,
+        bankSmoothRate = 11.2f,
+        pitchSmoothRate = 9.6f,
+        maxBankDegrees = 22f,
+        maxPitchDegrees = 10f
+    ),
+    val ultimateWar: DuelClassMovementTuning = DuelClassMovementTuning(
+        speedMultiplier = 0.98f,
+        backwardSpeedScale = 0.91f,
+        normalAccelRate = 10.4f,
+        backwardAccelRate = 11.2f,
+        reverseAccelRate = 14.2f,
+        decelRate = 9.8f,
+        bankSmoothRate = 9.4f,
+        pitchSmoothRate = 8.4f,
+        maxBankDegrees = 20f,
+        maxPitchDegrees = 9.5f
+    ),
+    val heavyGunship: DuelClassMovementTuning = DuelClassMovementTuning(
+        speedMultiplier = 0.92f,
+        backwardSpeedScale = 0.88f,
+        normalAccelRate = 7.6f,
+        backwardAccelRate = 8.2f,
+        reverseAccelRate = 10.6f,
+        decelRate = 7.8f,
+        bankSmoothRate = 7.0f,
+        pitchSmoothRate = 6.5f,
+        maxBankDegrees = 17f,
+        maxPitchDegrees = 8f
+    )
+) {
+    fun forClass(heloClass: HelicopterClass): DuelClassMovementTuning = when (heloClass) {
+        HelicopterClass.SCOUT -> scout
+        HelicopterClass.STEALTH -> stealth
+        HelicopterClass.ULTIMATE_WAR -> ultimateWar
+        HelicopterClass.HEAVY_GUNSHIP -> heavyGunship
+    }
+}
+
 data class DuelConfig(
     val minX: Float = DEFAULT_MIN_X,
     val maxX: Float = DEFAULT_MAX_X,
@@ -78,6 +154,7 @@ data class DuelConfig(
     val matchDurationSec: Float = DEFAULT_MATCH_DURATION_SEC,
     val countdownSec: Float = DEFAULT_COUNTDOWN_SEC,
     val statBalanceMode: DuelStatBalanceMode = DuelStatBalanceMode.STANDARDIZED,
+    val movementTuning: DuelMovementTuning = DuelMovementTuning(),
     val empire: EmpireType = EmpireType.DRAGON,
     val seed: Long = 1337L
 ) {
@@ -104,7 +181,7 @@ data class DuelConfig(
         const val DEFAULT_MIN_STARTING_DISTANCE = 24f
         const val DEFAULT_STARTING_DISTANCE = 84f
         const val DEFAULT_MATCH_DURATION_SEC = 120f
-        const val DEFAULT_COUNTDOWN_SEC = 3f
+        const val DEFAULT_COUNTDOWN_SEC = 5f
     }
 }
 
@@ -112,11 +189,110 @@ data class DuelInputState(
     val moveX: Float = 0f,
     val moveY: Float = 0f,
     val isFiringMg: Boolean = false,
+    val fireMgTap: Boolean = false,
     val fireRockets: Boolean = false,
     val fireMissile: Boolean = false,
     val activateFlare: Boolean = false,
     val activateOverdrive: Boolean = false
 )
+
+/**
+ * Deterministic frame-synchronized latch for manual Duel controls.
+ * Preserves quick autocannon taps occurring between render/simulation ticks (including 120Hz frames)
+ * while cleanly clearing held and queued actions on release, cancellation, pause, countdown, or finish.
+ */
+class DuelManualFireInputLatch {
+    var joyX: Float = 0f
+    var joyY: Float = 0f
+    var isHoldingMg: Boolean = false
+        private set
+    var tapMgQueued: Boolean = false
+        private set
+    var fireRocketsQueued: Boolean = false
+        private set
+    var fireMissileQueued: Boolean = false
+        private set
+    var activateFlareQueued: Boolean = false
+        private set
+
+    fun onJoystick(x: Float, y: Float, controlsEnabled: Boolean) {
+        if (!controlsEnabled) {
+            joyX = 0f
+            joyY = 0f
+            return
+        }
+        joyX = if (x.isFinite()) x.coerceIn(-1f, 1f) else 0f
+        joyY = if (y.isFinite()) y.coerceIn(-1f, 1f) else 0f
+    }
+
+    fun onMgTap(controlsEnabled: Boolean) {
+        if (!controlsEnabled) {
+            clearAll()
+            return
+        }
+        tapMgQueued = true
+    }
+
+    fun onMgHoldChanged(holding: Boolean, controlsEnabled: Boolean) {
+        if (!controlsEnabled) {
+            isHoldingMg = false
+            tapMgQueued = false
+            return
+        }
+        isHoldingMg = holding
+    }
+
+    fun onFireRockets(controlsEnabled: Boolean) {
+        if (!controlsEnabled) return
+        fireRocketsQueued = true
+    }
+
+    fun onFireMissile(controlsEnabled: Boolean) {
+        if (!controlsEnabled) return
+        fireMissileQueued = true
+    }
+
+    fun onActivateFlare(controlsEnabled: Boolean) {
+        if (!controlsEnabled) return
+        activateFlareQueued = true
+    }
+
+    fun peekInput(status: DuelMatchStatus, isPaused: Boolean): DuelInputState {
+        if (status != DuelMatchStatus.ACTIVE || isPaused) {
+            clearAll()
+            return DuelInputState()
+        }
+        return DuelInputState(
+            moveX = joyX,
+            moveY = joyY,
+            isFiringMg = isHoldingMg,
+            fireMgTap = tapMgQueued,
+            fireRockets = fireRocketsQueued,
+            fireMissile = fireMissileQueued,
+            activateFlare = activateFlareQueued,
+            activateOverdrive = false
+        )
+    }
+
+    fun markSimulationStepped(stepsExecuted: Boolean) {
+        if (stepsExecuted) {
+            tapMgQueued = false
+            fireRocketsQueued = false
+            fireMissileQueued = false
+            activateFlareQueued = false
+        }
+    }
+
+    fun clearAll() {
+        joyX = 0f
+        joyY = 0f
+        isHoldingMg = false
+        tapMgQueued = false
+        fireRocketsQueued = false
+        fireMissileQueued = false
+        activateFlareQueued = false
+    }
+}
 
 enum class DuelProjectileKind {
     AUTOCANNON,
@@ -473,6 +649,7 @@ data class DuelPilotState(
     val missileCooldownMax: Float,
     var missileRechargeTimer: Float = 0f,
     val missileRechargeInterval: Float,
+    var nextMissilePodLeft: Boolean = true,
 
     var flareCooldown: Float = 0f,
     val flareCooldownMax: Float,

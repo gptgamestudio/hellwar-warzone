@@ -275,7 +275,7 @@ class DuelAiController(
         val hasSufficientLock = ai.lockedTargetId == opponent.pilotId &&
             ai.lockProgress >= difficulty.minMissileLockProgress
         val canFireMissile = ai.missileCooldown <= 0f &&
-            ai.missileAmmo >= 2 &&
+            ai.missileAmmo >= 1 &&
             !oppFlaring &&
             hasSufficientLock &&
             forwardDist > 14f &&
@@ -323,9 +323,9 @@ class DuelAiController(
             return DuelAiPosture.PRESSURE
         }
 
-        // Stealth & missile-ready pilots hold target lock cone when twin missiles are ready
+        // Stealth & missile-ready pilots hold target lock cone when guided missiles are ready
         if (ai.missileCooldown <= 0.3f &&
-            ai.missileAmmo >= 2 &&
+            ai.missileAmmo >= 1 &&
             opponent.flareActiveTimer <= 0f &&
             (dist3D > ai.radarRange * 0.92f || forwardDist < 20f || ai.lockProgress in 0.2f..0.95f)
         ) {

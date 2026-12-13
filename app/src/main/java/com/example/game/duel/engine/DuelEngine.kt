@@ -135,14 +135,31 @@ class DuelEngine(
         val clampedDelta = deltaSec.coerceIn(0f, MAX_FRAME_DELTA_SEC)
         stepAccumulatorSec += clampedDelta
 
+        var stepP1 = p1Input
+        var stepP2 = p2Input
         var stepsExecuted = 0
         while (stepAccumulatorSec + FIXED_DT_EPSILON >= FIXED_DT &&
             stepsExecuted < MAX_SUBSTEPS_PER_UPDATE &&
             status != DuelMatchStatus.FINISHED
         ) {
+            val statusBeforeStep = status
             stepAccumulatorSec = (stepAccumulatorSec - FIXED_DT).coerceAtLeast(0f)
-            runFixedStep(p1Input, p2Input)
+            runFixedStep(stepP1, stepP2)
             stepsExecuted++
+            if (statusBeforeStep == DuelMatchStatus.ACTIVE) {
+                stepP1 = stepP1.copy(
+                    fireMgTap = false,
+                    fireRockets = false,
+                    fireMissile = false,
+                    activateFlare = false
+                )
+                stepP2 = stepP2.copy(
+                    fireMgTap = false,
+                    fireRockets = false,
+                    fireMissile = false,
+                    activateFlare = false
+                )
+            }
         }
 
         if (stepsExecuted > 0) {
@@ -241,10 +258,11 @@ class DuelEngine(
             dirY = 0f
         }
 
-        val speed = pilot.flightSpeed
+        val tuning = config.movementTuning.forClass(pilot.heloClass)
+        val speed = pilot.flightSpeed * tuning.speedMultiplier
         // Forward/backward asymmetry aligned with each pilot's facingSign (+Y for P1, -Y for P2)
         val forwardComponent = dirY * pilot.facingSign
-        val yScale = if (forwardComponent < 0f) 0.92f else 1.0f
+        val yScale = if (forwardComponent < 0f) tuning.backwardSpeedScale else 1.0f
         val targetVelX = dirX * speed
         val targetVelY = dirY * speed * yScale
 
@@ -253,10 +271,10 @@ class DuelEngine(
         val reversingX = dirX * prevVelX < -0.1f
         val reversingY = dirY * prevVelY < -0.1f
 
-        val decelAlpha = 1f - exp(-DECEL_RATE * dt)
+        val decelAlpha = 1f - exp(-tuning.decelRate * dt)
 
         if (dirX != 0f) {
-            val accelAlphaX = 1f - exp(-(if (reversingX) REVERSE_ACCEL_RATE else NORMAL_ACCEL_RATE) * dt)
+            val accelAlphaX = 1f - exp(-(if (reversingX) tuning.reverseAccelRate else tuning.normalAccelRate) * dt)
             pilot.velocity.x += (targetVelX - pilot.velocity.x) * accelAlphaX
         } else {
             pilot.velocity.x *= (1f - decelAlpha)
@@ -265,9 +283,9 @@ class DuelEngine(
 
         if (dirY != 0f) {
             val accelRateY = when {
-                reversingY -> REVERSE_ACCEL_RATE
-                forwardComponent < 0f -> BACKWARD_ACCEL_RATE
-                else -> NORMAL_ACCEL_RATE
+                reversingY -> tuning.reverseAccelRate
+                forwardComponent < 0f -> tuning.backwardAccelRate
+                else -> tuning.normalAccelRate
             }
             val accelAlphaY = 1f - exp(-accelRateY * dt)
             pilot.velocity.y += (targetVelY - pilot.velocity.y) * accelAlphaY
@@ -276,8 +294,8 @@ class DuelEngine(
             if (abs(pilot.velocity.y) < 0.12f) pilot.velocity.y = 0f
         }
 
-        val stepVelX = if (reversingX) pilot.velocity.x else (prevVelX + pilot.velocity.x) * 0.5f
-        val stepVelY = if (reversingY) pilot.velocity.y else (prevVelY + pilot.velocity.y) * 0.5f
+        val stepVelX = (prevVelX + pilot.velocity.x) * 0.5f
+        val stepVelY = (prevVelY + pilot.velocity.y) * 0.5f
         pilot.pos.x += stepVelX * dt
         pilot.pos.y += stepVelY * dt
 
@@ -305,12 +323,14 @@ class DuelEngine(
         pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
         pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
 
-        // Bank/pitch tilt (relative to pilot facing direction)
-        val targetRoll = -dirX * pilot.facingSign * MAX_BANK_ANGLE_RAD
-        pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-12.0f * dt))
+        // Class-tuned bank/pitch tilt (relative to pilot facing direction)
+        val maxBankRad = Math.toRadians(tuning.maxBankDegrees.toDouble()).toFloat()
+        val targetRoll = -dirX * pilot.facingSign * maxBankRad
+        pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-tuning.bankSmoothRate * dt))
 
-        val targetPitch = forwardComponent * MAX_PITCH_ANGLE_RAD
-        pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-10.0f * dt))
+        val maxPitchRad = Math.toRadians(tuning.maxPitchDegrees.toDouble()).toFloat()
+        val targetPitch = forwardComponent * maxPitchRad
+        pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-tuning.pitchSmoothRate * dt))
     }
 
     private fun enforcePilotSeparation() {
@@ -416,13 +436,13 @@ class DuelEngine(
         if (input.activateOverdrive && pilot.overdriveCharge >= 100f) {
             triggerOverdrive(pilot)
         }
-        if (input.isFiringMg && pilot.mgCooldown <= 0f) {
+        if ((input.isFiringMg || input.fireMgTap) && pilot.mgCooldown <= 0f) {
             fireAutocannon(pilot, opponent)
         }
         if (input.fireRockets && pilot.rocketCooldown <= 0f && pilot.rocketAmmo > 0) {
             fireRocketSalvo(pilot, opponent)
         }
-        if (input.fireMissile && pilot.missileCooldown <= 0f && pilot.missileAmmo >= 2) {
+        if (input.fireMissile && pilot.missileCooldown <= 0f && pilot.missileAmmo >= 1) {
             fireGuidedMissiles(pilot, opponent)
         }
     }
@@ -514,8 +534,8 @@ class DuelEngine(
     }
 
     private fun fireGuidedMissiles(pilot: DuelPilotState, opponent: DuelPilotState) {
-        if (pilot.missileAmmo < 2) return
-        pilot.missileAmmo -= 2
+        if (pilot.missileAmmo < 1) return
+        pilot.missileAmmo -= 1
         pilot.missileCooldown = pilot.missileCooldownMax
 
         val targetId = if (pilot.lockedTargetId == opponent.pilotId &&
@@ -528,9 +548,12 @@ class DuelEngine(
             null
         }
 
+        val isLeftPylon = pilot.nextMissilePodLeft
+        val lateralSign = (if (isLeftPylon) -1f else 1f) * pilot.facingSign
+        pilot.nextMissilePodLeft = !isLeftPylon
+
         val podY = pilot.pos.y + 2.4f * pilot.facingSign
-        val leftPod = Vector3D(pilot.pos.x - 4.2f, podY, pilot.pos.z - 0.3f)
-        val rightPod = Vector3D(pilot.pos.x + 4.2f, podY, pilot.pos.z - 0.3f)
+        val podPos = Vector3D(pilot.pos.x + lateralSign * 4.2f, podY, pilot.pos.z - 0.3f)
 
         addProjectile(
             DuelProjectile(
@@ -538,8 +561,8 @@ class DuelEngine(
                 ownerId = pilot.pilotId,
                 targetId = targetId,
                 kind = DuelProjectileKind.GUIDED_MISSILE,
-                pos = leftPod,
-                velocity = Vector3D(-2.5f, pilot.facingSign * 22.0f, 0f),
+                pos = podPos,
+                velocity = Vector3D(lateralSign * 1.8f, pilot.facingSign * 22.0f, 0f),
                 damage = pilot.missileDamage,
                 splashRadius = 4.0f,
                 life = 4.0f,
@@ -547,23 +570,7 @@ class DuelEngine(
                 maxSpeed = 52f
             )
         )
-        addProjectile(
-            DuelProjectile(
-                id = nextProjectileId(),
-                ownerId = pilot.pilotId,
-                targetId = targetId,
-                kind = DuelProjectileKind.GUIDED_MISSILE,
-                pos = rightPod,
-                velocity = Vector3D(2.5f, pilot.facingSign * 22.0f, 0f),
-                damage = pilot.missileDamage,
-                splashRadius = 4.0f,
-                life = 4.0f,
-                homingTurnRate = 6.4f,
-                maxSpeed = 52f
-            )
-        )
-        spawnDeterministicParticles(leftPod, Color(0xFFFF6D00), count = 4, speed = 5f)
-        spawnDeterministicParticles(rightPod, Color(0xFFFF6D00), count = 4, speed = 5f)
+        spawnDeterministicParticles(podPos, Color(0xFFFF6D00), count = 4, speed = 5f)
     }
 
     private fun triggerFlares(pilot: DuelPilotState) {
@@ -893,12 +900,6 @@ class DuelEngine(
         private const val MAX_SUBSTEPS_PER_UPDATE = 6
         const val MIN_DUEL_SEPARATION = 14f
 
-        private const val NORMAL_ACCEL_RATE = 13.0f
-        private const val BACKWARD_ACCEL_RATE = 14.5f
-        private const val REVERSE_ACCEL_RATE = 22.0f
-        private const val DECEL_RATE = 15.5f
-        private val MAX_BANK_ANGLE_RAD = Math.toRadians(22.0).toFloat()
-        private val MAX_PITCH_ANGLE_RAD = Math.toRadians(10.0).toFloat()
         private const val TWO_PI = (kotlin.math.PI * 2.0).toFloat()
 
         const val AUTOCANNON_SPEED = 75.0f

@@ -357,4 +357,35 @@ class DuelAiControllerTest {
             assertTrue("Opponent must render above player in landscape duel frame", p2Screen.y < p1Screen.y)
         }
     }
+
+    @Test
+    fun `ai launches single guided missile with 1 ammo remaining without firing overdrive`() {
+        val config = DuelConfig(countdownSec = 0f)
+        val engine = DuelEngine(config = config)
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        engine.player1.pos = Vector3D(0f, -8f, 9.5f)
+        engine.player2.pos = Vector3D(0f, 40f, 9.5f)
+        engine.player2.missileAmmo = 1
+        engine.player2.missileCooldown = 0f
+        engine.player2.lockedTargetId = engine.player1.pilotId
+        engine.player2.lockProgress = 0.90f
+
+        val baseSnapshot = engine.state.value
+        val readySnapshot = baseSnapshot.copy(
+            player1 = engine.player1.copySnapshot(),
+            player2 = engine.player2.copySnapshot()
+        )
+
+        val aiInput = ai.computeInput(readySnapshot, config, DuelEngine.FIXED_DT)
+        assertTrue("AI must launch guided missile when exactly 1 missile remains", aiInput.fireMissile)
+        assertFalse(aiInput.activateOverdrive)
+
+        engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+        assertEquals(0, engine.player2.missileAmmo)
+        assertEquals(
+            1,
+            engine.projectiles.count { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        )
+    }
 }

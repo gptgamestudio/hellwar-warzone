@@ -38,7 +38,7 @@ import com.example.game.duel.ai.DuelAiController
 import com.example.game.duel.ai.DuelAiDifficulty
 import com.example.game.duel.engine.DuelEngine
 import com.example.game.duel.model.DuelConfig
-import com.example.game.duel.model.DuelInputState
+import com.example.game.duel.model.DuelManualFireInputLatch
 import com.example.game.duel.model.DuelMatchStatus
 import com.example.game.duel.model.DuelPilotLoadout
 import com.example.game.duel.model.DuelStatBalanceMode
@@ -166,7 +166,7 @@ fun DuelPlayScreen(
 
     val duelConfig = remember(balanceMode, selectedArena, rematchSeed) {
         DuelConfig(
-            countdownSec = 5.0f,
+            countdownSec = DuelConfig.DEFAULT_COUNTDOWN_SEC,
             matchDurationSec = DuelConfig.DEFAULT_MATCH_DURATION_SEC,
             statBalanceMode = balanceMode,
             empire = selectedArena,
@@ -204,26 +204,8 @@ fun DuelPlayScreen(
     var frameTick by remember { mutableLongStateOf(0L) }
     var isBannerVisible by remember { mutableStateOf(true) }
 
-    // Mutable local pilot input holder read by the 60 FPS loop
-    val inputHolder = remember {
-        object {
-            var joyX: Float = 0f
-            var joyY: Float = 0f
-            var isFiringMg: Boolean = false
-            var fireRocketsOnce: Boolean = false
-            var fireMissileOnce: Boolean = false
-            var activateFlareOnce: Boolean = false
-
-            fun clearAll() {
-                joyX = 0f
-                joyY = 0f
-                isFiringMg = false
-                fireRocketsOnce = false
-                fireMissileOnce = false
-                activateFlareOnce = false
-            }
-        }
-    }
+    // Frame-synchronized manual input latch read by the 60 FPS loop
+    val inputLatch = remember(engine) { DuelManualFireInputLatch() }
 
     // Track countdown / combat SFX & music phase transitions cleanly
     var previousStatus by remember { mutableStateOf(DuelMatchStatus.COUNTDOWN) }
@@ -286,7 +268,7 @@ fun DuelPlayScreen(
             when (event) {
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
-                    inputHolder.clearAll()
+                    inputLatch.clearAll()
                     if (!isExiting && !latestFullScreenAdShowing && engine.status != DuelMatchStatus.FINISHED) {
                         isPaused = true
                     }
@@ -317,7 +299,7 @@ fun DuelPlayScreen(
             isExiting = true
             onReturnToMenu()
         } else {
-            inputHolder.clearAll()
+            inputLatch.clearAll()
             isPaused = !isPaused
         }
     }
@@ -336,26 +318,7 @@ fun DuelPlayScreen(
                     val preP1Missiles = engine.player1.missileAmmo
                     val preP1Muzzle = engine.player1.muzzleFlashTimer
 
-                    val p1Input = if (engine.status == DuelMatchStatus.ACTIVE) {
-                        val rocketsNow = inputHolder.fireRocketsOnce
-                        val missileNow = inputHolder.fireMissileOnce
-                        val flareNow = inputHolder.activateFlareOnce
-                        inputHolder.fireRocketsOnce = false
-                        inputHolder.fireMissileOnce = false
-                        inputHolder.activateFlareOnce = false
-                        DuelInputState(
-                            moveX = inputHolder.joyX,
-                            moveY = inputHolder.joyY,
-                            isFiringMg = inputHolder.isFiringMg,
-                            fireRockets = rocketsNow,
-                            fireMissile = missileNow,
-                            activateFlare = flareNow,
-                            activateOverdrive = false
-                        )
-                    } else {
-                        inputHolder.clearAll()
-                        DuelInputState()
-                    }
+                    val p1Input = inputLatch.peekInput(status = engine.status, isPaused = isPaused)
 
                     val p2Input = aiController.computeInput(
                         snapshot = engine.state.value,
@@ -363,7 +326,9 @@ fun DuelPlayScreen(
                         dt = delta
                     )
 
+                    val preStepCount = engine.fixedStepCount
                     engine.update(deltaSec = delta, p1Input = p1Input, p2Input = p2Input)
+                    inputLatch.markSimulationStepped(engine.fixedStepCount > preStepCount)
 
                     if (engine.player1.muzzleFlashTimer > preP1Muzzle + 0.01f) {
                         audioSystem.playMachineGun()
@@ -425,31 +390,22 @@ fun DuelPlayScreen(
                     cameraZoom = cameraZoom,
                     isPaused = isPaused,
                     onJoystickInput = { x, y ->
-                        if (engine.status == DuelMatchStatus.ACTIVE && !isPaused) {
-                            inputHolder.joyX = x
-                            inputHolder.joyY = y
-                        } else {
-                            inputHolder.joyX = 0f
-                            inputHolder.joyY = 0f
-                        }
+                        inputLatch.onJoystick(x, y, controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
                     onMgFireHoldingChange = { holding ->
-                        inputHolder.isFiringMg = holding && engine.status == DuelMatchStatus.ACTIVE && !isPaused
+                        inputLatch.onMgHoldChanged(holding, controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
+                    },
+                    onMgFireTap = {
+                        inputLatch.onMgTap(controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
                     onFireRockets = {
-                        if (engine.status == DuelMatchStatus.ACTIVE && !isPaused) {
-                            inputHolder.fireRocketsOnce = true
-                        }
+                        inputLatch.onFireRockets(controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
                     onFireMissile = {
-                        if (engine.status == DuelMatchStatus.ACTIVE && !isPaused) {
-                            inputHolder.fireMissileOnce = true
-                        }
+                        inputLatch.onFireMissile(controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
                     onActivateFlare = {
-                        if (engine.status == DuelMatchStatus.ACTIVE && !isPaused) {
-                            inputHolder.activateFlareOnce = true
-                        }
+                        inputLatch.onActivateFlare(controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
                     onZoomOut = {
                         cameraZoom = camera.zoomOut()
@@ -458,7 +414,7 @@ fun DuelPlayScreen(
                         cameraZoom = camera.zoomIn()
                     },
                     onPauseClick = {
-                        inputHolder.clearAll()
+                        inputLatch.clearAll()
                         isPaused = true
                     },
                     onResumeClick = {
@@ -466,7 +422,7 @@ fun DuelPlayScreen(
                     },
                     onRematchClick = {
                         isPaused = false
-                        inputHolder.clearAll()
+                        inputLatch.clearAll()
                         aiController.reset()
                         camera.resetZoom()
                         cameraZoom = camera.zoom
@@ -476,12 +432,12 @@ fun DuelPlayScreen(
                     },
                     onChangeSetupClick = {
                         isExiting = true
-                        inputHolder.clearAll()
+                        inputLatch.clearAll()
                         onChangeSetup()
                     },
                     onReturnToMenuClick = {
                         isExiting = true
-                        inputHolder.clearAll()
+                        inputLatch.clearAll()
                         onReturnToMenu()
                     },
                     hapticsEnabled = tacticalSettings.hapticsEnabled,

@@ -62,6 +62,6 @@
     <string name="duel_hud_pause_desc">Pause 1v1 duel</string>
     <string name="duel_hud_fire_desc">Fire twin autocannons</string>
     <string name="duel_hud_rocket_desc">Launch MRL rocket salvo</string>
-    <string name="duel_hud_missile_desc">Launch twin guided missiles</string>
+    <string name="duel_hud_missile_desc">Launch guided missile</string>
     <string name="duel_hud_flare_desc">Deploy countermeasure flares</string>
 </resources>

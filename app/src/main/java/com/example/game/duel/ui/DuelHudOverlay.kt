@@ -118,6 +118,7 @@ fun DuelHudOverlay(
     isPaused: Boolean,
     onJoystickInput: (Float, Float) -> Unit,
     onMgFireHoldingChange: (Boolean) -> Unit,
+    onMgFireTap: () -> Unit = {},
     onFireRockets: () -> Unit,
     onFireMissile: () -> Unit,
     onActivateFlare: () -> Unit,
@@ -357,7 +358,7 @@ fun DuelHudOverlay(
                     modifier = Modifier.testTag("duel_flare_button")
                 )
 
-                val missileReady = controlsEnabled && p1.missileCooldown <= 0f && p1.missileAmmo >= 2
+                val missileReady = controlsEnabled && p1.missileCooldown <= 0f && p1.missileAmmo >= 1
                 val missileBadge = if (p1.missileCooldown > 0f) {
                     "${ceil(p1.missileCooldown).toInt()}s"
                 } else {
@@ -390,6 +391,7 @@ fun DuelHudOverlay(
                     sizeDp = primaryBtnSize,
                     isEnabled = controlsEnabled,
                     onHoldChanged = onMgFireHoldingChange,
+                    onFireTap = onMgFireTap,
                     onPressPulse = pulseHaptic,
                     modifier = Modifier.testTag("duel_fire_mg_button")
                 )
@@ -867,6 +869,7 @@ private fun DuelHoldFireButton(
     sizeDp: Dp,
     isEnabled: Boolean,
     onHoldChanged: (Boolean) -> Unit,
+    onFireTap: () -> Unit,
     onPressPulse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -909,6 +912,7 @@ private fun DuelHoldFireButton(
                     down.consume()
                     isHolding = true
                     onPressPulse()
+                    onFireTap()
                     onHoldChanged(true)
                     try {
                         while (true) {

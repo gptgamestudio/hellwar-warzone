@@ -3,6 +3,7 @@ package com.example.duel
 import com.example.game.duel.engine.DuelEngine
 import com.example.game.duel.model.DuelConfig
 import com.example.game.duel.model.DuelInputState
+import com.example.game.duel.model.DuelManualFireInputLatch
 import com.example.game.duel.model.DuelMatchStatus
 import com.example.game.duel.model.DuelOutcome
 import com.example.game.duel.model.DuelPilotLoadout
@@ -318,15 +319,15 @@ class DuelEngineTest {
         engine.stepFixed(p1Input = DuelInputState(fireRockets = true))
         assertEquals(initialRockets - 4, engine.player1.rocketAmmo)
 
-        // Fire twin missiles -> consumes 2, enters 3.6s cooldown
+        // Fire single guided missile -> consumes 1, enters 3.6s cooldown
         engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
-        assertEquals(initialMissiles - 2, engine.player1.missileAmmo)
-        assertEquals(2, engine.projectiles.count { it.kind == DuelProjectileKind.GUIDED_MISSILE })
+        assertEquals(initialMissiles - 1, engine.player1.missileAmmo)
+        assertEquals(1, engine.projectiles.count { it.kind == DuelProjectileKind.GUIDED_MISSILE })
         assertTrue(engine.player1.missileCooldown > 3.5f)
 
         // Immediate second missile press blocked by cooldown
         engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
-        assertEquals(initialMissiles - 2, engine.player1.missileAmmo)
+        assertEquals(initialMissiles - 1, engine.player1.missileAmmo)
 
         // Advance 3.6 seconds -> cooldown clears and rocket/missile ammo recharges
         repeat(216) {
@@ -335,7 +336,7 @@ class DuelEngineTest {
         assertEquals(0f, engine.player1.rocketCooldown, 0.001f)
         assertEquals(0f, engine.player1.missileCooldown, 0.001f)
         assertTrue("Rockets recharge over time", engine.player1.rocketAmmo > initialRockets - 4)
-        assertTrue("Missiles recharge over time", engine.player1.missileAmmo > initialMissiles - 2)
+        assertTrue("Missiles recharge over time", engine.player1.missileAmmo > initialMissiles - 1)
     }
 
     @Test
@@ -356,17 +357,18 @@ class DuelEngineTest {
         assertEquals("P2", engine.player1.lockedTargetId)
         assertEquals(1.0f, engine.player1.lockProgress, 0.01f)
 
-        // Launch twin guided missiles and verify homing bends velocity toward +X (P2 is at x = 14)
+        // Launch single guided missile and verify homing bends velocity toward +X (P2 is at x = 14)
         engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
         val missiles = engine.projectiles.filter { it.kind == DuelProjectileKind.GUIDED_MISSILE }
-        assertEquals(2, missiles.size)
+        assertEquals(1, missiles.size)
         assertTrue(missiles.all { it.targetId == "P2" })
 
         repeat(20) {
             engine.stepFixed(DuelInputState(), DuelInputState())
         }
         val activeMissiles = engine.projectiles.filter { it.kind == DuelProjectileKind.GUIDED_MISSILE }
-        assertTrue("Homing missiles curve right toward x=+14", activeMissiles.all { it.velocity.x > 3f })
+        assertEquals(1, activeMissiles.size)
+        assertTrue("Homing missile curves right toward x=+14", activeMissiles.all { it.velocity.x > 3f })
 
         // Move missiles into flare radius and trigger P2 countermeasure flares -> intercepted + cooldown active
         activeMissiles.forEach { m ->
@@ -546,5 +548,261 @@ class DuelEngineTest {
         assertEquals(42f, resetSnap.player2.pos.y, 0.001f)
         assertTrue(abs(resetSnap.player1.health - resetSnap.player1.maxHealth) < 0.001f)
         assertNotNull(resetSnap.player2)
+    }
+
+    @Test
+    fun `verify single missile alternates wing pylons works with 1 ammo and never auto fires second missile`() {
+        val engine = DuelEngine(
+            config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED)
+        )
+        val initialP1Ammo = engine.player1.missileAmmo
+        val initialP2Ammo = engine.player2.missileAmmo
+
+        // Launch 1: P1 left pylon (-X), P2 left pylon (+X since facing -Y)
+        engine.stepFixed(
+            p1Input = DuelInputState(fireMissile = true),
+            p2Input = DuelInputState(fireMissile = true)
+        )
+        assertEquals(initialP1Ammo - 1, engine.player1.missileAmmo)
+        assertEquals(initialP2Ammo - 1, engine.player2.missileAmmo)
+
+        val firstP1Missile = engine.projectiles.single { it.ownerId == engine.player1.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        val firstP2Missile = engine.projectiles.single { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        assertTrue("P1 first missile launches from left wing", firstP1Missile.pos.x < engine.player1.pos.x - 2f)
+        assertTrue("P2 first missile launches from its left wing", firstP2Missile.pos.x > engine.player2.pos.x + 2f)
+
+        // Idle frames must never auto-launch a second missile
+        repeat(216) {
+            engine.stepFixed(DuelInputState(), DuelInputState())
+        }
+        assertEquals(
+            "No automatic second missile may spawn without another press",
+            0,
+            engine.projectiles.count { it.kind == DuelProjectileKind.GUIDED_MISSILE && it.id !in setOf(firstP1Missile.id, firstP2Missile.id) }
+        )
+
+        // Launch 2: alternates to opposite wing pylons
+        engine.projectiles.clear()
+        engine.stepFixed(
+            p1Input = DuelInputState(fireMissile = true),
+            p2Input = DuelInputState(fireMissile = true)
+        )
+        val secondP1Missile = engine.projectiles.single { it.ownerId == engine.player1.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        val secondP2Missile = engine.projectiles.single { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        assertTrue("P1 second missile alternates to right wing", secondP1Missile.pos.x > engine.player1.pos.x + 2f)
+        assertTrue("P2 second missile alternates to its right wing", secondP2Missile.pos.x < engine.player2.pos.x - 2f)
+
+        // Verify launching works cleanly with exactly 1 missile remaining and blocks when 0
+        repeat(220) { engine.stepFixed() }
+        engine.projectiles.clear()
+        engine.player1.missileAmmo = 1
+        engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
+        assertEquals(0, engine.player1.missileAmmo)
+        assertEquals(1, engine.projectiles.count { it.ownerId == engine.player1.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE })
+
+        repeat(220) { engine.stepFixed() }
+        engine.projectiles.clear()
+        engine.player1.missileAmmo = 0
+        engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
+        assertEquals(0, engine.projectiles.count { it.ownerId == engine.player1.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE })
+    }
+
+    @Test
+    fun `verify autocannon manual tap latch hold continuity release stop and clear guarantees`() {
+        val engine = DuelEngine(config = DuelConfig(countdownSec = 0f))
+
+        // Idle produces zero autocannon shots
+        repeat(30) { engine.stepFixed(DuelInputState(), DuelInputState()) }
+        assertTrue("Idle helicopter must never fire autocannon", engine.projectiles.isEmpty())
+
+        // Single tap queued on 1 frame fires 1 twin burst and stops immediately afterward
+        engine.stepFixed(p1Input = DuelInputState(fireMgTap = true))
+        assertEquals(2, engine.projectiles.count { it.kind == DuelProjectileKind.AUTOCANNON })
+        engine.projectiles.clear()
+        repeat(20) { engine.stepFixed(DuelInputState(), DuelInputState()) }
+        assertEquals("Releasing tap must stop firing immediately", 0, engine.projectiles.size)
+
+        // Holding FIRE continuously fires per mgFireRate and stops immediately when released
+        repeat(15) {
+            engine.stepFixed(p1Input = DuelInputState(isFiringMg = true))
+        }
+        val burstCount = engine.projectiles.count { it.kind == DuelProjectileKind.AUTOCANNON }
+        assertTrue("Held fire should emit multiple autocannon bursts (found $burstCount)", burstCount >= 4)
+
+        engine.projectiles.clear()
+        repeat(20) {
+            engine.stepFixed(p1Input = DuelInputState(isFiringMg = false))
+        }
+        assertEquals("Releasing hold must stop immediately", 0, engine.projectiles.size)
+
+        // Substep safety: laggy 3-substep update with only fireMgTap fires once (not 3x)
+        engine.resetMatch()
+        engine.player1.mgCooldown = 0f
+        engine.update(0.05f, p1Input = DuelInputState(fireMgTap = true))
+        assertEquals(2, engine.projectiles.count { it.kind == DuelProjectileKind.AUTOCANNON })
+
+        // Test DuelManualFireInputLatch for fast tap between 120Hz frames + clear on pause/countdown/end
+        val latch = DuelManualFireInputLatch()
+        latch.onMgTap(controlsEnabled = true)
+        latch.onMgHoldChanged(true, controlsEnabled = true)
+        latch.onMgHoldChanged(false, controlsEnabled = true) // Finger lifted before frame tick!
+
+        val frameInput120HzNoStep = latch.peekInput(DuelMatchStatus.ACTIVE, isPaused = false)
+        assertTrue("Tap latch must survive quick release before next frame", frameInput120HzNoStep.fireMgTap)
+        assertFalse(frameInput120HzNoStep.isFiringMg)
+        latch.markSimulationStepped(stepsExecuted = false) // 120Hz intermediate frame with 0 substeps
+
+        val nextTickInput = latch.peekInput(DuelMatchStatus.ACTIVE, isPaused = false)
+        assertTrue("Tap latch stays intact until simulation steps", nextTickInput.fireMgTap)
+        latch.markSimulationStepped(stepsExecuted = true)
+
+        val postStepInput = latch.peekInput(DuelMatchStatus.ACTIVE, isPaused = false)
+        assertFalse("Tap latch clears once consumed by simulation step", postStepInput.fireMgTap)
+        assertFalse(postStepInput.isFiringMg)
+
+        // Pause / Countdown / Finished clear both hold and queued tap immediately
+        latch.onMgHoldChanged(true, controlsEnabled = true)
+        latch.onMgTap(controlsEnabled = true)
+        val pausedInput = latch.peekInput(DuelMatchStatus.ACTIVE, isPaused = true)
+        assertFalse(pausedInput.isFiringMg)
+        assertFalse(pausedInput.fireMgTap)
+        assertFalse(latch.isHoldingMg)
+        assertFalse(latch.tapMgQueued)
+
+        latch.onMgHoldChanged(true, controlsEnabled = true)
+        latch.onMgTap(controlsEnabled = true)
+        val countdownInput = latch.peekInput(DuelMatchStatus.COUNTDOWN, isPaused = false)
+        assertFalse(countdownInput.isFiringMg)
+        assertFalse(countdownInput.fireMgTap)
+
+        latch.onMgHoldChanged(true, controlsEnabled = true)
+        latch.onMgTap(controlsEnabled = true)
+        val finishedInput = latch.peekInput(DuelMatchStatus.FINISHED, isPaused = false)
+        assertFalse(finishedInput.isFiringMg)
+        assertFalse(finishedInput.fireMgTap)
+    }
+
+    @Test
+    fun `verify class specific duel movement tuning preserves speed hierarchy responsiveness and symmetry`() {
+        val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED)
+
+        fun simulateClassTravel(heloClass: HelicopterClass, steps: Int): Pair<Float, Float> {
+            val engine = DuelEngine(
+                config = config,
+                player1Loadout = DuelPilotLoadout("P1", "P1", heloClass),
+                player2Loadout = DuelPilotLoadout("P2", "P2", heloClass)
+            )
+            val startX = engine.player1.pos.x
+            repeat(steps) {
+                engine.stepFixed(
+                    p1Input = DuelInputState(moveX = 1f, moveY = 0f),
+                    p2Input = DuelInputState(moveX = -1f, moveY = 0f)
+                )
+            }
+            // Verify P1 and P2 of the same class move symmetrically
+            assertEquals(
+                "Human and AI pilots of $heloClass must have identical lateral acceleration symmetry",
+                abs(engine.player1.pos.x - startX),
+                abs(engine.player2.pos.x - startX),
+                0.001f
+            )
+            return engine.player1.pos.x to abs(engine.player1.velocity.x)
+        }
+
+        val (scoutDisp, scoutVel) = simulateClassTravel(HelicopterClass.SCOUT, 90)
+        val (ultimateDisp, ultimateVel) = simulateClassTravel(HelicopterClass.ULTIMATE_WAR, 90)
+        val (stealthDisp, stealthVel) = simulateClassTravel(HelicopterClass.STEALTH, 90)
+        val (heavyDisp, heavyVel) = simulateClassTravel(HelicopterClass.HEAVY_GUNSHIP, 90)
+
+        assertTrue(
+            "Cruise speed hierarchy must preserve SCOUT > ULTIMATE_WAR > STEALTH > HEAVY_GUNSHIP ($scoutVel, $ultimateVel, $stealthVel, $heavyVel)",
+            scoutVel > ultimateVel && ultimateVel > stealthVel && stealthVel > heavyVel
+        )
+        assertTrue(
+            "Scout covers more distance than Heavy Gunship ($scoutDisp vs $heavyDisp)",
+            scoutDisp > heavyDisp + 15f
+        )
+
+        // Verify responsive reversal is smooth (Scout reverses faster than Heavy Gunship without overshoot jumps)
+        val revEngine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "SCOUT", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("P2", "HEAVY", HelicopterClass.HEAVY_GUNSHIP)
+        )
+        repeat(45) {
+            revEngine.stepFixed(
+                p1Input = DuelInputState(moveX = 1f),
+                p2Input = DuelInputState(moveX = 1f)
+            )
+        }
+        val scoutPreVel = revEngine.player1.velocity.x
+        val heavyPreVel = revEngine.player2.velocity.x
+        assertTrue(scoutPreVel > heavyPreVel)
+
+        repeat(15) {
+            revEngine.stepFixed(
+                p1Input = DuelInputState(moveX = -1f),
+                p2Input = DuelInputState(moveX = -1f)
+            )
+        }
+        assertTrue(
+            "Scout reverses direction faster than Heavy Gunship (scoutVx=${revEngine.player1.velocity.x}, heavyVx=${revEngine.player2.velocity.x})",
+            revEngine.player1.velocity.x < revEngine.player2.velocity.x
+        )
+
+        // Smooth deceleration without abrupt stop on single idle frame
+        revEngine.stepFixed(DuelInputState(), DuelInputState())
+        assertTrue(revEngine.player1.velocity.length() > 0f)
+        repeat(90) { revEngine.stepFixed(DuelInputState(), DuelInputState()) }
+        assertEquals(0f, revEngine.player1.velocity.x, 0.01f)
+        assertEquals(0f, revEngine.player2.velocity.x, 0.01f)
+    }
+
+    @Test
+    fun `verify default 5 second countdown lock and strict one life no respawn`() {
+        val engine = DuelEngine() // Uses default DuelConfig() -> must be 5.0s countdown
+        assertEquals(5.0f, engine.config.countdownSec, 0.001f)
+        assertEquals(DuelMatchStatus.COUNTDOWN, engine.status)
+        assertEquals(5.0f, engine.countdownRemainingSec, 0.001f)
+
+        val p1Start = engine.player1.pos.copy()
+        val p2Start = engine.player2.pos.copy()
+
+        repeat(299) {
+            engine.stepFixed(
+                p1Input = DuelInputState(moveX = 1f, moveY = 1f, isFiringMg = true, fireRockets = true, fireMissile = true),
+                p2Input = DuelInputState(moveX = -1f, moveY = -1f, isFiringMg = true)
+            )
+            assertEquals(DuelMatchStatus.COUNTDOWN, engine.status)
+            assertEquals(DuelConfig.DEFAULT_MATCH_DURATION_SEC, engine.matchTimeRemainingSec, 0.001f)
+            assertTrue(engine.projectiles.isEmpty())
+            assertEquals(p1Start.x, engine.player1.pos.x, 0.001f)
+            assertEquals(p2Start.x, engine.player2.pos.x, 0.001f)
+        }
+
+        // 300th fixed tick completes 5.0s -> transitions to ACTIVE
+        engine.stepFixed()
+        assertEquals(DuelMatchStatus.ACTIVE, engine.status)
+        assertEquals(0f, engine.countdownRemainingSec, 0.001f)
+
+        // Defeat P2 cleanly -> FINISHED, isAlive == false, and no respawn occurs on subsequent ticks
+        engine.player2.shield = 0f
+        engine.player2.armor = 0f
+        engine.player2.health = 10f
+        engine.player2.applySequentialDamage(25f)
+        engine.stepFixed()
+        assertFalse(engine.player2.isAlive)
+        assertEquals(DuelMatchStatus.FINISHED, engine.status)
+        assertEquals(
+            DuelOutcome.Victory(engine.player1.pilotId, engine.player2.pilotId, DuelWinReason.OPPONENT_DESTROYED),
+            engine.outcome
+        )
+        val finishedStepCount = engine.fixedStepCount
+        repeat(60) {
+            engine.update(1f / 60f, DuelInputState(isFiringMg = true), DuelInputState(isFiringMg = true))
+        }
+        assertFalse("Eliminated pilot must never respawn", engine.player2.isAlive)
+        assertEquals(DuelMatchStatus.FINISHED, engine.status)
+        assertEquals("Simulation stays halted after KO", finishedStepCount, engine.fixedStepCount)
     }
 }
