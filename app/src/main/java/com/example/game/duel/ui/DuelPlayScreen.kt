@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.game.ads.AdConsentManager
 import com.example.game.ads.AdMobManager
 import com.example.game.ads.UpperGameplayBannerDock
 import com.example.game.ads.findActivity
@@ -128,6 +129,7 @@ fun DuelPlayScreen(
     val settingsManager = remember(context) { TacticalSettingsManager.getInstance(context) }
     val tacticalSettings by settingsManager.settings.collectAsState()
     val isFullScreenAdShowing by AdMobManager.isFullScreenAdShowing.collectAsState()
+    val canRequestAds by AdConsentManager.canRequestAds.collectAsState()
     val audioSystem = remember(context) { CombatAudioSystem(context.applicationContext) }
 
     LaunchedEffect(
@@ -154,7 +156,17 @@ fun DuelPlayScreen(
 
     DisposableEffect(audioSystem) {
         onDispose {
+            audioSystem.pauseMusic()
+            audioSystem.pauseAmbience()
+            audioSystem.abandonAudioFocus()
             audioSystem.release()
+        }
+    }
+
+    // Preload AdMob interstitial/rewarded ads on duel entry when consent allows requests
+    LaunchedEffect(canRequestAds, context) {
+        if (canRequestAds) {
+            AdMobManager.ensureAdsLoaded(context)
         }
     }
 
@@ -162,6 +174,9 @@ fun DuelPlayScreen(
 
     val playerLoadout = remember(profile) {
         DuelPilotLoadout.fromPlayerProfile(pilotId = "P1", profile = profile)
+    }
+    val audioCoordinator = remember(playerLoadout.pilotId) {
+        DuelAudioCoordinator(localPilotId = playerLoadout.pilotId)
     }
     val aiUpgrades = remember(playerLoadout) {
         val pUpg = playerLoadout.upgrades
@@ -248,11 +263,38 @@ fun DuelPlayScreen(
     // Frame-synchronized manual input latch read by the 60 FPS loop
     val inputLatch = remember(engine) { DuelManualFireInputLatch() }
 
-    // Track countdown / combat SFX & music phase transitions cleanly
-    var previousStatus by remember { mutableStateOf(DuelMatchStatus.COUNTDOWN) }
-    var previousCountdownInt by remember { mutableIntStateOf(5) }
+    var hasTriggeredPostMatchAd by remember(rematchSeed) { mutableStateOf(false) }
 
-    LaunchedEffect(snapshot.status, snapshot.countdownRemainingSec, isPaused, isFullScreenAdShowing, isExiting, tacticalSettings.isMusicActive, tacticalSettings.isSfxActive) {
+    // Trigger post-match interstitial ad ONCE upon duel finish (never interrupts active battle)
+    LaunchedEffect(snapshot.status, rematchSeed) {
+        if (snapshot.status == DuelMatchStatus.FINISHED && !hasTriggeredPostMatchAd) {
+            hasTriggeredPostMatchAd = true
+            AdMobManager.showInterstitialIfReady(activity) {}
+        }
+    }
+
+    // Helper for clean post-match or exit navigation without duplicate interstitial displays
+    val navigateWithOptionalInterstitial: (() -> Unit) -> Unit = { onContinue ->
+        if (!hasTriggeredPostMatchAd && (engine.status == DuelMatchStatus.FINISHED || isPaused)) {
+            hasTriggeredPostMatchAd = true
+            AdMobManager.showInterstitialIfReady(activity) {
+                onContinue()
+            }
+        } else {
+            onContinue()
+        }
+    }
+
+    // Synchronize music phase, rotor/engine ambience, SFX, and Military Radio Voice announcements
+    LaunchedEffect(
+        snapshot.status,
+        selectedArena,
+        isPaused,
+        isFullScreenAdShowing,
+        isExiting,
+        tacticalSettings.isMusicActive,
+        tacticalSettings.isSfxActive
+    ) {
         val phase = when (snapshot.status) {
             DuelMatchStatus.COUNTDOWN, DuelMatchStatus.WAITING -> MusicPhase.EXPLORATION
             DuelMatchStatus.ACTIVE -> MusicPhase.REGULAR_COMBAT
@@ -271,19 +313,13 @@ fun DuelPlayScreen(
         } else {
             audioSystem.pauseAmbience()
         }
+    }
 
-        if (snapshot.status == DuelMatchStatus.COUNTDOWN) {
-            val secInt = kotlin.math.ceil(snapshot.countdownRemainingSec.coerceAtLeast(0.01f)).toInt().coerceIn(1, 5)
-            if (secInt != previousCountdownInt) {
-                previousCountdownInt = secInt
-                audioSystem.playTargetLockBeep()
-            }
-        } else if (previousStatus == DuelMatchStatus.COUNTDOWN && snapshot.status == DuelMatchStatus.ACTIVE) {
-            audioSystem.playMilitaryAlertBeep()
-        } else if (previousStatus != DuelMatchStatus.FINISHED && snapshot.status == DuelMatchStatus.FINISHED) {
-            audioSystem.playExplosion()
+    // Dispatch edge-triggered SFX and Military Radio Voice cues cleanly on every snapshot update
+    LaunchedEffect(snapshot, isPaused, isFullScreenAdShowing, isExiting) {
+        if (!isPaused && !isFullScreenAdShowing && !isExiting) {
+            audioCoordinator.onSnapshot(snapshot, audioSystem)
         }
-        previousStatus = snapshot.status
     }
 
     LaunchedEffect(viewportSize) {
@@ -324,6 +360,18 @@ fun DuelPlayScreen(
                                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                             }
                         }
+                        if (AdConsentManager.canRequestAds.value) {
+                            AdMobManager.ensureAdsLoaded(context)
+                        }
+                        val canResumeAudio = !isPaused &&
+                            !latestFullScreenAdShowing &&
+                            engine.status != DuelMatchStatus.FINISHED
+                        if (canResumeAudio && tacticalSettings.isMusicActive) {
+                            audioSystem.startMusic()
+                        }
+                        if (canResumeAudio && tacticalSettings.isSfxActive) {
+                            audioSystem.startAmbience()
+                        }
                     }
                 }
                 else -> Unit
@@ -337,8 +385,11 @@ fun DuelPlayScreen(
 
     BackHandler {
         if (engine.status == DuelMatchStatus.FINISHED) {
-            isExiting = true
-            onReturnToMenu()
+            if (!isExiting) {
+                isExiting = true
+                inputLatch.clearAll()
+                navigateWithOptionalInterstitial { onReturnToMenu() }
+            }
         } else {
             inputLatch.clearAll()
             isPaused = !isPaused
@@ -355,10 +406,6 @@ fun DuelPlayScreen(
             withFrameNanos { frameTimeNanos ->
                 if (lastFrameTime != 0L) {
                     val delta = ((frameTimeNanos - lastFrameTime) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                    val preP1Rockets = engine.player1.rocketAmmo
-                    val preP1Missiles = engine.player1.missileAmmo
-                    val preP1Muzzle = engine.player1.muzzleFlashTimer
-
                     val p1Input = inputLatch.peekInput(status = engine.status, isPaused = isPaused)
 
                     val p2Input = aiController.computeInput(
@@ -370,16 +417,6 @@ fun DuelPlayScreen(
                     val preStepCount = engine.fixedStepCount
                     engine.update(deltaSec = delta, p1Input = p1Input, p2Input = p2Input)
                     inputLatch.markSimulationStepped(engine.fixedStepCount > preStepCount)
-
-                    if (engine.player1.muzzleFlashTimer > preP1Muzzle + 0.01f) {
-                        audioSystem.playMachineGun()
-                    }
-                    if (engine.player1.rocketAmmo < preP1Rockets) {
-                        audioSystem.playRocketLaunch()
-                    }
-                    if (engine.player1.missileAmmo < preP1Missiles) {
-                        audioSystem.playMissileLaunch()
-                    }
 
                     DuelCameraFraming.updateCamera(
                         camera = camera,
@@ -470,24 +507,29 @@ fun DuelPlayScreen(
                         isPaused = false
                     },
                     onRematchClick = {
-                        isPaused = false
-                        inputLatch.clearAll()
-                        aiController.reset()
-                        camera.resetZoom()
-                        cameraZoom = camera.zoom
-                        previousStatus = DuelMatchStatus.COUNTDOWN
-                        previousCountdownInt = 5
-                        rematchSeed++
+                        navigateWithOptionalInterstitial {
+                            isPaused = false
+                            inputLatch.clearAll()
+                            aiController.reset()
+                            audioCoordinator.reset(audioSystem)
+                            camera.resetZoom()
+                            cameraZoom = camera.zoom
+                            rematchSeed++
+                        }
                     },
                     onChangeSetupClick = {
-                        isExiting = true
-                        inputLatch.clearAll()
-                        onChangeSetup()
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            navigateWithOptionalInterstitial { onChangeSetup() }
+                        }
                     },
                     onReturnToMenuClick = {
-                        isExiting = true
-                        inputLatch.clearAll()
-                        onReturnToMenu()
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            navigateWithOptionalInterstitial { onReturnToMenu() }
+                        }
                     },
                     hapticsEnabled = tacticalSettings.hapticsEnabled,
                     soundAndMusicEnabled = tacticalSettings.soundAndMusicEnabled,
