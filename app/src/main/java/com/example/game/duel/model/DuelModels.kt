@@ -158,6 +158,7 @@ data class DuelConfig(
     val edgeMarginY: Float = DEFAULT_EDGE_MARGIN_Y,
     val minStartingDistance: Float = DEFAULT_MIN_STARTING_DISTANCE,
     val startingDistance: Float = DEFAULT_STARTING_DISTANCE,
+    val aiMinSeparationDistance: Float = DEFAULT_AI_MIN_SEPARATION_DISTANCE,
     val matchDurationSec: Float = DEFAULT_MATCH_DURATION_SEC,
     val countdownSec: Float = DEFAULT_COUNTDOWN_SEC,
     val statBalanceMode: DuelStatBalanceMode = DuelStatBalanceMode.STANDARDIZED,
@@ -170,6 +171,20 @@ data class DuelConfig(
         val maxSafeDistance = (arenaYSpan - 2f * edgeMarginY.coerceAtLeast(0f)).coerceAtLeast(0f)
         val minSafeDistance = min(minStartingDistance.coerceAtLeast(0f), maxSafeDistance)
         return startingDistance.coerceIn(minSafeDistance, maxSafeDistance)
+    }
+
+    /**
+     * Resolves the protected minimum AI standoff radius, clamped safely between the physical
+     * helicopter collision floor and the arena dimensions so the AI always has room to maneuver.
+     */
+    fun resolveAiMinSeparationDistance(): Float {
+        val minArenaSpan = min((maxX - minX).coerceAtLeast(0f), (maxY - minY).coerceAtLeast(0f))
+        val maxSafeRadius = (minArenaSpan * 0.45f).coerceAtLeast(MIN_AI_SEPARATION_FLOOR)
+        return if (aiMinSeparationDistance.isFinite()) {
+            aiMinSeparationDistance.coerceIn(MIN_AI_SEPARATION_FLOOR, maxSafeRadius)
+        } else {
+            DEFAULT_AI_MIN_SEPARATION_DISTANCE.coerceIn(MIN_AI_SEPARATION_FLOOR, maxSafeRadius)
+        }
     }
 
     fun computeSpawnYCoordinates(): Pair<Float, Float> {
@@ -188,6 +203,10 @@ data class DuelConfig(
         const val DEFAULT_EDGE_MARGIN_Y = 12f
         const val DEFAULT_MIN_STARTING_DISTANCE = 24f
         const val DEFAULT_STARTING_DISTANCE = BASELINE_STARTING_DISTANCE * 10f
+        /** Minimum protected standoff floor matching DuelEngine.MIN_DUEL_SEPARATION. */
+        const val MIN_AI_SEPARATION_FLOOR = 14f
+        /** Default AI protected standoff radius balanced at 5% of the 10X starting distance (42f). */
+        const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = DEFAULT_STARTING_DISTANCE * 0.05f
         const val DEFAULT_MATCH_DURATION_SEC = 180f
         const val DEFAULT_COUNTDOWN_SEC = 5f
     }

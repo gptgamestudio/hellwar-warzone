@@ -93,7 +93,8 @@ enum class DuelAiPosture {
  */
 class DuelAiController(
     val difficulty: DuelAiDifficulty = DuelAiDifficulty.VETERAN,
-    val aiSlot: PilotSlot = PilotSlot.PLAYER_2
+    val aiSlot: PilotSlot = PilotSlot.PLAYER_2,
+    val minSeparationDistanceOverride: Float? = null
 ) {
     private var decisionTimerSec: Float = 0f
     private var weavePhaseRad: Float = 0.7f
@@ -105,6 +106,18 @@ class DuelAiController(
 
     var currentPosture: DuelAiPosture = DuelAiPosture.SKIRMISH
         private set
+
+    fun resolveMinSeparationDistance(config: DuelConfig = DuelConfig()): Float {
+        val override = minSeparationDistanceOverride
+        val raw = if (override != null && override.isFinite()) {
+            override
+        } else {
+            config.resolveAiMinSeparationDistance()
+        }
+        val minArenaSpan = min((config.maxX - config.minX).coerceAtLeast(0f), (config.maxY - config.minY).coerceAtLeast(0f))
+        val maxSafeRadius = (minArenaSpan * 0.45f).coerceAtLeast(DuelEngine.MIN_DUEL_SEPARATION)
+        return raw.coerceIn(DuelEngine.MIN_DUEL_SEPARATION, maxSafeRadius)
+    }
 
     fun reset() {
         decisionTimerSec = 0f
@@ -140,15 +153,36 @@ class DuelAiController(
         dodgeHoldTimerSec = (dodgeHoldTimerSec - safeDt).coerceAtLeast(0f)
         decisionTimerSec -= safeDt
 
+        val minSep = resolveMinSeparationDistance(config)
+
         // Defensive flare & immediate missile threat checks run every step for crisp timing
         val threatAnalysis = analyzeIncomingThreats(ai, snapshot, config)
 
         if (decisionTimerSec > 0f) {
+            // Enforce protected minimum standoff distance every tick even between cached decision ticks
+            val (guardedMoveX, guardedMoveY) = applyMinimumSeparationGuard(
+                moveX = lastCachedInput.moveX,
+                moveY = lastCachedInput.moveY,
+                ai = ai,
+                opponent = opponent,
+                config = config,
+                minSep = minSep
+            )
             // Keep responsive flare trigger even between decision cadence ticks
             return if (threatAnalysis.shouldTriggerFlare && ai.flareCooldown <= 0f && ai.flareActiveTimer <= 0f) {
-                lastCachedInput.copy(activateFlare = true, activateOverdrive = false)
+                lastCachedInput.copy(
+                    moveX = guardedMoveX,
+                    moveY = guardedMoveY,
+                    activateFlare = true,
+                    activateOverdrive = false
+                )
             } else {
-                lastCachedInput.copy(activateFlare = false, activateOverdrive = false)
+                lastCachedInput.copy(
+                    moveX = guardedMoveX,
+                    moveY = guardedMoveY,
+                    activateFlare = false,
+                    activateOverdrive = false
+                )
             }
         }
         decisionTimerSec = difficulty.decisionIntervalSec
@@ -165,13 +199,19 @@ class DuelAiController(
         // 1. Tactical Posture Selection (Shield / Armor / Health / Lock Awareness)
         currentPosture = selectTacticalPosture(ai, opponent, forwardDist, dist3D)
 
-        // 2. Preferred Stand-Off Range by HelicopterClass + Posture
-        val baseRange = preferredRangeForClass(ai.heloClass)
+        // 2. Preferred Stand-Off Range by HelicopterClass + Posture (always outside protected minSep)
+        val baseRange = max(preferredRangeForClass(ai.heloClass), minSep + PREFERRED_RANGE_CLEARANCE)
         val desiredCombatRange = when (currentPosture) {
-            DuelAiPosture.PRESSURE -> (baseRange - 8f).coerceAtLeast(22f)
+            DuelAiPosture.PRESSURE -> (baseRange - 4f).coerceAtLeast(minSep + 4f)
             DuelAiPosture.SKIRMISH -> baseRange
-            DuelAiPosture.RECOVER_SHIELDS -> (baseRange + 15f).coerceAtMost(ai.radarRange - 4f)
-            DuelAiPosture.ACQUIRE_LOCK -> (ai.radarRange * 0.72f).coerceIn(32f, 62f)
+            DuelAiPosture.RECOVER_SHIELDS -> (baseRange + 16f).coerceIn(
+                minSep + 14f,
+                max(minSep + 14f, ai.radarRange - 2f)
+            )
+            DuelAiPosture.ACQUIRE_LOCK -> (ai.radarRange * 0.78f).coerceIn(
+                minSep + 4f,
+                max(minSep + 4f, ai.radarRange - 4f)
+            )
         }
 
         // 3. 360-Degree Predictive Intercept & Range Control
@@ -216,11 +256,11 @@ class DuelAiController(
         val alignWeight: Float
 
         when {
-            distXY < DuelEngine.MIN_DUEL_SEPARATION + 6f -> {
-                // Close-pass separation break turn
-                radialSignal = -0.65f
-                weaveAmp = 0.95f
-                alignWeight = 0.65f
+            distXY < minSep -> {
+                // Inside protected minimum radius -> smoothly retreat and arc away around opponent
+                radialSignal = -0.88f
+                weaveAmp = 0.72f
+                alignWeight = 0.90f
             }
             currentPosture == DuelAiPosture.RECOVER_SHIELDS -> {
                 // Tactical kiting to open distance while recharging shields
@@ -234,20 +274,20 @@ class DuelAiController(
                 weaveAmp = 0.72f
                 alignWeight = 0.55f
             }
-            distXY < 24f -> {
-                // Close range orbital pass around opponent before turning back in
-                radialSignal = 0.18f
-                weaveAmp = 0.88f
-                alignWeight = 0.65f
+            distXY < minSep + SEPARATION_SOFT_BUFFER_UNITS -> {
+                // Standoff buffer ring -> orbital pass keeping clear of protected minimum radius
+                radialSignal = 0.0f
+                weaveAmp = 0.82f
+                alignWeight = 0.45f
             }
             forwardDot < 0.55f -> {
-                // Opponent behind or to the flank -> turn smoothly through 360 degrees to re-engage
+                // Opponent behind or to the flank outside standoff -> turn smoothly through 360 degrees to re-engage
                 radialSignal = 0.92f
                 weaveAmp = 0.14f
                 alignWeight = 1.0f
             }
             else -> {
-                // Opponent in forward arc at combat range -> align nose to lead point with subtle strafe weave
+                // Opponent in forward arc at standoff/combat range -> align nose to lead point with subtle strafe weave
                 radialSignal = when {
                     rangeError > 10f -> 0.94f
                     rangeError > 2f -> (rangeError / 10f).coerceIn(0.70f, 0.90f)
@@ -279,27 +319,31 @@ class DuelAiController(
             desiredMoveY = desiredMoveY * 0.30f + threatAnalysis.evadeY * w
         }
 
-        // Minimum separation lateral pass so helicopters curve around each other instead of head-on nose locks
-        if (distXY < DuelEngine.MIN_DUEL_SEPARATION + 10f) {
-            desiredMoveX += perpX * strafeDirection * 0.85f
-            desiredMoveY += perpY * strafeDirection * 0.85f
-        }
-
         // 6. Arena Wall & Corner Repulsion Clamping
         val wallSteer = computeArenaWallAvoidance(ai, config)
         desiredMoveX += wallSteer.first
         desiredMoveY += wallSteer.second
 
+        // 6b. Protected Minimum Separation / Standoff Guard (runs after evasion & wall steering)
+        val (guardedMoveX, guardedMoveY) = applyMinimumSeparationGuard(
+            moveX = desiredMoveX,
+            moveY = desiredMoveY,
+            ai = ai,
+            opponent = opponent,
+            config = config,
+            minSep = minSep
+        )
+
         // Normalize into [-1f, 1f] circular stick envelope
-        val mag = sqrt(desiredMoveX * desiredMoveX + desiredMoveY * desiredMoveY)
+        val mag = sqrt(guardedMoveX * guardedMoveX + guardedMoveY * guardedMoveY)
         val finalMoveX: Float
         val finalMoveY: Float
         if (mag > 1f) {
-            finalMoveX = (desiredMoveX / mag).coerceIn(-1f, 1f)
-            finalMoveY = (desiredMoveY / mag).coerceIn(-1f, 1f)
+            finalMoveX = (guardedMoveX / mag).coerceIn(-1f, 1f)
+            finalMoveY = (guardedMoveY / mag).coerceIn(-1f, 1f)
         } else {
-            finalMoveX = desiredMoveX.coerceIn(-1f, 1f)
-            finalMoveY = desiredMoveY.coerceIn(-1f, 1f)
+            finalMoveX = guardedMoveX.coerceIn(-1f, 1f)
+            finalMoveY = guardedMoveY.coerceIn(-1f, 1f)
         }
 
         // 7. 360-Degree Weapon Firing Decisions (Autocannon, Rockets, Guided Missiles; NO Overdrive)
@@ -508,6 +552,125 @@ class DuelAiController(
         return steerX to steerY
     }
 
+    /**
+     * Prevents the AI from intentionally entering the configured minimum separation radius.
+     * Accounts for closing velocity so high-speed aircraft begin turning away smoothly before
+     * crossing the protected rim, and biases retreat tangentially along arena walls when cornered.
+     */
+    private fun applyMinimumSeparationGuard(
+        moveX: Float,
+        moveY: Float,
+        ai: DuelPilotState,
+        opponent: DuelPilotState,
+        config: DuelConfig,
+        minSep: Float
+    ): Pair<Float, Float> {
+        val dx = opponent.pos.x - ai.pos.x
+        val dy = opponent.pos.y - ai.pos.y
+        val distXY = sqrt(dx * dx + dy * dy)
+
+        val toOppX: Float
+        val toOppY: Float
+        if (distXY < 0.001f) {
+            toOppX = 0f
+            toOppY = if (ai.slot == PilotSlot.PLAYER_1) 1f else -1f
+        } else {
+            toOppX = dx / distXY
+            toOppY = dy / distXY
+        }
+        val awayX = -toOppX
+        val awayY = -toOppY
+        val perpX = -toOppY
+        val perpY = toOppX
+
+        // Predictive closing lead lets fast aircraft smoothly curve away before momentum breaches minSep
+        val velTowardOpp = ai.velocity.x * toOppX + ai.velocity.y * toOppY
+        val brakingLead = (velTowardOpp.coerceAtLeast(0f) * BRAKING_LEAD_SEC).coerceIn(0f, MAX_BRAKING_LEAD_UNITS)
+        val effectiveDist = distXY - brakingLead
+        val guardOuterRadius = minSep + SEPARATION_SOFT_BUFFER_UNITS
+
+        if (effectiveDist >= guardOuterRadius) {
+            return moveX to moveY
+        }
+
+        // Choose tangential escape direction that clears nearby walls toward open arena space
+        val wallBlockedX = (awayX < -0.2f && (ai.pos.x - config.minX) < WALL_ESCAPE_MARGIN) ||
+            (awayX > 0.2f && (config.maxX - ai.pos.x) < WALL_ESCAPE_MARGIN)
+        val wallBlockedY = (awayY < -0.2f && (ai.pos.y - config.minY) < WALL_ESCAPE_MARGIN) ||
+            (awayY > 0.2f && (config.maxY - ai.pos.y) < WALL_ESCAPE_MARGIN)
+        val wallBlocked = wallBlockedX || wallBlockedY
+
+        val centerTangentSign = if (((-ai.pos.x) * perpX + (-ai.pos.y) * perpY) >= 0f) 1f else -1f
+        val escapeTangentSign = if (wallBlocked) centerTangentSign else strafeDirection
+
+        val outX: Float
+        val outY: Float
+
+        if (effectiveDist < minSep) {
+            // Hard protected zone: never permit any inward component toward the player
+            val penRatio = ((minSep - effectiveDist) / max(1f, minSep * 0.35f)).coerceIn(0f, 1f)
+            val retreatWeight = if (wallBlocked) 0.42f + penRatio * 0.20f else 0.78f + penRatio * 0.22f
+            val tangentWeight = if (wallBlocked) 0.98f else 0.56f * (1f - penRatio * 0.40f)
+
+            var steerX = awayX * retreatWeight + perpX * escapeTangentSign * tangentWeight
+            var steerY = awayY * retreatWeight + perpY * escapeTangentSign * tangentWeight
+
+            // Keep slight defensive lateral nudge if proposed move was already outward/tangential
+            val existingInward = moveX * toOppX + moveY * toOppY
+            if (existingInward <= 0f) {
+                steerX = steerX * 0.72f + moveX * 0.28f
+                steerY = steerY * 0.72f + moveY * 0.28f
+            }
+
+            // Guarantee zero net inward command toward opponent
+            val finalInward = steerX * toOppX + steerY * toOppY
+            if (finalInward > 0f) {
+                steerX -= toOppX * finalInward
+                steerY -= toOppY * finalInward
+            }
+
+            // Normalize to strong, smooth turn-away stick vector
+            val len = sqrt(steerX * steerX + steerY * steerY)
+            if (len > 0.001f) {
+                outX = (steerX / len).coerceIn(-1f, 1f)
+                outY = (steerY / len).coerceIn(-1f, 1f)
+            } else {
+                outX = awayX.coerceIn(-1f, 1f)
+                outY = awayY.coerceIn(-1f, 1f)
+            }
+        } else {
+            // Soft standoff buffer: smoothly attenuate inward velocity and arc tangentially around rim
+            val bufferT = ((effectiveDist - minSep) / SEPARATION_SOFT_BUFFER_UNITS.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val blendOut = 1f - bufferT
+
+            var steerX = moveX
+            var steerY = moveY
+            val inwardDot = steerX * toOppX + steerY * toOppY
+            if (inwardDot > 0f) {
+                val allowedInward = inwardDot * bufferT * bufferT
+                val removeInward = inwardDot - allowedInward
+                steerX -= toOppX * removeInward
+                steerY -= toOppY * removeInward
+            }
+
+            val outwardPush = blendOut * (if (wallBlocked) 0.20f else 0.42f)
+            val tangentPush = blendOut * (if (wallBlocked) 0.85f else 0.62f)
+            steerX += awayX * outwardPush + perpX * escapeTangentSign * tangentPush
+            steerY += awayY * outwardPush + perpY * escapeTangentSign * tangentPush
+
+            val len = sqrt(steerX * steerX + steerY * steerY)
+            if (len > 1f) {
+                outX = (steerX / len).coerceIn(-1f, 1f)
+                outY = (steerY / len).coerceIn(-1f, 1f)
+            } else {
+                outX = steerX.coerceIn(-1f, 1f)
+                outY = steerY.coerceIn(-1f, 1f)
+            }
+        }
+
+        return outX to outY
+    }
+
     private data class ThreatAnalysis(
         val evadeX: Float,
         val evadeY: Float,
@@ -516,5 +679,10 @@ class DuelAiController(
 
     companion object {
         private const val TWO_PI = (kotlin.math.PI * 2.0).toFloat()
+        private const val PREFERRED_RANGE_CLEARANCE = 6f
+        private const val SEPARATION_SOFT_BUFFER_UNITS = 6f
+        private const val BRAKING_LEAD_SEC = 0.25f
+        private const val MAX_BRAKING_LEAD_UNITS = 14f
+        private const val WALL_ESCAPE_MARGIN = 22f
     }
 }

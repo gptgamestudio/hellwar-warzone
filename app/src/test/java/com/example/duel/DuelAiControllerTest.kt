@@ -533,4 +533,261 @@ class DuelAiControllerTest {
             abs(engine.player2.headingAngle) < 0.75f
         )
     }
+
+    @Test
+    fun `ai minimum separation distance is derived from 10x starting distance and configurable`() {
+        val defaultCfg = DuelConfig()
+        assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(42f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
+
+        val customCfg = DuelConfig(aiMinSeparationDistance = 68f)
+        assertEquals(68f, customCfg.resolveAiMinSeparationDistance(), 0.001f)
+
+        val tooLowCfg = DuelConfig(aiMinSeparationDistance = 2f)
+        assertEquals(DuelConfig.MIN_AI_SEPARATION_FLOOR, tooLowCfg.resolveAiMinSeparationDistance(), 0.001f)
+
+        val tooHighCfg = DuelConfig(aiMinSeparationDistance = 500f)
+        assertTrue(tooHighCfg.resolveAiMinSeparationDistance() <= (defaultCfg.maxX - defaultCfg.minX) * 0.45f + 0.001f)
+
+        val overrideAi = DuelAiController(
+            difficulty = DuelAiDifficulty.VETERAN,
+            aiSlot = PilotSlot.PLAYER_2,
+            minSeparationDistanceOverride = 60f
+        )
+        assertEquals(60f, overrideAi.resolveMinSeparationDistance(defaultCfg), 0.001f)
+    }
+
+    @Test
+    fun `ai never enters minimum separation radius across all classes and difficulties`() {
+        for (difficulty in DuelAiDifficulty.entries) {
+            for (heloClass in HelicopterClass.entries) {
+                val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED)
+                val minSep = config.resolveAiMinSeparationDistance()
+                val engine = DuelEngine(
+                    config = config,
+                    player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+                    player2Loadout = DuelPilotLoadout("AI_2", "AI", heloClass)
+                )
+                val ai = DuelAiController(difficulty = difficulty, aiSlot = PilotSlot.PLAYER_2)
+
+                // Start at combat approach distance just outside radar range with stationary player
+                engine.player1.pos = Vector3D(0f, -40f, 9.5f)
+                engine.player2.pos = Vector3D(0f, 60f, 9.5f)
+                var closestObserved = Float.MAX_VALUE
+                var firedWeaponAtDistance = false
+
+                repeat(300) {
+                    val snapshot = engine.state.value.copy(
+                        player1 = engine.player1.copySnapshot(),
+                        player2 = engine.player2.copySnapshot()
+                    )
+                    val aiInput = ai.computeInput(snapshot, config, DuelEngine.FIXED_DT)
+                    if (aiInput.isFiringMg || aiInput.fireRockets || aiInput.fireMissile) {
+                        firedWeaponAtDistance = true
+                    }
+                    engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+                    if (engine.status != DuelMatchStatus.ACTIVE) return@repeat
+
+                    val dist = kotlin.math.hypot(
+                        engine.player2.pos.x - engine.player1.pos.x,
+                        engine.player2.pos.y - engine.player1.pos.y
+                    )
+                    if (dist < closestObserved) closestObserved = dist
+                    assertTrue(
+                        "AI ($difficulty/$heloClass) breached protected minimum radius (dist=$dist, minSep=$minSep)",
+                        dist >= minSep - 0.5f
+                    )
+                }
+                assertTrue(
+                    "AI ($difficulty/$heloClass) must remain able to attack from standoff distance (closest=$closestObserved)",
+                    firedWeaponAtDistance
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `ai smoothly turns away from all eight directions when inside minimum separation radius`() {
+        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f)
+        val minSep = config.resolveAiMinSeparationDistance()
+        val directions = listOf(
+            0f to 1f,
+            0f to -1f,
+            1f to 0f,
+            -1f to 0f,
+            0.7071f to 0.7071f,
+            -0.7071f to 0.7071f,
+            0.7071f to -0.7071f,
+            -0.7071f to -0.7071f
+        )
+
+        for ((dirX, dirY) in directions) {
+            val engine = DuelEngine(
+                config = config,
+                player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+                player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.SCOUT)
+            )
+            val ai = DuelAiController(difficulty = DuelAiDifficulty.ROOKIE, aiSlot = PilotSlot.PLAYER_2)
+
+            // Place AI 22 units away inside the 42f protected radius along each compass direction
+            engine.player1.pos = Vector3D(0f, 0f, 9.5f)
+            engine.player2.pos = Vector3D(dirX * 22f, dirY * 22f, 9.5f)
+            var prevPos = engine.player2.pos.copy()
+
+            repeat(90) { step ->
+                val snapshot = engine.state.value.copy(
+                    player1 = engine.player1.copySnapshot(),
+                    player2 = engine.player2.copySnapshot()
+                )
+                val aiInput = ai.computeInput(snapshot, config, DuelEngine.FIXED_DT)
+                val curDx = engine.player1.pos.x - engine.player2.pos.x
+                val curDy = engine.player1.pos.y - engine.player2.pos.y
+                val curDist = kotlin.math.hypot(curDx, curDy)
+                if (curDist < minSep - 0.1f && curDist > 0.001f) {
+                    val inwardCmd = aiInput.moveX * (curDx / curDist) + aiInput.moveY * (curDy / curDist)
+                    assertTrue(
+                        "AI inside minSep ($curDist < $minSep) dir=($dirX,$dirY) step=$step must not steer inward (dot=$inwardCmd)",
+                        inwardCmd <= 0.01f
+                    )
+                }
+
+                engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+                val stepJump = kotlin.math.hypot(
+                    engine.player2.pos.x - prevPos.x,
+                    engine.player2.pos.y - prevPos.y
+                )
+                assertTrue("AI movement must be smooth without teleportation (jump=$stepJump)", stepJump < 2.0f)
+                prevPos = engine.player2.pos.copy()
+            }
+
+            val finalDist = kotlin.math.hypot(
+                engine.player2.pos.x - engine.player1.pos.x,
+                engine.player2.pos.y - engine.player1.pos.y
+            )
+            assertTrue(
+                "AI starting inside minSep at dir=($dirX,$dirY) must recover outside protected radius (finalDist=$finalDist)",
+                finalDist >= minSep - 0.5f
+            )
+        }
+    }
+
+    @Test
+    fun `ai escapes tangentially when pinned near arena wall and evades charging player without disabling attacks`() {
+        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f)
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.STEALTH)
+        )
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
+
+        // Pin AI near the East wall with player directly to its West inside minSep
+        engine.player2.pos = Vector3D(config.maxX - 8f, 0f, 9.5f)
+        engine.player1.pos = Vector3D(config.maxX - 38f, 0f, 9.5f)
+
+        val initialY = engine.player2.pos.y
+        var escapedMinDist = 0f
+        repeat(120) {
+            val snapshot = engine.state.value.copy(
+                player1 = engine.player1.copySnapshot(),
+                player2 = engine.player2.copySnapshot()
+            )
+            val aiInput = ai.computeInput(snapshot, config, DuelEngine.FIXED_DT)
+            engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+            assertTrue(engine.player2.pos.x in config.minX..config.maxX)
+            assertTrue(engine.player2.pos.y in config.minY..config.maxY)
+            val dist = kotlin.math.hypot(
+                engine.player2.pos.x - engine.player1.pos.x,
+                engine.player2.pos.y - engine.player1.pos.y
+            )
+            if (dist > escapedMinDist) escapedMinDist = dist
+        }
+        assertTrue(
+            "Wall-pinned AI must escape tangentially along open Y axis (deltaY=${abs(engine.player2.pos.y - initialY)})",
+            abs(engine.player2.pos.y - initialY) > 15f
+        )
+        assertTrue(
+            "Wall-pinned AI must restore separation beyond minSep (maxDist=$escapedMinDist)",
+            escapedMinDist >= config.resolveAiMinSeparationDistance() - 0.5f
+        )
+
+        // Verify player movement remains completely unrestricted even when rushing directly toward AI
+        engine.resetMatch()
+        engine.player1.pos = Vector3D(0f, -60f, 9.5f)
+        engine.player2.pos = Vector3D(0f, 0f, 9.5f)
+        ai.reset()
+
+        var playerMovedNorth = false
+        var aiRetreatedNorth = false
+        var aiAttackedFromDistance = false
+        val p1StartY = engine.player1.pos.y
+        val p2StartY = engine.player2.pos.y
+
+        repeat(180) {
+            val snapshot = engine.state.value.copy(
+                player1 = engine.player1.copySnapshot(),
+                player2 = engine.player2.copySnapshot()
+            )
+            val aiInput = ai.computeInput(snapshot, config, DuelEngine.FIXED_DT)
+            if (aiInput.isFiringMg || aiInput.fireRockets || aiInput.fireMissile) {
+                aiAttackedFromDistance = true
+            }
+            // Player holds full North throttle toward AI
+            engine.stepFixed(p1Input = DuelInputState(moveY = 1f), p2Input = aiInput)
+            if (engine.player1.pos.y > p1StartY + 35f) playerMovedNorth = true
+            if (engine.player2.pos.y > p2StartY + 25f) aiRetreatedNorth = true
+        }
+        assertTrue("Player movement must remain completely unrestricted", playerMovedNorth)
+        assertTrue("AI must smoothly retreat/reposition when player rushes directly at it", aiRetreatedNorth)
+        assertTrue("AI must keep attacking from distance while retreating/orbiting", aiAttackedFromDistance)
+    }
+
+    @Test
+    fun `ai launches missiles and autocannon effectively while holding standoff separation`() {
+        val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED)
+        val minSep = config.resolveAiMinSeparationDistance()
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.STEALTH)
+        )
+        val ai = DuelAiController(difficulty = DuelAiDifficulty.ACE, aiSlot = PilotSlot.PLAYER_2)
+
+        engine.player1.pos = Vector3D(0f, -35f, 9.5f)
+        engine.player2.pos = Vector3D(0f, 25f, 9.5f)
+        val p1InitialDurability = engine.player1.health + engine.player1.armor + engine.player1.shield
+        var sawMg = false
+        var sawMissile = false
+
+        repeat(420) {
+            val snapshot = engine.state.value.copy(
+                player1 = engine.player1.copySnapshot(),
+                player2 = engine.player2.copySnapshot()
+            )
+            val aiInput = ai.computeInput(snapshot, config, DuelEngine.FIXED_DT)
+            engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
+            if (engine.projectiles.any { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.AUTOCANNON }) {
+                sawMg = true
+            }
+            if (engine.projectiles.any { it.ownerId == engine.player2.pilotId && it.kind == DuelProjectileKind.GUIDED_MISSILE }) {
+                sawMissile = true
+            }
+            val dist = kotlin.math.hypot(
+                engine.player2.pos.x - engine.player1.pos.x,
+                engine.player2.pos.y - engine.player1.pos.y
+            )
+            assertTrue(
+                "AI must respect minSep while attacking from distance (dist=$dist, minSep=$minSep)",
+                dist >= minSep - 0.5f
+            )
+        }
+
+        val p1FinalDurability = engine.player1.health + engine.player1.armor + engine.player1.shield
+        assertTrue("AI must fire autocannon while maintaining standoff", sawMg)
+        assertTrue("AI must fire guided missiles while maintaining standoff", sawMissile)
+        assertTrue(
+            "AI standoff attacks must damage opponent (before=$p1InitialDurability, after=$p1FinalDurability)",
+            p1FinalDurability < p1InitialDurability - 10f
+        )
+    }
 }
