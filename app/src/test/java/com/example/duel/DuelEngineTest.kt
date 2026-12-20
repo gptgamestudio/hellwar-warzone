@@ -990,4 +990,49 @@ class DuelEngineTest {
         }
         assertTrue("Player Scout movement must remain completely unrestricted", engine.player1.pos.y > p1StartY + 90f)
     }
+
+    @Test
+    fun `verify player fire hits retreating ai while chasing at standoff distance and shield waits after hit`() {
+        val config = DuelConfig(countdownSec = 0f, startingDistance = 80f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED)
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.HEAVY_GUNSHIP)
+        )
+        val p2StartDurability = engine.player2.shield + engine.player2.armor + engine.player2.health
+
+        // Player rushes full UP (+Y) at same speed AI is pushed UP, firing autocannon & homing weapons
+        repeat(90) { step ->
+            engine.stepFixed(
+                p1Input = DuelInputState(
+                    moveY = 1f,
+                    isFiringMg = true,
+                    fireRockets = step == 0,
+                    fireMissile = step == 0
+                ),
+                p2Input = DuelInputState(moveY = -1f)
+            )
+        }
+
+        val p2EndDurability = engine.player2.shield + engine.player2.armor + engine.player2.health
+        assertTrue(
+            "Chasing player fire must clearly damage retreating AI (before=$p2StartDurability, after=$p2EndDurability)",
+            p2EndDurability < p2StartDurability - 40f
+        )
+        assertTrue(
+            "Damaged AI shield must pause regeneration immediately after hit (timer=${engine.player2.shieldRegenDelayTimer})",
+            engine.player2.shieldRegenDelayTimer > 0f
+        )
+
+        // Verify XY hit check works even when P1 and P2 hover at opposite ends of altitude bob
+        val zEngine = DuelEngine(config = DuelConfig(countdownSec = 0f, startingDistance = 75f))
+        zEngine.player1.pos = Vector3D(0f, -35f, 11.2f)
+        zEngine.player2.pos = Vector3D(0f, 40f, 8.2f)
+        val preHit = zEngine.player2.shield + zEngine.player2.armor + zEngine.player2.health
+        repeat(80) {
+            zEngine.stepFixed(p1Input = DuelInputState(isFiringMg = true))
+        }
+        val postHit = zEngine.player2.shield + zEngine.player2.armor + zEngine.player2.health
+        assertTrue("Autocannon must register hit despite hover altitude bob difference (before=$preHit, after=$postHit)", postHit < preHit)
+    }
 }

@@ -239,6 +239,7 @@ class DuelEngine(
         pilot.muzzleFlashTimer = (pilot.muzzleFlashTimer - dt).coerceAtLeast(0f)
         pilot.flareActiveTimer = (pilot.flareActiveTimer - dt).coerceAtLeast(0f)
         pilot.overdriveBeamTimer = (pilot.overdriveBeamTimer - dt).coerceAtLeast(0f)
+        pilot.shieldRegenDelayTimer = (pilot.shieldRegenDelayTimer - dt).coerceAtLeast(0f)
     }
 
     private fun updatePilotMovement(pilot: DuelPilotState, input: DuelInputState, dt: Float) {
@@ -428,7 +429,7 @@ class DuelEngine(
     }
 
     private fun regenerateShield(pilot: DuelPilotState, dt: Float) {
-        if (!pilot.isAlive || pilot.shield >= pilot.maxShield) return
+        if (!pilot.isAlive || pilot.shield >= pilot.maxShield || pilot.shieldRegenDelayTimer > 0f) return
         pilot.shield = min(pilot.maxShield, pilot.shield + pilot.shieldRechargeRate * dt)
     }
 
@@ -503,18 +504,21 @@ class DuelEngine(
         val leftMuzzle = Vector3D(muzzleBase.x - right.x * 2.2f, muzzleBase.y - right.y * 2.2f, muzzleBase.z)
         val rightMuzzle = Vector3D(muzzleBase.x + right.x * 2.2f, muzzleBase.y + right.y * 2.2f, muzzleBase.z)
 
+        val forwardCarry = max(0f, pilot.velocity.x * fwd.x + pilot.velocity.y * fwd.y)
+        val shotSpeed = AUTOCANNON_SPEED + forwardCarry
+
         val toOppX = opponent.pos.x - pilot.pos.x
         val toOppY = opponent.pos.y - pilot.pos.y
         val dyForward = toOppX * fwd.x + toOppY * fwd.y
         val lateralError = abs(toOppX * right.x + toOppY * right.y)
-        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 24f) {
-            val travelSec = dyForward.coerceAtLeast(8f) / AUTOCANNON_SPEED
-            ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-12f, 14f)
+        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 28f) {
+            val travelSec = dyForward.coerceAtLeast(8f) / shotSpeed
+            ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-14f, 14f)
         } else {
             0f
         }
 
-        val vel = Vector3D(fwd.x * AUTOCANNON_SPEED, fwd.y * AUTOCANNON_SPEED, elevationVz)
+        val vel = Vector3D(fwd.x * shotSpeed, fwd.y * shotSpeed, elevationVz)
         addProjectile(
             DuelProjectile(
                 id = nextProjectileId(),
@@ -557,6 +561,10 @@ class DuelEngine(
             null
         }
 
+        val forwardCarry = max(0f, pilot.velocity.x * fwd.x + pilot.velocity.y * fwd.y)
+        val rocketLaunchSpeed = 38.0f + forwardCarry
+        val rocketMaxSpeed = min(MAX_HOMING_SPEED, 68.0f + forwardCarry)
+
         for (i in 0 until countToFire) {
             val spread = spreads[i]
             val podOffset = Vector3D(
@@ -572,15 +580,15 @@ class DuelEngine(
                     kind = DuelProjectileKind.MRL_ROCKET,
                     pos = podOffset,
                     velocity = Vector3D(
-                        fwd.x * 28.0f + right.x * (spread * 1.5f),
-                        fwd.y * 28.0f + right.y * (spread * 1.5f),
+                        fwd.x * rocketLaunchSpeed + right.x * (spread * 1.5f),
+                        fwd.y * rocketLaunchSpeed + right.y * (spread * 1.5f),
                         0f
                     ),
                     damage = pilot.rocketDamage,
-                    splashRadius = 4.8f,
-                    life = 6.5f,
-                    homingTurnRate = 6.2f,
-                    maxSpeed = 54f
+                    splashRadius = 5.2f,
+                    life = 7.0f,
+                    homingTurnRate = 7.4f,
+                    maxSpeed = rocketMaxSpeed
                 )
             )
         }
@@ -617,6 +625,10 @@ class DuelEngine(
             pilot.pos.z - 0.3f
         )
 
+        val forwardCarry = max(0f, pilot.velocity.x * fwd.x + pilot.velocity.y * fwd.y)
+        val missileLaunchSpeed = 38.0f + forwardCarry
+        val missileMaxSpeed = min(MAX_HOMING_SPEED, 78.0f + forwardCarry)
+
         addProjectile(
             DuelProjectile(
                 id = nextProjectileId(),
@@ -625,15 +637,15 @@ class DuelEngine(
                 kind = DuelProjectileKind.GUIDED_MISSILE,
                 pos = podPos,
                 velocity = Vector3D(
-                    fwd.x * 26.0f + right.x * (lateralSign * 1.8f),
-                    fwd.y * 26.0f + right.y * (lateralSign * 1.8f),
+                    fwd.x * missileLaunchSpeed + right.x * (lateralSign * 1.8f),
+                    fwd.y * missileLaunchSpeed + right.y * (lateralSign * 1.8f),
                     0f
                 ),
                 damage = pilot.missileDamage,
-                splashRadius = 5.0f,
+                splashRadius = 5.4f,
                 life = 16.0f,
-                homingTurnRate = 7.6f,
-                maxSpeed = 64f
+                homingTurnRate = 8.4f,
+                maxSpeed = missileMaxSpeed
             )
         )
         spawnDeterministicParticles(podPos, Color(0xFFFF6D00), count = 4, speed = 5f)
@@ -658,19 +670,20 @@ class DuelEngine(
     }
 
     private fun interceptIncomingOrdnance(pilot: DuelPilotState, radius: Float) {
-        val rSq = radius * radius
         val it = projectiles.iterator()
         while (it.hasNext()) {
             val proj = it.next()
             if (proj.ownerId == pilot.pilotId) continue
-            val isInterceptable = proj.kind == DuelProjectileKind.GUIDED_MISSILE ||
-                proj.kind == DuelProjectileKind.MRL_ROCKET
-            if (!isInterceptable) continue
+            val effectiveRadius = when (proj.kind) {
+                DuelProjectileKind.GUIDED_MISSILE -> radius
+                DuelProjectileKind.MRL_ROCKET -> min(radius, FLARE_ROCKET_INTERCEPT_RADIUS)
+                else -> continue
+            }
 
             val dx = proj.pos.x - pilot.pos.x
             val dy = proj.pos.y - pilot.pos.y
             val dz = proj.pos.z - pilot.pos.z
-            if (dx * dx + dy * dy + dz * dz <= rSq) {
+            if (dx * dx + dy * dy + dz * dz <= effectiveRadius * effectiveRadius) {
                 spawnDeterministicParticles(proj.pos, Color(0xFF00E5FF), count = 6, speed = 7f)
                 it.remove()
             }
@@ -730,15 +743,20 @@ class DuelEngine(
                 val targetPilot = pilotById(targetId)
                 if (targetPilot != null && targetPilot.isAlive && targetPilot.flareActiveTimer <= 0f) {
                     val toTarget = (targetPilot.pos - p.pos).normalized()
-                    val currentSpeed = p.velocity.length().coerceAtLeast(p.maxSpeed * 0.6f)
-                    val desiredVel = toTarget * p.maxSpeed
+                    val targetRetreatSpeed = (
+                        targetPilot.velocity.x * toTarget.x +
+                            targetPilot.velocity.y * toTarget.y
+                        ).coerceAtLeast(0f)
+                    val effectiveMaxSpeed = min(MAX_HOMING_SPEED, max(p.maxSpeed, targetRetreatSpeed + 42f))
+                    val currentSpeed = p.velocity.length().coerceAtLeast(effectiveMaxSpeed * 0.65f)
+                    val desiredVel = toTarget * effectiveMaxSpeed
                     val blend = (p.homingTurnRate * dt).coerceIn(0f, 1f)
                     p.velocity.x += (desiredVel.x - p.velocity.x) * blend
                     p.velocity.y += (desiredVel.y - p.velocity.y) * blend
                     p.velocity.z += (desiredVel.z - p.velocity.z) * blend
                     val newSpeed = p.velocity.length()
                     if (newSpeed > 0.001f) {
-                        val targetMag = min(p.maxSpeed, max(currentSpeed, newSpeed))
+                        val targetMag = min(effectiveMaxSpeed, max(currentSpeed, newSpeed))
                         p.velocity = p.velocity.normalized() * targetMag
                     }
                 } else if (targetPilot != null && targetPilot.flareActiveTimer > 0f) {
@@ -787,7 +805,7 @@ class DuelEngine(
                 proj.pos.z - proj.velocity.z * FIXED_DT
             )
             val hitRadius = hitRadiusForKind(proj.kind)
-            if (distanceFromPointToSegment(target.pos, prevPos, proj.pos) <= hitRadius) {
+            if (isProjectileHittingPilot(target.pos, prevPos, proj.pos, hitRadius)) {
                 target.applySequentialDamage(proj.damage)
                 pilotById(proj.ownerId)?.let { attacker ->
                     if (attacker.isAlive) {
@@ -913,10 +931,10 @@ class DuelEngine(
     }
 
     private fun hitRadiusForKind(kind: DuelProjectileKind): Float = when (kind) {
-        DuelProjectileKind.AUTOCANNON -> 4.2f
-        DuelProjectileKind.PLASMA_OVERDRIVE -> 4.6f
-        DuelProjectileKind.MRL_ROCKET -> 4.8f
-        DuelProjectileKind.GUIDED_MISSILE -> 5.0f
+        DuelProjectileKind.AUTOCANNON -> 4.6f
+        DuelProjectileKind.PLASMA_OVERDRIVE -> 5.0f
+        DuelProjectileKind.MRL_ROCKET -> 5.2f
+        DuelProjectileKind.GUIDED_MISSILE -> 5.4f
     }
 
     private fun hitOverdriveGain(kind: DuelProjectileKind): Float = when (kind) {
@@ -933,28 +951,27 @@ class DuelEngine(
         DuelProjectileKind.GUIDED_MISSILE -> Color(0xFFFF3D00)
     }
 
-    private fun distanceFromPointToSegment(point: Vector3D, segStart: Vector3D, segEnd: Vector3D): Float {
+    private fun isProjectileHittingPilot(
+        point: Vector3D,
+        segStart: Vector3D,
+        segEnd: Vector3D,
+        hitRadiusXY: Float
+    ): Boolean {
         val abx = segEnd.x - segStart.x
         val aby = segEnd.y - segStart.y
-        val abz = segEnd.z - segStart.z
-        val abLenSq = abx * abx + aby * aby + abz * abz
-        if (abLenSq <= 0.00001f) {
-            val dx = point.x - segStart.x
-            val dy = point.y - segStart.y
-            val dz = point.z - segStart.z
-            return sqrt(dx * dx + dy * dy + dz * dz)
-        }
-        val apx = point.x - segStart.x
-        val apy = point.y - segStart.y
-        val apz = point.z - segStart.z
-        val t = ((apx * abx + apy * aby + apz * abz) / abLenSq).coerceIn(0f, 1f)
+        val abLenSq = abx * abx + aby * aby
+        val t = if (abLenSq <= 0.00001f) {
+            0f
+        } else {
+            (((point.x - segStart.x) * abx) + ((point.y - segStart.y) * aby)) / abLenSq
+        }.coerceIn(0f, 1f)
         val closestX = segStart.x + abx * t
         val closestY = segStart.y + aby * t
-        val closestZ = segStart.z + abz * t
+        val closestZ = segStart.z + (segEnd.z - segStart.z) * t
         val dx = point.x - closestX
         val dy = point.y - closestY
-        val dz = point.z - closestZ
-        return sqrt(dx * dx + dy * dy + dz * dz)
+        return (dx * dx + dy * dy) <= hitRadiusXY * hitRadiusXY &&
+            abs(point.z - closestZ) <= Z_HIT_TOLERANCE
     }
 
     private fun buildSnapshot(): DuelStateSnapshot = DuelStateSnapshot(
@@ -983,13 +1000,16 @@ class DuelEngine(
 
         private const val TWO_PI = (kotlin.math.PI * 2.0).toFloat()
 
-        const val AUTOCANNON_SPEED = 88.0f
-        const val OVERDRIVE_PLASMA_SPEED = 92.0f
+        const val AUTOCANNON_SPEED = 110.0f
+        const val MAX_HOMING_SPEED = 128.0f
+        const val OVERDRIVE_PLASMA_SPEED = 112.0f
+        const val Z_HIT_TOLERANCE = 6.0f
         const val MIN_DUEL_LOCK_RANGE = 180.0f
         const val ENDLESS_PROJECTILE_CULL_DIST = 600.0f
-        const val FLARE_ACTIVE_DURATION_SEC = 1.2f
-        const val FLARE_INITIAL_INTERCEPT_RADIUS = 28.0f
-        const val FLARE_ACTIVE_AURA_RADIUS = 18.0f
+        const val FLARE_ACTIVE_DURATION_SEC = 1.0f
+        const val FLARE_INITIAL_INTERCEPT_RADIUS = 20.0f
+        const val FLARE_ACTIVE_AURA_RADIUS = 12.0f
+        const val FLARE_ROCKET_INTERCEPT_RADIUS = 10.0f
         const val OVERDRIVE_PASSIVE_CHARGE_PER_SEC = 3.5f
         const val TARGET_LOCK_MIN_FORWARD_DOT = 0.25f
 

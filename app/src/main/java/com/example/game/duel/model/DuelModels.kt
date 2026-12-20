@@ -668,6 +668,7 @@ data class DuelPilotState(
     var shield: Float,
     val maxShield: Float,
     val shieldRechargeRate: Float,
+    var shieldRegenDelayTimer: Float = 0f,
     val flightSpeed: Float,
 
     val mgDamage: Float,
@@ -741,6 +742,7 @@ data class DuelPilotState(
         val healthDamage = min(health.coerceAtLeast(0f), afterArmor)
         health = (health - healthDamage).coerceAtLeast(0f)
         hitFlashTimer = 0.16f
+        shieldRegenDelayTimer = SHIELD_REGEN_DELAY_SEC
 
         if (health <= 0f) {
             health = 0f
@@ -764,6 +766,7 @@ data class DuelPilotState(
 
     companion object {
         const val DEFAULT_FLIGHT_ALTITUDE_Z = 9.5f
+        const val SHIELD_REGEN_DELAY_SEC = 1.5f
 
         fun create(
             loadout: DuelPilotLoadout,

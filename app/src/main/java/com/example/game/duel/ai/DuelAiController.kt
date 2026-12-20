@@ -35,9 +35,9 @@ enum class DuelAiDifficulty(
         decisionIntervalSec = 0.24f,
         aimToleranceX = 6.2f,
         leadPredictionFactor = 0.35f,
-        evasionWeight = 0.55f,
+        evasionWeight = 0.32f,
         flareReactionRadius = 18f,
-        flareMinEtaSec = 0.42f,
+        flareMinEtaSec = 0.25f,
         rocketWindowX = 9.5f,
         minMissileLockProgress = 0.95f
     ),
@@ -47,9 +47,9 @@ enum class DuelAiDifficulty(
         decisionIntervalSec = 0.14f,
         aimToleranceX = 7.4f,
         leadPredictionFactor = 0.68f,
-        evasionWeight = 0.88f,
-        flareReactionRadius = 23f,
-        flareMinEtaSec = 0.62f,
+        evasionWeight = 0.48f,
+        flareReactionRadius = 19f,
+        flareMinEtaSec = 0.32f,
         rocketWindowX = 11.5f,
         minMissileLockProgress = 0.85f
     ),
@@ -59,9 +59,9 @@ enum class DuelAiDifficulty(
         decisionIntervalSec = 0.08f,
         aimToleranceX = 8.4f,
         leadPredictionFactor = 0.90f,
-        evasionWeight = 1.15f,
-        flareReactionRadius = 26f,
-        flareMinEtaSec = 0.78f,
+        evasionWeight = 0.65f,
+        flareReactionRadius = 20f,
+        flareMinEtaSec = 0.38f,
         rocketWindowX = 13.0f,
         minMissileLockProgress = 0.72f
     ),
@@ -71,9 +71,9 @@ enum class DuelAiDifficulty(
         decisionIntervalSec = 0.03f,
         aimToleranceX = 9.2f,
         leadPredictionFactor = 1.0f,
-        evasionWeight = 1.38f,
-        flareReactionRadius = 27.5f,
-        flareMinEtaSec = 0.92f,
+        evasionWeight = 0.82f,
+        flareReactionRadius = 21f,
+        flareMinEtaSec = 0.42f,
         rocketWindowX = 14.5f,
         minMissileLockProgress = 0.62f
     )
@@ -438,7 +438,13 @@ class DuelAiController(
 
             // Time to closest approach in XY plane
             val tClosest = ((relX * vx + relY * vy) / speedSq)
-            if (tClosest < -0.05f || tClosest > 1.25f) continue
+            val maxLookahead = when (proj.kind) {
+                DuelProjectileKind.GUIDED_MISSILE -> 1.15f
+                DuelProjectileKind.MRL_ROCKET -> 0.55f
+                DuelProjectileKind.AUTOCANNON -> 0.35f
+                DuelProjectileKind.PLASMA_OVERDRIVE -> 0.45f
+            }
+            if (tClosest < -0.05f || tClosest > maxLookahead) continue
 
             val futureProjX = proj.pos.x + vx * tClosest.coerceAtLeast(0f)
             val futureProjY = proj.pos.y + vy * tClosest.coerceAtLeast(0f)
@@ -448,9 +454,9 @@ class DuelAiController(
 
             val threatCorridor = when (proj.kind) {
                 DuelProjectileKind.GUIDED_MISSILE -> 10.5f
-                DuelProjectileKind.MRL_ROCKET -> 9.5f
-                DuelProjectileKind.AUTOCANNON -> 7.0f
-                DuelProjectileKind.PLASMA_OVERDRIVE -> 9.0f
+                DuelProjectileKind.MRL_ROCKET -> 5.0f
+                DuelProjectileKind.AUTOCANNON -> 2.2f
+                DuelProjectileKind.PLASMA_OVERDRIVE -> 4.0f
             }
 
             if (missDist <= threatCorridor) {
