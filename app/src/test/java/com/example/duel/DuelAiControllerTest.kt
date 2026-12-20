@@ -129,7 +129,7 @@ class DuelAiControllerTest {
         )
         for (heloClass in HelicopterClass.entries) {
             for (balanceMode in listOf(DuelStatBalanceMode.HANGAR_SCALED, DuelStatBalanceMode.STANDARDIZED)) {
-                val config = DuelConfig(countdownSec = 0f, statBalanceMode = balanceMode)
+                val config = DuelConfig(countdownSec = 0f, statBalanceMode = balanceMode, endlessArena = false)
                 val engine = DuelEngine(
                     config = config,
                     player1Loadout = DuelPilotLoadout(
@@ -309,7 +309,7 @@ class DuelAiControllerTest {
         val baseSnapshot = engine.state.value
         val fastLateralPlayer = baseSnapshot.copy(
             player1 = baseSnapshot.player1.copy(
-                pos = Vector3D(18f, -15f, 9.5f),
+                pos = Vector3D(18f, -55f, 9.5f),
                 velocity = Vector3D(18f, 0f, 0f)
             ),
             player2 = baseSnapshot.player2.copy(
@@ -409,9 +409,12 @@ class DuelAiControllerTest {
     }
 
     @Test
-    fun `ai closes 10x starting distance maneuvers within bounds and finishes winnable battle`() {
+    fun `ai closes 10x starting distance in endless airspace maintains standoff and finishes winnable battle`() {
         val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.HANGAR_SCALED)
+        assertTrue(config.endlessArena)
+        assertTrue(config.enforceAiStandoff)
         assertEquals(840f, config.resolveClampedStartingDistance(), 0.001f)
+        val minSep = config.resolveAiMinSeparationDistance()
 
         val engine = DuelEngine(
             config = config,
@@ -429,13 +432,12 @@ class DuelAiControllerTest {
             val p2In = ai2.computeInput(snap, config, DuelEngine.FIXED_DT)
             engine.stepFixed(p1In, p2In)
 
-            assertTrue(engine.player1.pos.x in config.minX..config.maxX)
-            assertTrue(engine.player1.pos.y in config.minY..config.maxY)
-            assertTrue(engine.player2.pos.x in config.minX..config.maxX)
-            assertTrue(engine.player2.pos.y in config.minY..config.maxY)
-
             val sep = abs(engine.player2.pos.y - engine.player1.pos.y)
-            if (sep <= 80f) {
+            assertTrue(
+                "AI standoff must remain >= $minSep (actual=$sep, p1Y=${engine.player1.pos.y}, p2Y=${engine.player2.pos.y})",
+                engine.player2.pos.y >= engine.player1.pos.y + minSep - 0.5f
+            )
+            if (sep <= minSep + 20f) {
                 reachedCombatRange = true
             }
             if (engine.status == DuelMatchStatus.FINISHED) {
@@ -510,44 +512,51 @@ class DuelAiControllerTest {
     }
 
     @Test
-    fun `ai turns freely 360 degrees to engage opponent behind or to the flank`() {
+    fun `ai maintains fixed opposing facing and standoff distance while strafing up down left right`() {
         val config = DuelConfig(countdownSec = 0f)
+        val minSep = config.resolveAiMinSeparationDistance()
         val engine = DuelEngine(
             config = config,
             player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),
-            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.SCOUT)
+            player2Loadout = DuelPilotLoadout("AI_2", "AI", HelicopterClass.HEAVY_GUNSHIP)
         )
         val ai = DuelAiController(difficulty = DuelAiDifficulty.VETERAN, aiSlot = PilotSlot.PLAYER_2)
 
-        // Place P1 directly BEHIND (North of) P2 while P2 starts facing South (PI rad)
-        engine.player2.pos = Vector3D(0f, 0f, 9.5f)
-        engine.player1.pos = Vector3D(0f, 45f, 9.5f)
+        engine.player1.pos = Vector3D(0f, -40f, 9.5f)
+        engine.player2.pos = Vector3D(0f, 40f, 9.5f)
+        val p1StartY = engine.player1.pos.y
 
-        repeat(60) {
+        // Even when faster Scout rushes straight +Y and weaves laterally, both keep fixed facing (no 360 rotation)
+        repeat(180) { step ->
+            val p1In = DuelInputState(moveX = sin(step * 0.08f) * 0.8f, moveY = 1f)
             val aiInput = ai.computeInput(engine.state.value, config, DuelEngine.FIXED_DT)
-            engine.stepFixed(p1Input = DuelInputState(), p2Input = aiInput)
-        }
+            engine.stepFixed(p1Input = p1In, p2Input = aiInput)
 
-        assertTrue(
-            "AI must turn North (~0 rad) toward flanking/rear player instead of staying locked South (heading=${engine.player2.headingAngle})",
-            abs(engine.player2.headingAngle) < 0.75f
-        )
+            assertEquals("P1 must stay facing North (0 rad)", 0f, engine.player1.headingAngle, 0.001f)
+            assertEquals("AI must stay facing South (PI rad)", kotlin.math.PI.toFloat(), engine.player2.headingAngle, 0.001f)
+            assertTrue(
+                "Heavy AI must never let rushing Scout close inside minSep (p1Y=${engine.player1.pos.y}, p2Y=${engine.player2.pos.y})",
+                engine.player2.pos.y >= engine.player1.pos.y + minSep - 0.5f
+            )
+        }
+        assertTrue("Player must move freely +Y without restriction", engine.player1.pos.y > p1StartY + 50f)
     }
 
     @Test
     fun `ai minimum separation distance is derived from 10x starting distance and configurable`() {
         val defaultCfg = DuelConfig()
         assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
-        assertEquals(42f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
+        assertEquals(DuelConfig.DEFAULT_AI_MIN_SEPARATION_DISTANCE, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
+        assertEquals(72f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
 
-        val customCfg = DuelConfig(aiMinSeparationDistance = 68f)
-        assertEquals(68f, customCfg.resolveAiMinSeparationDistance(), 0.001f)
+        val customCfg = DuelConfig(aiMinSeparationDistance = 96f)
+        assertEquals(96f, customCfg.resolveAiMinSeparationDistance(), 0.001f)
 
         val tooLowCfg = DuelConfig(aiMinSeparationDistance = 2f)
         assertEquals(DuelConfig.MIN_AI_SEPARATION_FLOOR, tooLowCfg.resolveAiMinSeparationDistance(), 0.001f)
 
-        val tooHighCfg = DuelConfig(aiMinSeparationDistance = 500f)
-        assertTrue(tooHighCfg.resolveAiMinSeparationDistance() <= (defaultCfg.maxX - defaultCfg.minX) * 0.45f + 0.001f)
+        val boundedTooHighCfg = DuelConfig(endlessArena = false, aiMinSeparationDistance = 500f)
+        assertTrue(boundedTooHighCfg.resolveAiMinSeparationDistance() <= (defaultCfg.maxX - defaultCfg.minX) * 0.45f + 0.001f)
 
         val overrideAi = DuelAiController(
             difficulty = DuelAiDifficulty.VETERAN,
@@ -608,7 +617,7 @@ class DuelAiControllerTest {
 
     @Test
     fun `ai smoothly turns away from all eight directions when inside minimum separation radius`() {
-        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f)
+        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f, enforceAiStandoff = false)
         val minSep = config.resolveAiMinSeparationDistance()
         val directions = listOf(
             0f to 1f,
@@ -673,7 +682,7 @@ class DuelAiControllerTest {
 
     @Test
     fun `ai escapes tangentially when pinned near arena wall and evades charging player without disabling attacks`() {
-        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f)
+        val config = DuelConfig(countdownSec = 0f, aiMinSeparationDistance = 42f, endlessArena = false, enforceAiStandoff = false)
         val engine = DuelEngine(
             config = config,
             player1Loadout = DuelPilotLoadout("P1", "PLAYER", HelicopterClass.SCOUT),

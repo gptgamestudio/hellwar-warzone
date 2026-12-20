@@ -214,12 +214,12 @@ class DuelAiController(
             )
         }
 
-        // 3. 360-Degree Predictive Intercept & Range Control
-        val gunFlightSec = (distXY.coerceAtLeast(8f) / DuelEngine.AUTOCANNON_SPEED).coerceIn(0.08f, 1.4f)
-        val predictedOppX = (opponent.pos.x + opponent.velocity.x * gunFlightSec * difficulty.leadPredictionFactor)
-            .coerceIn(config.minX + 6f, config.maxX - 6f)
-        val predictedOppY = (opponent.pos.y + opponent.velocity.y * gunFlightSec * difficulty.leadPredictionFactor)
-            .coerceIn(config.minY + 6f, config.maxY - 6f)
+        // 3. Predictive Intercept & Range Control (unbounded in endless airspace)
+        val gunFlightSec = (distXY.coerceAtLeast(8f) / DuelEngine.AUTOCANNON_SPEED).coerceIn(0.08f, 2.0f)
+        val rawPredX = opponent.pos.x + opponent.velocity.x * gunFlightSec * difficulty.leadPredictionFactor
+        val rawPredY = opponent.pos.y + opponent.velocity.y * gunFlightSec * difficulty.leadPredictionFactor
+        val predictedOppX = if (config.endlessArena) rawPredX else rawPredX.coerceIn(config.minX + 6f, config.maxX - 6f)
+        val predictedOppY = if (config.endlessArena) rawPredY else rawPredY.coerceIn(config.minY + 6f, config.maxY - 6f)
         val predDx = predictedOppX - ai.pos.x
         val predDy = predictedOppY - ai.pos.y
         val predDist = sqrt(predDx * predDx + predDy * predDy).coerceAtLeast(0.001f)
@@ -232,13 +232,17 @@ class DuelAiController(
         val perpY = toOppX
         val forwardDot = (forwardDist / distXY).coerceIn(-1f, 1f)
 
-        // 4. Orbital Strafing & Flanking Weave Around Opponent
+        // 4. Lateral Strafing & Standoff Weave
         if (strafeFlipTimerSec <= 0f) {
-            val edgeProximityX = abs(ai.pos.x) / config.maxX.coerceAtLeast(1f)
-            val edgeProximityY = abs(ai.pos.y) / config.maxY.coerceAtLeast(1f)
-            strafeDirection = if (edgeProximityX > 0.65f || edgeProximityY > 0.75f) {
-                val toCenterDotPerp = (-ai.pos.x) * perpX + (-ai.pos.y) * perpY
-                if (toCenterDotPerp >= 0f) 1f else -1f
+            strafeDirection = if (!config.endlessArena) {
+                val edgeProximityX = abs(ai.pos.x) / config.maxX.coerceAtLeast(1f)
+                val edgeProximityY = abs(ai.pos.y) / config.maxY.coerceAtLeast(1f)
+                if (edgeProximityX > 0.65f || edgeProximityY > 0.75f) {
+                    val toCenterDotPerp = (-ai.pos.x) * perpX + (-ai.pos.y) * perpY
+                    if (toCenterDotPerp >= 0f) 1f else -1f
+                } else {
+                    if (sin(weavePhaseRad) >= 0f) 1f else -1f
+                }
             } else {
                 if (sin(weavePhaseRad) >= 0f) 1f else -1f
             }
@@ -250,84 +254,62 @@ class DuelAiController(
             }
         }
 
-        val rangeError = distXY - desiredCombatRange
-        val radialSignal: Float
-        val weaveAmp: Float
-        val alignWeight: Float
+        // Classic opposing up/down left/right movement: maintain standoff ahead of player while strafing X
+        val lateralLeadX = (predDx / 28f).coerceIn(-1f, 1f)
+        val strafeAmp = when {
+            distXY > max(ai.radarRange, DuelEngine.MIN_DUEL_LOCK_RANGE) -> 0.12f
+            currentPosture == DuelAiPosture.RECOVER_SHIELDS -> 0.68f
+            currentPosture == DuelAiPosture.ACQUIRE_LOCK -> 0.22f
+            currentPosture == DuelAiPosture.PRESSURE -> 0.30f
+            else -> 0.42f
+        }
+        val weaveX = strafeDirection * strafeAmp + sin(weavePhaseRad * 1.4f) * (strafeAmp * 0.35f)
+        var desiredMoveX = lateralLeadX * 0.85f + weaveX
 
-        when {
-            distXY < minSep -> {
-                // Inside protected minimum radius -> smoothly retreat and arc away around opponent
-                radialSignal = -0.88f
-                weaveAmp = 0.72f
-                alignWeight = 0.90f
+        val desiredMoveY = when {
+            forwardDist < minSep -> -ai.facingSign * 1.0f // Smoothly pull back ahead of player
+            forwardDist < minSep + SEPARATION_SOFT_BUFFER_UNITS -> {
+                val bufferT = ((forwardDist - minSep) / SEPARATION_SOFT_BUFFER_UNITS.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                -ai.facingSign * (1f - bufferT) * 0.85f
             }
             currentPosture == DuelAiPosture.RECOVER_SHIELDS -> {
-                // Tactical kiting to open distance while recharging shields
-                radialSignal = when {
-                    rangeError > 10f -> 0.85f
-                    rangeError > 3f -> (rangeError / 10f).coerceIn(0.25f, 0.80f)
-                    rangeError < -10f -> -0.82f
-                    rangeError < -3f -> (rangeError / 10f).coerceIn(-0.78f, -0.25f)
-                    else -> -0.20f
-                }
-                weaveAmp = 0.72f
-                alignWeight = 0.55f
-            }
-            distXY < minSep + SEPARATION_SOFT_BUFFER_UNITS -> {
-                // Standoff buffer ring -> orbital pass keeping clear of protected minimum radius
-                radialSignal = 0.0f
-                weaveAmp = 0.82f
-                alignWeight = 0.45f
-            }
-            forwardDot < 0.55f -> {
-                // Opponent behind or to the flank outside standoff -> turn smoothly through 360 degrees to re-engage
-                radialSignal = 0.92f
-                weaveAmp = 0.14f
-                alignWeight = 1.0f
-            }
-            else -> {
-                // Opponent in forward arc at standoff/combat range -> align nose to lead point with subtle strafe weave
-                radialSignal = when {
-                    rangeError > 10f -> 0.94f
-                    rangeError > 2f -> (rangeError / 10f).coerceIn(0.70f, 0.90f)
-                    else -> 0.70f
-                }
-                weaveAmp = when {
-                    distXY > ai.radarRange * 1.35f -> 0.08f
-                    currentPosture == DuelAiPosture.ACQUIRE_LOCK -> 0.08f
-                    currentPosture == DuelAiPosture.PRESSURE -> 0.11f
-                    else -> 0.14f
-                }
-                alignWeight = when {
-                    distXY > ai.radarRange * 1.35f -> 1.0f
-                    currentPosture == DuelAiPosture.PRESSURE -> 0.98f
-                    currentPosture == DuelAiPosture.ACQUIRE_LOCK -> 0.96f
-                    else -> 0.92f
+                val kiteRange = desiredCombatRange + 14f
+                when {
+                    forwardDist < kiteRange - 6f -> -ai.facingSign * 0.78f
+                    forwardDist > kiteRange + 14f -> ai.facingSign * 0.72f
+                    else -> -ai.facingSign * 0.18f
                 }
             }
+            forwardDist > desiredCombatRange + 10f -> ai.facingSign * 0.94f
+            forwardDist > desiredCombatRange + 2f -> ai.facingSign * ((forwardDist - desiredCombatRange) / 10f).coerceIn(0.28f, 0.85f)
+            else -> 0f
         }
 
-        val orbitMag = strafeDirection * weaveAmp + sin(weavePhaseRad * 1.4f) * (weaveAmp * 0.35f)
-        var desiredMoveX = toPredX * (radialSignal * alignWeight) + perpX * orbitMag
-        var desiredMoveY = toPredY * (radialSignal * alignWeight) + perpY * orbitMag
+        // Keep horizontal lead tracking strong for difficulty scaling (ACE leads further than ROOKIE)
+        if (abs(predDx) > 0.5f && abs(desiredMoveX) < 0.98f) {
+            desiredMoveX = (desiredMoveX + toPredX * 0.15f).coerceIn(-1.2f, 1.2f)
+        }
 
         // 5. Evasive Maneuver Override When Threatened by Incoming Fire
+        var finalDesiredX = desiredMoveX
+        var finalDesiredY = desiredMoveY
         if (threatAnalysis.evadeX != 0f || threatAnalysis.evadeY != 0f) {
             val w = difficulty.evasionWeight
-            desiredMoveX = desiredMoveX * 0.30f + threatAnalysis.evadeX * w
-            desiredMoveY = desiredMoveY * 0.30f + threatAnalysis.evadeY * w
+            finalDesiredX = finalDesiredX * 0.30f + threatAnalysis.evadeX * w
+            finalDesiredY = finalDesiredY * 0.30f + threatAnalysis.evadeY * w
         }
 
-        // 6. Arena Wall & Corner Repulsion Clamping
-        val wallSteer = computeArenaWallAvoidance(ai, config)
-        desiredMoveX += wallSteer.first
-        desiredMoveY += wallSteer.second
+        // 6. Arena Wall & Corner Repulsion Clamping (skipped in endless airspace)
+        if (!config.endlessArena) {
+            val wallSteer = computeArenaWallAvoidance(ai, config)
+            finalDesiredX += wallSteer.first
+            finalDesiredY += wallSteer.second
+        }
 
         // 6b. Protected Minimum Separation / Standoff Guard (runs after evasion & wall steering)
         val (guardedMoveX, guardedMoveY) = applyMinimumSeparationGuard(
-            moveX = desiredMoveX,
-            moveY = desiredMoveY,
+            moveX = finalDesiredX,
+            moveY = finalDesiredY,
             ai = ai,
             opponent = opponent,
             config = config,
@@ -346,20 +328,21 @@ class DuelAiController(
             finalMoveY = guardedMoveY.coerceIn(-1f, 1f)
         }
 
-        // 7. 360-Degree Weapon Firing Decisions (Autocannon, Rockets, Guided Missiles; NO Overdrive)
+        // 7. Weapon Firing Decisions (Autocannon, Rockets, Homing Missiles; NO Overdrive)
         val oppFlaring = opponent.flareActiveTimer > 0f
         val aimForwardDist = predDx * aiFwd.x + predDy * aiFwd.y
         val aimLateralError = abs(predDx * aiRight.x + predDy * aiRight.y)
+        val maxEngagementRange = max(ai.radarRange, DuelEngine.MIN_DUEL_LOCK_RANGE)
 
         val canEngageGun = aimForwardDist > 3f &&
-            aimForwardDist <= 96f &&
-            aimLateralError <= difficulty.aimToleranceX
+            aimForwardDist <= 220f &&
+            aimLateralError <= difficulty.aimToleranceX + 2.0f
 
-        val rocketAlignLimit = if (ai.rocketAmmo <= 4) difficulty.rocketWindowX * 0.65f else difficulty.rocketWindowX
+        val rocketAlignLimit = if (ai.rocketAmmo <= 4) difficulty.rocketWindowX * 0.85f else difficulty.rocketWindowX * 1.4f
         val canFireRockets = ai.rocketCooldown <= 0f &&
             ai.rocketAmmo > 0 &&
             !oppFlaring &&
-            aimForwardDist in 12f..76f &&
+            aimForwardDist in 12f..210f &&
             aimLateralError <= rocketAlignLimit
 
         val hasSufficientLock = ai.lockedTargetId == opponent.pilotId &&
@@ -369,7 +352,7 @@ class DuelAiController(
             !oppFlaring &&
             hasSufficientLock &&
             aimForwardDist > 14f &&
-            dist3D <= ai.radarRange
+            dist3D <= maxEngagementRange
 
         val activateFlare = threatAnalysis.shouldTriggerFlare &&
             ai.flareCooldown <= 0f &&
@@ -594,10 +577,14 @@ class DuelAiController(
         }
 
         // Choose tangential escape direction that clears nearby walls toward open arena space
-        val wallBlockedX = (awayX < -0.2f && (ai.pos.x - config.minX) < WALL_ESCAPE_MARGIN) ||
-            (awayX > 0.2f && (config.maxX - ai.pos.x) < WALL_ESCAPE_MARGIN)
-        val wallBlockedY = (awayY < -0.2f && (ai.pos.y - config.minY) < WALL_ESCAPE_MARGIN) ||
-            (awayY > 0.2f && (config.maxY - ai.pos.y) < WALL_ESCAPE_MARGIN)
+        val wallBlockedX = !config.endlessArena && (
+            (awayX < -0.2f && (ai.pos.x - config.minX) < WALL_ESCAPE_MARGIN) ||
+                (awayX > 0.2f && (config.maxX - ai.pos.x) < WALL_ESCAPE_MARGIN)
+            )
+        val wallBlockedY = !config.endlessArena && (
+            (awayY < -0.2f && (ai.pos.y - config.minY) < WALL_ESCAPE_MARGIN) ||
+                (awayY > 0.2f && (config.maxY - ai.pos.y) < WALL_ESCAPE_MARGIN)
+            )
         val wallBlocked = wallBlockedX || wallBlockedY
 
         val centerTangentSign = if (((-ai.pos.x) * perpX + (-ai.pos.y) * perpY) >= 0f) 1f else -1f

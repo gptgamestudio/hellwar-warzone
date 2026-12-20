@@ -293,30 +293,22 @@ class DuelEngine(
         pilot.pos.x += stepVelX * dt
         pilot.pos.y += stepVelY * dt
 
-        // Hard boundary clamp — strictly bounded arena with smooth wall sliding
-        val clampedX = pilot.pos.x.coerceIn(config.minX, config.maxX)
-        if (clampedX != pilot.pos.x) {
-            pilot.pos.x = clampedX
-            pilot.velocity.x = 0f
-        }
-        val clampedY = pilot.pos.y.coerceIn(config.minY, config.maxY)
-        if (clampedY != pilot.pos.y) {
-            pilot.pos.y = clampedY
-            pilot.velocity.y = 0f
-        }
-
-        // Smooth 360-degree heading rotation toward joystick travel vector (independent of camera orientation)
-        var deltaHeading = 0f
-        if (inputLen > 0.02f) {
-            val targetHeading = atan2(dirX, dirY)
-            val headingDiff = normalizeAngleRad(targetHeading - pilot.headingAngle)
-            if (abs(headingDiff) > 0.0005f) {
-                val smoothStep = headingDiff * (1f - exp(-tuning.turnRateRadPerSec * dt))
-                val minLinearStep = min(abs(headingDiff), tuning.turnRateRadPerSec * 0.45f * dt) * sign(headingDiff)
-                deltaHeading = if (abs(smoothStep) >= abs(minLinearStep)) smoothStep else minLinearStep
-                pilot.headingAngle = normalizeAngleRad(pilot.headingAngle + deltaHeading)
+        // Endless top/bottom/left/right airspace when endlessArena=true; hard clamp only in bounded mode
+        if (!config.endlessArena) {
+            val clampedX = pilot.pos.x.coerceIn(config.minX, config.maxX)
+            if (clampedX != pilot.pos.x) {
+                pilot.pos.x = clampedX
+                pilot.velocity.x = 0f
+            }
+            val clampedY = pilot.pos.y.coerceIn(config.minY, config.maxY)
+            if (clampedY != pilot.pos.y) {
+                pilot.pos.y = clampedY
+                pilot.velocity.y = 0f
             }
         }
+
+        // Fixed opposing up/down facing (no 360-degree hull rotation): P1 faces North (+Y), P2 faces South (-Y)
+        pilot.headingAngle = if (pilot.facingSign >= 0f) 0f else PI.toFloat()
 
         val fwd = pilot.forwardVectorXY()
         val right = pilot.rightVectorXY()
@@ -337,11 +329,9 @@ class DuelEngine(
         pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
         pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
 
-        // Class-tuned aerodynamic bank & pitch tilt in aircraft-local frame
+        // Class-tuned aerodynamic bank & pitch tilt for crisp up/down/left/right flight feel
         val maxBankRad = Math.toRadians(tuning.maxBankDegrees.toDouble()).toFloat()
-        val angularBankSignal = (deltaHeading / (tuning.turnRateRadPerSec * dt).coerceAtLeast(0.001f)).coerceIn(-1f, 1f)
-        val bankSignal = (rightSpeedRatio * 0.55f + angularBankSignal * 0.85f).coerceIn(-1f, 1f)
-        val targetRoll = -bankSignal * maxBankRad
+        val targetRoll = -rightSpeedRatio * maxBankRad
         pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-tuning.bankSmoothRate * dt))
 
         val maxPitchRad = Math.toRadians(tuning.maxPitchDegrees.toDouble()).toFloat()
@@ -349,16 +339,35 @@ class DuelEngine(
         pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-tuning.pitchSmoothRate * dt))
     }
 
-    private fun normalizeAngleRad(angle: Float): Float {
-        var a = angle
-        val pi = PI.toFloat()
-        while (a > pi) a -= TWO_PI
-        while (a <= -pi) a += TWO_PI
-        return a
-    }
-
     private fun enforcePilotSeparation() {
         if (!player1.isAlive || !player2.isAlive) return
+
+        // When AI standoff enforcement is active, smoothly keep the enemy ahead of the player
+        // by pushing ONLY player2 so player1 movement remains 100% unrestricted in all directions.
+        if (config.enforceAiStandoff) {
+            val minStandoff = config.resolveAiMinSeparationDistance()
+            val desiredMinP2Y = player1.pos.y + minStandoff
+            if (player2.pos.y < desiredMinP2Y) {
+                player2.pos.y = desiredMinP2Y
+                if (player2.velocity.y < player1.velocity.y) {
+                    player2.velocity.y = max(0f, player1.velocity.y)
+                }
+            }
+            val dxS = player2.pos.x - player1.pos.x
+            val dyS = player2.pos.y - player1.pos.y
+            val distSqS = dxS * dxS + dyS * dyS
+            if (distSqS < minStandoff * minStandoff && distSqS > 0.0004f) {
+                val distS = sqrt(distSqS)
+                val overlap = minStandoff - distS
+                player2.pos.x += (dxS / distS) * overlap
+                player2.pos.y += (dyS / distS) * overlap
+            }
+            if (!config.endlessArena) {
+                player2.pos.x = player2.pos.x.coerceIn(config.minX, config.maxX)
+                player2.pos.y = player2.pos.y.coerceIn(config.minY, config.maxY)
+            }
+        }
+
         val dx = player2.pos.x - player1.pos.x
         val dy = player2.pos.y - player1.pos.y
         val distSq = dx * dx + dy * dy
@@ -377,10 +386,17 @@ class DuelEngine(
             pushY = (dy / dist) * halfOverlap
         }
 
-        player1.pos.x = (player1.pos.x - pushX).coerceIn(config.minX, config.maxX)
-        player1.pos.y = (player1.pos.y - pushY).coerceIn(config.minY, config.maxY)
-        player2.pos.x = (player2.pos.x + pushX).coerceIn(config.minX, config.maxX)
-        player2.pos.y = (player2.pos.y + pushY).coerceIn(config.minY, config.maxY)
+        if (config.endlessArena) {
+            player1.pos.x -= pushX
+            player1.pos.y -= pushY
+            player2.pos.x += pushX
+            player2.pos.y += pushY
+        } else {
+            player1.pos.x = (player1.pos.x - pushX).coerceIn(config.minX, config.maxX)
+            player1.pos.y = (player1.pos.y - pushY).coerceIn(config.minY, config.maxY)
+            player2.pos.x = (player2.pos.x + pushX).coerceIn(config.minX, config.maxX)
+            player2.pos.y = (player2.pos.y + pushY).coerceIn(config.minY, config.maxY)
+        }
     }
 
     private fun updateTargetLock(pilot: DuelPilotState, opponent: DuelPilotState, dt: Float) {
@@ -396,10 +412,11 @@ class DuelEngine(
         val dist = sqrt(dx * dx + dy * dy + dz * dz)
 
         val fwd = pilot.forwardVectorXY()
-        val forwardDot = if (dist > 0.001f) (dx * fwd.x + dy * fwd.y) / dist else 0f
-        val inForwardCone = dist <= pilot.radarRange && forwardDot >= TARGET_LOCK_MIN_FORWARD_DOT
+        val dyForward = dx * fwd.x + dy * fwd.y
+        val maxLockRange = max(pilot.radarRange, MIN_DUEL_LOCK_RANGE)
+        val inForwardZone = dist <= maxLockRange && dyForward > 4f
 
-        if (inForwardCone) {
+        if (inForwardZone) {
             pilot.lockedTargetId = opponent.pilotId
             pilot.lockProgress = (pilot.lockProgress + pilot.lockSpeed * dt).coerceAtMost(1.0f)
         } else {
@@ -490,7 +507,7 @@ class DuelEngine(
         val toOppY = opponent.pos.y - pilot.pos.y
         val dyForward = toOppX * fwd.x + toOppY * fwd.y
         val lateralError = abs(toOppX * right.x + toOppY * right.y)
-        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 12f) {
+        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 24f) {
             val travelSec = dyForward.coerceAtLeast(8f) / AUTOCANNON_SPEED
             ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-12f, 14f)
         } else {
@@ -506,7 +523,7 @@ class DuelEngine(
                 pos = leftMuzzle,
                 velocity = vel.copy(),
                 damage = pilot.mgDamage,
-                life = 2.6f
+                life = 4.0f
             )
         )
         addProjectile(
@@ -517,7 +534,7 @@ class DuelEngine(
                 pos = rightMuzzle,
                 velocity = vel.copy(),
                 damage = pilot.mgDamage,
-                life = 2.6f
+                life = 4.0f
             )
         )
     }
@@ -531,14 +548,14 @@ class DuelEngine(
 
         val fwd = pilot.forwardVectorXY()
         val right = pilot.rightVectorXY()
-        val toOppX = opponent.pos.x - pilot.pos.x
-        val toOppY = opponent.pos.y - pilot.pos.y
 
         val spreads = listOf(-3.0f, -1.0f, 1.0f, 3.0f)
-        val targetForward = opponent.isAlive &&
-            (toOppX * fwd.x + toOppY * fwd.y) >= -6f &&
-            opponent.flareActiveTimer <= 0f
-        val targetId = if (targetForward) opponent.pilotId else null
+        // Both pilots' rockets actively chase the opposing helicopter unless intercepted by flares
+        val targetId = if (opponent.isAlive && opponent.flareActiveTimer <= 0f) {
+            opponent.pilotId
+        } else {
+            null
+        }
 
         for (i in 0 until countToFire) {
             val spread = spreads[i]
@@ -555,15 +572,15 @@ class DuelEngine(
                     kind = DuelProjectileKind.MRL_ROCKET,
                     pos = podOffset,
                     velocity = Vector3D(
-                        fwd.x * 26.0f + right.x * (spread * 1.5f),
-                        fwd.y * 26.0f + right.y * (spread * 1.5f),
+                        fwd.x * 28.0f + right.x * (spread * 1.5f),
+                        fwd.y * 28.0f + right.y * (spread * 1.5f),
                         0f
                     ),
                     damage = pilot.rocketDamage,
-                    splashRadius = 4.2f,
-                    life = 3.2f,
-                    homingTurnRate = 5.4f,
-                    maxSpeed = 46f
+                    splashRadius = 4.8f,
+                    life = 6.5f,
+                    homingTurnRate = 6.2f,
+                    maxSpeed = 54f
                 )
             )
         }
@@ -580,11 +597,9 @@ class DuelEngine(
         pilot.missileAmmo -= 1
         pilot.missileCooldown = pilot.missileCooldownMax
 
-        val targetId = if (pilot.lockedTargetId == opponent.pilotId &&
-            pilot.lockProgress >= 0.5f &&
-            opponent.isAlive &&
-            opponent.flareActiveTimer <= 0f
-        ) {
+        // Both pilots' guided missiles always lock onto and chase the opposing helicopter
+        // unless the target currently has active countermeasure flares.
+        val targetId = if (opponent.isAlive && opponent.flareActiveTimer <= 0f) {
             opponent.pilotId
         } else {
             null
@@ -610,15 +625,15 @@ class DuelEngine(
                 kind = DuelProjectileKind.GUIDED_MISSILE,
                 pos = podPos,
                 velocity = Vector3D(
-                    fwd.x * 22.0f + right.x * (lateralSign * 1.8f),
-                    fwd.y * 22.0f + right.y * (lateralSign * 1.8f),
+                    fwd.x * 26.0f + right.x * (lateralSign * 1.8f),
+                    fwd.y * 26.0f + right.y * (lateralSign * 1.8f),
                     0f
                 ),
                 damage = pilot.missileDamage,
-                splashRadius = 4.0f,
-                life = 4.0f,
-                homingTurnRate = 6.4f,
-                maxSpeed = 52f
+                splashRadius = 5.0f,
+                life = 16.0f,
+                homingTurnRate = 7.6f,
+                maxSpeed = 64f
             )
         )
         spawnDeterministicParticles(podPos, Color(0xFFFF6D00), count = 4, speed = 5f)
@@ -736,8 +751,17 @@ class DuelEngine(
             p.pos.y += p.velocity.y * dt
             p.pos.z += p.velocity.z * dt
 
-            // Despawn if far outside arena bounds
-            if (p.pos.x < config.minX - 24f ||
+            // Despawn only when far from both pilots in endless mode, or outside bounded arena otherwise
+            if (config.endlessArena) {
+                val midX = (player1.pos.x + player2.pos.x) * 0.5f
+                val midY = (player1.pos.y + player2.pos.y) * 0.5f
+                val dxM = p.pos.x - midX
+                val dyM = p.pos.y - midY
+                val cullDist = max(ENDLESS_PROJECTILE_CULL_DIST, abs(player2.pos.y - player1.pos.y) * 0.75f + 200f)
+                if (dxM * dxM + dyM * dyM > cullDist * cullDist) {
+                    it.remove()
+                }
+            } else if (p.pos.x < config.minX - 24f ||
                 p.pos.x > config.maxX + 24f ||
                 p.pos.y < config.minY - 24f ||
                 p.pos.y > config.maxY + 24f
@@ -889,10 +913,10 @@ class DuelEngine(
     }
 
     private fun hitRadiusForKind(kind: DuelProjectileKind): Float = when (kind) {
-        DuelProjectileKind.AUTOCANNON -> 3.4f
-        DuelProjectileKind.PLASMA_OVERDRIVE -> 3.8f
-        DuelProjectileKind.MRL_ROCKET -> 4.2f
-        DuelProjectileKind.GUIDED_MISSILE -> 4.0f
+        DuelProjectileKind.AUTOCANNON -> 4.2f
+        DuelProjectileKind.PLASMA_OVERDRIVE -> 4.6f
+        DuelProjectileKind.MRL_ROCKET -> 4.8f
+        DuelProjectileKind.GUIDED_MISSILE -> 5.0f
     }
 
     private fun hitOverdriveGain(kind: DuelProjectileKind): Float = when (kind) {
@@ -959,8 +983,10 @@ class DuelEngine(
 
         private const val TWO_PI = (kotlin.math.PI * 2.0).toFloat()
 
-        const val AUTOCANNON_SPEED = 75.0f
-        const val OVERDRIVE_PLASMA_SPEED = 88.0f
+        const val AUTOCANNON_SPEED = 88.0f
+        const val OVERDRIVE_PLASMA_SPEED = 92.0f
+        const val MIN_DUEL_LOCK_RANGE = 180.0f
+        const val ENDLESS_PROJECTILE_CULL_DIST = 600.0f
         const val FLARE_ACTIVE_DURATION_SEC = 1.2f
         const val FLARE_INITIAL_INTERCEPT_RADIUS = 28.0f
         const val FLARE_ACTIVE_AURA_RADIUS = 18.0f

@@ -2332,7 +2332,9 @@ class Renderer3D(
         scope.clipRect(left = 0f, top = 0f, right = width, bottom = height) {
             drawAtmosphere(scope, camera, localPilot.pos.z, horizonY, width, height, empire, skyVariation = 0)
             drawGroundTerrain(scope, camera, horizonY, width, height, empire)
-            drawDuelArenaBounds(scope, camera, config, empire, width, height)
+            if (!config.endlessArena) {
+                drawDuelArenaBounds(scope, camera, config, empire, width, height)
+            }
 
             // Ground shadows under both helicopters
             if (opponentPilot.isAlive) {

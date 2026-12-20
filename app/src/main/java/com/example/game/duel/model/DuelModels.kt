@@ -159,6 +159,8 @@ data class DuelConfig(
     val minStartingDistance: Float = DEFAULT_MIN_STARTING_DISTANCE,
     val startingDistance: Float = DEFAULT_STARTING_DISTANCE,
     val aiMinSeparationDistance: Float = DEFAULT_AI_MIN_SEPARATION_DISTANCE,
+    val endlessArena: Boolean = true,
+    val enforceAiStandoff: Boolean = true,
     val matchDurationSec: Float = DEFAULT_MATCH_DURATION_SEC,
     val countdownSec: Float = DEFAULT_COUNTDOWN_SEC,
     val statBalanceMode: DuelStatBalanceMode = DuelStatBalanceMode.STANDARDIZED,
@@ -175,9 +177,16 @@ data class DuelConfig(
 
     /**
      * Resolves the protected minimum AI standoff radius, clamped safely between the physical
-     * helicopter collision floor and the arena dimensions so the AI always has room to maneuver.
+     * helicopter collision floor and (when bounded) the arena dimensions.
      */
     fun resolveAiMinSeparationDistance(): Float {
+        if (endlessArena) {
+            return if (aiMinSeparationDistance.isFinite()) {
+                aiMinSeparationDistance.coerceAtLeast(MIN_AI_SEPARATION_FLOOR)
+            } else {
+                DEFAULT_AI_MIN_SEPARATION_DISTANCE
+            }
+        }
         val minArenaSpan = min((maxX - minX).coerceAtLeast(0f), (maxY - minY).coerceAtLeast(0f))
         val maxSafeRadius = (minArenaSpan * 0.45f).coerceAtLeast(MIN_AI_SEPARATION_FLOOR)
         return if (aiMinSeparationDistance.isFinite()) {
@@ -205,8 +214,8 @@ data class DuelConfig(
         const val DEFAULT_STARTING_DISTANCE = BASELINE_STARTING_DISTANCE * 10f
         /** Minimum protected standoff floor matching DuelEngine.MIN_DUEL_SEPARATION. */
         const val MIN_AI_SEPARATION_FLOOR = 14f
-        /** Default AI protected standoff radius balanced at 5% of the 10X starting distance (42f). */
-        const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = DEFAULT_STARTING_DISTANCE * 0.05f
+        /** Default AI protected standoff distance keeping opponent clearly spaced ahead of the player. */
+        const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = 72f
         const val DEFAULT_MATCH_DURATION_SEC = 180f
         const val DEFAULT_COUNTDOWN_SEC = 5f
     }

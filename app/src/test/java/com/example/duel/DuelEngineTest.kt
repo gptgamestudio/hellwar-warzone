@@ -67,7 +67,12 @@ class DuelEngineTest {
     @Test
     fun `verify bounded arena movement has zero endless auto scroll and enforces pilot separation`() {
         val engine = DuelEngine(
-            config = DuelConfig(countdownSec = 0f, startingDistance = 84f)
+            config = DuelConfig(
+                countdownSec = 0f,
+                startingDistance = 84f,
+                endlessArena = false,
+                enforceAiStandoff = false
+            )
         )
         val p1StartY = engine.player1.pos.y
         val p2StartY = engine.player2.pos.y
@@ -861,67 +866,128 @@ class DuelEngineTest {
     }
 
     @Test
-    fun `verify 360 degree joystick movement rotation heading aligned firing and target lock`() {
+    fun `verify up down left right movement without 360 rotation and endless airspace`() {
         val engine = DuelEngine(
             config = DuelConfig(countdownSec = 0f, startingDistance = 840f),
             player1Loadout = DuelPilotLoadout("P1", "SCOUT", HelicopterClass.SCOUT),
             player2Loadout = DuelPilotLoadout("P2", "STEALTH", HelicopterClass.STEALTH)
         )
+        assertTrue("Default duel must use endless airspace", engine.config.endlessArena)
 
         // Initial headings: P1 faces North (0 rad -> +Y), P2 faces South (PI rad -> -Y)
         assertEquals(0f, engine.player1.headingAngle, 0.001f)
         assertEquals(kotlin.math.PI.toFloat(), engine.player2.headingAngle, 0.001f)
 
-        // 1. Push East (+X) -> moves +X and rotates heading smoothly toward +PI/2
+        // 1. Move East (+X) past old maxX -> heading stays fixed at 0 rad while rolling right
+        engine.player1.pos = Vector3D(engine.config.maxX - 5f, -100f, 9.5f)
         repeat(60) {
             engine.stepFixed(p1Input = DuelInputState(moveX = 1f, moveY = 0f))
         }
-        assertTrue("P1 moved East (+X)", engine.player1.pos.x > 25f)
-        assertEquals(kotlin.math.PI.toFloat() * 0.5f, engine.player1.headingAngle, 0.08f)
+        assertTrue("Endless airspace lets P1 fly past old maxX", engine.player1.pos.x > engine.config.maxX + 10f)
+        assertEquals("No 360 rotation when strafing East", 0f, engine.player1.headingAngle, 0.001f)
+        assertTrue("Aerodynamic roll tilts right while strafing East", engine.player1.rollAngle < -0.05f)
 
-        // Fire autocannon while facing East -> bullets travel +X
+        // Autocannon still fires forward (+Y) while strafing East
         engine.projectiles.clear()
         engine.stepFixed(p1Input = DuelInputState(moveX = 1f, moveY = 0f, isFiringMg = true))
-        val eastBullets = engine.projectiles.filter { it.ownerId == "P1" && it.kind == DuelProjectileKind.AUTOCANNON }
-        assertEquals(2, eastBullets.size)
-        assertTrue("East-facing autocannon fires +X", eastBullets.all { it.velocity.x > 65f && abs(it.velocity.y) < 10f })
+        val bullets = engine.projectiles.filter { it.ownerId == "P1" && it.kind == DuelProjectileKind.AUTOCANNON }
+        assertEquals(2, bullets.size)
+        assertTrue("Autocannon always fires forward (+Y)", bullets.all { it.velocity.y > 70f })
 
-        // 2. Push South (-Y) -> moves -Y and turns smoothly through 180 degrees to PI
-        val preSouthY = engine.player1.pos.y
-        repeat(60) {
-            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = -1f))
-        }
-        assertTrue("P1 moved South (-Y)", engine.player1.pos.y < preSouthY - 25f)
-        assertEquals(kotlin.math.PI.toFloat(), abs(engine.player1.headingAngle), 0.08f)
-
-        // Place P2 South of P1 and verify radar target lock & Southward missile launch work cleanly
-        engine.player2.pos = Vector3D(engine.player1.pos.x, engine.player1.pos.y - 45f, 9.5f)
-        repeat(24) {
-            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = -1f))
-        }
-        assertEquals("P2", engine.player1.lockedTargetId)
-        assertEquals(1.0f, engine.player1.lockProgress, 0.02f)
-
-        engine.projectiles.clear()
-        engine.stepFixed(p1Input = DuelInputState(fireMissile = true))
-        val southMissile = engine.projectiles.single { it.ownerId == "P1" && it.kind == DuelProjectileKind.GUIDED_MISSILE }
-        assertTrue("South-facing missile launches Southward (-Y)", southMissile.velocity.y < -15f)
-        assertEquals("P2", southMissile.targetId)
-
-        // 3. Push West (-X) -> moves -X and turns toward -PI/2 without sticking on boundaries
-        val preWestX = engine.player1.pos.x
+        // 2. Move West (-X) past old minX -> heading stays fixed at 0 rad
+        engine.player1.pos = Vector3D(engine.config.minX + 5f, -100f, 9.5f)
         repeat(60) {
             engine.stepFixed(p1Input = DuelInputState(moveX = -1f, moveY = 0f))
         }
-        assertTrue("P1 moved West (-X)", engine.player1.pos.x < preWestX - 25f)
-        assertEquals(-kotlin.math.PI.toFloat() * 0.5f, engine.player1.headingAngle, 0.08f)
+        assertTrue("Endless airspace lets P1 fly past old minX", engine.player1.pos.x < engine.config.minX - 10f)
+        assertEquals("No 360 rotation when strafing West", 0f, engine.player1.headingAngle, 0.001f)
 
-        // 4. Diagonal NE along boundary wall slides smoothly along maxX without locking Y movement
-        engine.player1.pos = Vector3D(engine.config.maxX, 0f, 9.5f)
-        repeat(45) {
-            engine.stepFixed(p1Input = DuelInputState(moveX = 0.7f, moveY = 0.7f))
+        // 3. Move South (-Y) past old minY -> heading stays fixed at 0 rad
+        engine.player1.pos = Vector3D(0f, engine.config.minY + 5f, 9.5f)
+        repeat(60) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = -1f))
         }
-        assertEquals(engine.config.maxX, engine.player1.pos.x, 0.001f)
-        assertTrue("Sliding NE against East wall must still allow free +Y flight", engine.player1.pos.y > 15f)
+        assertTrue("Endless airspace lets P1 fly past old minY", engine.player1.pos.y < engine.config.minY - 10f)
+        assertEquals("No 360 rotation when retreating South", 0f, engine.player1.headingAngle, 0.001f)
+
+        // 4. Move North (+Y) past old maxY (with P2 even further North) -> heading stays fixed at 0 rad
+        engine.player1.pos = Vector3D(0f, engine.config.maxY - 5f, 9.5f)
+        engine.player2.pos = Vector3D(0f, engine.config.maxY + 200f, 9.5f)
+        repeat(60) {
+            engine.stepFixed(p1Input = DuelInputState(moveX = 0f, moveY = 1f))
+        }
+        assertTrue("Endless airspace lets P1 fly past old maxY", engine.player1.pos.y > engine.config.maxY + 10f)
+        assertEquals("No 360 rotation when flying North", 0f, engine.player1.headingAngle, 0.001f)
+        assertEquals("AI facing stays fixed South (PI rad)", kotlin.math.PI.toFloat(), engine.player2.headingAngle, 0.001f)
+    }
+
+    @Test
+    fun `verify both sides missiles and rockets home onto opponent and reduce enemy hp`() {
+        val engine = DuelEngine(
+            config = DuelConfig(countdownSec = 0f, startingDistance = 120f, statBalanceMode = DuelStatBalanceMode.STANDARDIZED),
+            player1Loadout = DuelPilotLoadout("P1", "SCOUT", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("P2", "SCOUT", HelicopterClass.SCOUT)
+        )
+        // Offset laterally so homing curve is clearly measurable and fire immediately with zero lock progress
+        engine.player1.pos = Vector3D(-18f, -60f, 9.5f)
+        engine.player2.pos = Vector3D(18f, 60f, 9.5f)
+        assertEquals(0f, engine.player1.lockProgress, 0.001f)
+        assertEquals(0f, engine.player2.lockProgress, 0.001f)
+
+        val p1StartDurability = engine.player1.shield + engine.player1.armor + engine.player1.health
+        val p2StartDurability = engine.player2.shield + engine.player2.armor + engine.player2.health
+
+        // Both fire single guided missile AND rocket salvo immediately
+        engine.stepFixed(
+            p1Input = DuelInputState(fireMissile = true, fireRockets = true),
+            p2Input = DuelInputState(fireMissile = true, fireRockets = true)
+        )
+
+        val p1Missile = engine.projectiles.single { it.ownerId == "P1" && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        val p2Missile = engine.projectiles.single { it.ownerId == "P2" && it.kind == DuelProjectileKind.GUIDED_MISSILE }
+        assertEquals("P1 missile must always target P2", "P2", p1Missile.targetId)
+        assertEquals("P2 missile must always target P1", "P1", p2Missile.targetId)
+
+        val p1Rockets = engine.projectiles.filter { it.ownerId == "P1" && it.kind == DuelProjectileKind.MRL_ROCKET }
+        val p2Rockets = engine.projectiles.filter { it.ownerId == "P2" && it.kind == DuelProjectileKind.MRL_ROCKET }
+        assertTrue("All P1 rockets must home onto P2", p1Rockets.isNotEmpty() && p1Rockets.all { it.targetId == "P2" })
+        assertTrue("All P2 rockets must home onto P1", p2Rockets.isNotEmpty() && p2Rockets.all { it.targetId == "P1" })
+
+        // Verify both missiles curve laterally toward their target
+        repeat(20) {
+            engine.stepFixed(DuelInputState(), DuelInputState())
+        }
+        assertTrue("P1 missile must curve +X toward P2", p1Missile.velocity.x > 3f)
+        assertTrue("P2 missile must curve -X toward P1", p2Missile.velocity.x < -3f)
+
+        // Advance until all homing munitions strike and verify both pilots take damage
+        repeat(240) {
+            engine.stepFixed(DuelInputState(), DuelInputState())
+        }
+        val p1EndDurability = engine.player1.shield + engine.player1.armor + engine.player1.health
+        val p2EndDurability = engine.player2.shield + engine.player2.armor + engine.player2.health
+        assertTrue("P1 homing munitions must reduce enemy HP (before=$p2StartDurability, after=$p2EndDurability)", p2EndDurability < p2StartDurability)
+        assertTrue("P2 homing munitions must reduce P1 HP (before=$p1StartDurability, after=$p1EndDurability)", p1EndDurability < p1StartDurability)
+    }
+
+    @Test
+    fun `verify enemy standoff distance prevents faster scout player from closing on slower ai`() {
+        val config = DuelConfig(countdownSec = 0f, startingDistance = 120f)
+        val minSep = config.resolveAiMinSeparationDistance()
+        val engine = DuelEngine(
+            config = config,
+            player1Loadout = DuelPilotLoadout("P1", "FAST_SCOUT", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("P2", "SLOW_HEAVY", HelicopterClass.HEAVY_GUNSHIP)
+        )
+        val p1StartY = engine.player1.pos.y
+
+        repeat(240) {
+            engine.stepFixed(p1Input = DuelInputState(moveY = 1f), p2Input = DuelInputState())
+            assertTrue(
+                "AI must stay at least minSep=$minSep ahead of player (p1Y=${engine.player1.pos.y}, p2Y=${engine.player2.pos.y})",
+                engine.player2.pos.y >= engine.player1.pos.y + minSep - 0.5f
+            )
+        }
+        assertTrue("Player Scout movement must remain completely unrestricted", engine.player1.pos.y > p1StartY + 90f)
     }
 }
