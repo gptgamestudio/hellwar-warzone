@@ -142,6 +142,8 @@ fun DuelHudOverlay(
     onMusicVolumeChange: ((Float) -> Unit)? = null,
     sfxVolume: Float = 1f,
     onSfxVolumeChange: ((Float) -> Unit)? = null,
+    opponentRoleTagOverride: String? = null,
+    suppressLocalPauseAndOutcomeDialogs: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -243,7 +245,7 @@ fun DuelHudOverlay(
         ) {
             DuelPilotStatusCard(
                 pilot = snapshot.player2,
-                roleTag = "AI ${aiDifficulty.title}",
+                roleTag = opponentRoleTagOverride ?: "AI ${aiDifficulty.title}",
                 accentColor = ThreatRed,
                 compactVertical = compactVertical,
                 modifier = Modifier.testTag("duel_p2_hud")
@@ -421,7 +423,7 @@ fun DuelHudOverlay(
         }
 
         // PAUSE MODAL
-        if (isPaused && snapshot.status != DuelMatchStatus.FINISHED) {
+        if (!suppressLocalPauseAndOutcomeDialogs && isPaused && snapshot.status != DuelMatchStatus.FINISHED) {
             DuelPauseDialog(
                 soundAndMusicEnabled = soundAndMusicEnabled,
                 onToggleSoundAndMusic = onToggleSoundAndMusic,
@@ -442,7 +444,7 @@ fun DuelHudOverlay(
         }
 
         // MATCH OUTCOME MODAL
-        if (snapshot.status == DuelMatchStatus.FINISHED) {
+        if (!suppressLocalPauseAndOutcomeDialogs && snapshot.status == DuelMatchStatus.FINISHED) {
             DuelOutcomeDialog(
                 snapshot = snapshot,
                 aiDifficulty = aiDifficulty,

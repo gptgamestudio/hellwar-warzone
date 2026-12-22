@@ -47,7 +47,11 @@ enum class RadioAnnouncementType(
     WAVE_CLEARED("Area clear! Good work, pilot!", priority = 2, cooldownMs = 4_000L),
     BIG_BOSS_ARRIVAL("Warning! Heavy hostile target detected!", priority = 3, cooldownMs = 6_000L),
     BIG_BOSS_DEFEATED("Target eliminated! Airspace secured!", priority = 3, cooldownMs = 4_000L),
-    NEXT_CYCLE("Eagle One, prepare for the next mission!", priority = 2, cooldownMs = 5_000L)
+    NEXT_CYCLE("Eagle One, prepare for the next mission!", priority = 2, cooldownMs = 5_000L),
+    ONLINE_SEARCHING("Command is scanning for an enemy pilot.", priority = 1, cooldownMs = 15_000L),
+    ONLINE_CHALLENGER_FOUND("Challenger locked! Prepare for launch!", priority = 3, cooldownMs = 5_000L),
+    ONLINE_CONNECTION_LOST("Warning! Tactical link interrupted. Reconnecting.", priority = 3, cooldownMs = 8_000L),
+    ONLINE_RECONNECTED("Tactical link restored! Back on radar.", priority = 2, cooldownMs = 6_000L)
 }
 
 enum class MusicPhase {
@@ -837,6 +841,11 @@ class CombatAudioSystem(
     fun playRadioBigBossArrival(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.BIG_BOSS_ARRIVAL)
     fun playRadioBigBossDefeated(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.BIG_BOSS_DEFEATED)
     fun playRadioNextCycle(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.NEXT_CYCLE)
+    // Additive Global 1v1 Online Military Radio cues
+    fun playRadioOnlineSearching(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.ONLINE_SEARCHING)
+    fun playRadioOnlineChallengerFound(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.ONLINE_CHALLENGER_FOUND)
+    fun playRadioOnlineConnectionLost(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.ONLINE_CONNECTION_LOST)
+    fun playRadioOnlineReconnected(): Boolean = enqueueRadioAnnouncement(RadioAnnouncementType.ONLINE_RECONNECTED)
 
     fun enqueueRadioAnnouncement(type: RadioAnnouncementType): Boolean {
         if (isRadioMuted || isReleased.get()) return false

@@ -1,0 +1,44 @@
+# Fly.io deployment configuration for Heliwar Empire Endless Battle online-server
+# Recommended starter tier: shared-cpu-1x, 512 MB RAM (~$3.69/mo always-on, no spin-down)
+# NOTE: Do NOT deploy secrets here. Set FIREBASE_SERVICE_ACCOUNT_JSON via `fly secrets set`.
+
+app = "heliwar-online-duel"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  FIREBASE_PROJECT_ID = "hellwar-warzone"
+  MATCHMAKING_TIMEOUT_SEC = "60"
+  AI_FALLBACK_TIMEOUT_SEC = "25"
+  DEFAULT_AI_DIFFICULTY = "VETERAN"
+  READY_CHECK_TIMEOUT_SEC = "15"
+  COUNTDOWN_SEC = "5"
+  MATCH_DURATION_SEC = "180"
+  RECONNECT_GRACE_SEC = "20"
+  SIM_TICK_HZ = "60"
+  STATE_BROADCAST_HZ = "20"
+  LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

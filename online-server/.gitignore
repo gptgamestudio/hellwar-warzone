@@ -1,0 +1,12 @@
+# Ignore build outputs, dependencies, and secrets
+node_modules/
+dist/
+dist-test/
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+*.key
+*service-account*.json
+*firebase-adminsdk*.json

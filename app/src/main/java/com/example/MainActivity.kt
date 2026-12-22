@@ -42,8 +42,16 @@ import com.example.game.ads.RewardedAdFlowCoordinator
 import com.example.game.ads.findActivity
 import com.example.game.duel.ai.DuelAiDifficulty
 import com.example.game.duel.model.DuelStatBalanceMode
+import com.example.game.duel.online.OnlineDuelLobbyScreen
+import com.example.game.duel.online.OnlineDuelPlayScreen
+import com.example.game.duel.online.OnlineDuelState
+import com.example.game.duel.online.OnlineDuelViewModel
+import com.example.game.duel.online.OnlineServerConfig
+import com.example.game.duel.online.OnlineWebSocketClient
 import com.example.game.duel.ui.DuelPlayScreen
 import com.example.game.duel.ui.DuelSetupScreen
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
 import com.example.game.model.HelicopterClass
@@ -84,6 +92,8 @@ enum class GameScreen {
     GAMEPLAY,
     DUEL_AI_SETUP,
     DUEL_GAMEPLAY,
+    ONLINE_DUEL_LOBBY,
+    ONLINE_DUEL_GAMEPLAY,
     GARAGE,
     LEADERBOARD,
     SETTINGS
@@ -355,9 +365,33 @@ private fun AuthenticatedGameNavigation(
         )
     }
 
+    val onlineDuelViewModel = remember(user.uid) {
+        OnlineDuelViewModel(
+            transport = OnlineWebSocketClient(allowCleartextLocal = BuildConfig.DEBUG),
+            allowCleartextLocal = BuildConfig.DEBUG
+        )
+    }
+    val onlineUiState by onlineDuelViewModel.uiState.collectAsStateWithLifecycle()
+
+    DisposableEffect(user.uid) {
+        onDispose {
+            onlineDuelViewModel.disposeResources()
+        }
+    }
+
+    LaunchedEffect(onlineUiState.phase, currentScreen) {
+        if (currentScreen == GameScreen.ONLINE_DUEL_LOBBY &&
+            (onlineUiState.phase == OnlineDuelState.COUNTDOWN || onlineUiState.phase == OnlineDuelState.ACTIVE)
+        ) {
+            currentScreen = GameScreen.ONLINE_DUEL_GAMEPLAY
+        }
+    }
+
     LaunchedEffect(currentScreen) {
         onScreenOrientationChange(
-            currentScreen == GameScreen.GAMEPLAY || currentScreen == GameScreen.DUEL_GAMEPLAY
+            currentScreen == GameScreen.GAMEPLAY ||
+                currentScreen == GameScreen.DUEL_GAMEPLAY ||
+                currentScreen == GameScreen.ONLINE_DUEL_GAMEPLAY
         )
     }
 
@@ -668,6 +702,25 @@ private fun AuthenticatedGameNavigation(
                     duelArenaEmpire = selectedEmpire
                     currentScreen = GameScreen.DUEL_AI_SETUP
                 },
+                onOnlineDuel = {
+                    val savedEndpoint = OnlineServerConfig.loadSavedEndpoint(context)
+                    onlineDuelViewModel.configureSession(
+                        serverEndpoint = savedEndpoint,
+                        helicopterClass = syncedProfile.selectedHelicopterClass,
+                        empire = selectedEmpire,
+                        balanceMode = DuelStatBalanceMode.STANDARDIZED,
+                        tokenFetcher = { forceRefresh ->
+                            suspendCancellableCoroutine { cont ->
+                                user.getIdToken(forceRefresh).addOnCompleteListener { task ->
+                                    if (cont.isActive) {
+                                        cont.resume(if (task.isSuccessful) task.result?.token else null)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                    currentScreen = GameScreen.ONLINE_DUEL_LOBBY
+                },
                 onGarage = {
                     garageInitialTab = 0
                     currentScreen = GameScreen.GARAGE
@@ -856,6 +909,51 @@ private fun AuthenticatedGameNavigation(
                     modifier = modifier
                 )
             }
+        }
+
+        GameScreen.ONLINE_DUEL_LOBBY -> {
+            BackHandler {
+                onlineDuelViewModel.cancelMatchmaking()
+                currentScreen = GameScreen.MAIN_MENU
+            }
+            OnlineDuelLobbyScreen(
+                profile = syncedProfile,
+                uiState = onlineUiState,
+                onUpdateEndpoint = { endpoint -> onlineDuelViewModel.updateServerEndpoint(endpoint) },
+                onSelectBalanceMode = { mode -> onlineDuelViewModel.updateSelection(balanceMode = mode) },
+                onSelectEmpire = { emp -> onlineDuelViewModel.updateSelection(empire = emp) },
+                onFindMatch = {
+                    onlineDuelViewModel.configureSession(
+                        serverEndpoint = onlineUiState.serverEndpoint,
+                        helicopterClass = syncedProfile.selectedHelicopterClass,
+                        empire = onlineUiState.selectedEmpire,
+                        balanceMode = onlineUiState.selectedBalanceMode,
+                        tokenFetcher = { forceRefresh ->
+                            suspendCancellableCoroutine { cont ->
+                                user.getIdToken(forceRefresh).addOnCompleteListener { task ->
+                                    if (cont.isActive) {
+                                        cont.resume(if (task.isSuccessful) task.result?.token else null)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                    onlineDuelViewModel.findMatch()
+                },
+                onCancelMatch = { onlineDuelViewModel.cancelMatchmaking() },
+                onBack = { currentScreen = GameScreen.MAIN_MENU },
+                modifier = modifier
+            )
+        }
+
+        GameScreen.ONLINE_DUEL_GAMEPLAY -> {
+            OnlineDuelPlayScreen(
+                profile = syncedProfile,
+                viewModel = onlineDuelViewModel,
+                onReturnToLobby = { currentScreen = GameScreen.ONLINE_DUEL_LOBBY },
+                onReturnToMainMenu = { currentScreen = GameScreen.MAIN_MENU },
+                modifier = modifier
+            )
         }
 
         GameScreen.GARAGE -> {

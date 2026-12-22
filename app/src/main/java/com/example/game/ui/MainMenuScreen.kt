@@ -82,6 +82,7 @@ fun MainMenuScreen(
     onDeployEndless: (EmpireType) -> Unit = {},
     onEndlessBattle: () -> Unit,
     onDuelVsAi: () -> Unit = {},
+    onOnlineDuel: () -> Unit = {},
     onGarage: () -> Unit,
     onWeaponsUpgrades: () -> Unit,
     onLeaderboard: () -> Unit,
@@ -372,6 +373,17 @@ fun MainMenuScreen(
                     accentColor = CyberCyan,
                     onClick = onDuelVsAi,
                     tag = "menu_duel_vs_ai"
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                MenuSecondaryButton(
+                    icon = Icons.Default.Public,
+                    title = stringResource(R.string.menu_global_online_title),
+                    subtitle = stringResource(R.string.menu_global_online_subtitle),
+                    accentColor = HealthGreen,
+                    onClick = onOnlineDuel,
+                    tag = "menu_global_online"
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))

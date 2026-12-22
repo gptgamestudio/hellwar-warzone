@@ -1,0 +1,25 @@
+{
+  "name": "hellwar-online-server",
+  "version": "0.2.0",
+  "description": "Dedicated lightweight WebSocket server foundation for Heliwar Empire Endless Battle Global 1v1 Online (Phase 2).",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:test": "tsc -p tsconfig.test.json",
+    "start": "node dist/ServerMain.js",
+    "test": "npm run build:test && node --test dist-test/tests/*.test.js",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.2"
+  }
+}
