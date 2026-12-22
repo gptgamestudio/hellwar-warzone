@@ -211,6 +211,33 @@ class OnlineDuelTest {
         assertFalse(OnlineServerConfig.isValidEndpoint("", allowCleartextLocal = true))
         assertEquals("wss://duel.example.com/ws", OnlineServerConfig.normalizeWebSocketUrl("wss://duel.example.com"))
         assertEquals("wss://duel.example.com/ws", OnlineServerConfig.normalizeWebSocketUrl("wss://duel.example.com/ws/"))
+        assertEquals("wss://heliwar-online-duel.fly.dev/ws", OnlineServerConfig.normalizeUserInput("heliwar-online-duel.fly.dev", allowCleartextLocal = false))
+        assertEquals("wss://my-app.up.railway.app/ws", OnlineServerConfig.normalizeUserInput("https://my-app.up.railway.app/", allowCleartextLocal = false))
+        assertEquals("ws://127.0.0.1:8080/ws", OnlineServerConfig.normalizeUserInput("127.0.0.1:8080", allowCleartextLocal = true))
+        assertEquals("wss://127.0.0.1:8080/ws", OnlineServerConfig.normalizeUserInput("127.0.0.1:8080", allowCleartextLocal = false))
+        assertEquals("https://duel.example.com/ready", OnlineServerConfig.toReadyCheckUrl("wss://duel.example.com/ws"))
+        assertEquals("http://127.0.0.1:8080/ready", OnlineServerConfig.toReadyCheckUrl("ws://127.0.0.1:8080/ws"))
+        assertNull(OnlineServerConfig.toReadyCheckUrl(""))
+    }
+
+    @Test
+    fun `viewmodel supports selecting all four aircraft and AI challenger backup`() = runTest {
+        val fake = FakeOnlineTransport()
+        val testScope = TestScope(StandardTestDispatcher(testScheduler))
+        val vm = OnlineDuelViewModel(
+            transport = fake,
+            allowCleartextLocal = true,
+            externalScope = testScope
+        )
+        runCurrent()
+        HelicopterClass.entries.forEach { helo ->
+            vm.updateSelection(helicopterClass = helo)
+            assertEquals(helo, vm.uiState.value.selectedHelicopterClass)
+            vm.updateAiChallenger(enemyClass = helo, difficulty = DuelAiDifficulty.ACE)
+            assertEquals(helo, vm.uiState.value.selectedAiEnemyClass)
+            assertEquals(DuelAiDifficulty.ACE, vm.uiState.value.selectedAiDifficulty)
+        }
+        vm.disposeResources()
     }
 
     @Test

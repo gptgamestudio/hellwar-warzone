@@ -357,6 +357,7 @@ private fun AuthenticatedGameNavigation(
     var duelBalanceMode by rememberSaveable(user.uid) { mutableStateOf(DuelStatBalanceMode.HANGAR_SCALED) }
     var duelArenaEmpire by rememberSaveable(user.uid) { mutableStateOf(initialStickyEmpire) }
     var duelSessionId by rememberSaveable(user.uid) { mutableIntStateOf(0) }
+    var isGlobalAiFallbackSession by rememberSaveable(user.uid) { mutableStateOf(false) }
     var localHangarCache by remember(user.uid) { mutableStateOf(hangarPersistence.loadState(user.uid)) }
     var adFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var pendingReconnectSession by remember(user.uid) {
@@ -699,6 +700,7 @@ private fun AuthenticatedGameNavigation(
                     currentScreen = GameScreen.ENDLESS_SELECT
                 },
                 onDuelVsAi = {
+                    isGlobalAiFallbackSession = false
                     duelArenaEmpire = selectedEmpire
                     currentScreen = GameScreen.DUEL_AI_SETUP
                 },
@@ -888,6 +890,7 @@ private fun AuthenticatedGameNavigation(
                 selectedArena = duelArenaEmpire,
                 onSelectArena = { duelArenaEmpire = it },
                 onLaunchDuel = {
+                    isGlobalAiFallbackSession = false
                     duelSessionId++
                     currentScreen = GameScreen.DUEL_GAMEPLAY
                 },
@@ -897,15 +900,29 @@ private fun AuthenticatedGameNavigation(
         }
 
         GameScreen.DUEL_GAMEPLAY -> {
-            key(duelSessionId, duelAiClass, duelAiDifficulty, duelBalanceMode, duelArenaEmpire) {
+            key(duelSessionId, duelAiClass, duelAiDifficulty, duelBalanceMode, duelArenaEmpire, isGlobalAiFallbackSession) {
+                val effectiveProfile = if (isGlobalAiFallbackSession) {
+                    syncedProfile.copy(selectedHelicopterClass = onlineUiState.selectedHelicopterClass)
+                } else {
+                    syncedProfile
+                }
                 DuelPlayScreen(
-                    profile = syncedProfile,
+                    profile = effectiveProfile,
                     aiClass = duelAiClass,
                     aiDifficulty = duelAiDifficulty,
                     balanceMode = duelBalanceMode,
                     selectedArena = duelArenaEmpire,
-                    onChangeSetup = { currentScreen = GameScreen.DUEL_AI_SETUP },
-                    onReturnToMenu = { currentScreen = GameScreen.MAIN_MENU },
+                    onChangeSetup = {
+                        currentScreen = if (isGlobalAiFallbackSession) {
+                            GameScreen.ONLINE_DUEL_LOBBY
+                        } else {
+                            GameScreen.DUEL_AI_SETUP
+                        }
+                    },
+                    onReturnToMenu = {
+                        isGlobalAiFallbackSession = false
+                        currentScreen = GameScreen.MAIN_MENU
+                    },
                     modifier = modifier
                 )
             }
@@ -922,10 +939,23 @@ private fun AuthenticatedGameNavigation(
                 onUpdateEndpoint = { endpoint -> onlineDuelViewModel.updateServerEndpoint(endpoint) },
                 onSelectBalanceMode = { mode -> onlineDuelViewModel.updateSelection(balanceMode = mode) },
                 onSelectEmpire = { emp -> onlineDuelViewModel.updateSelection(empire = emp) },
+                onSelectHelicopter = { helo -> onlineDuelViewModel.updateSelection(helicopterClass = helo) },
+                onSelectAiEnemyClass = { helo -> onlineDuelViewModel.updateAiChallenger(enemyClass = helo) },
+                onSelectAiDifficulty = { diff -> onlineDuelViewModel.updateAiChallenger(difficulty = diff) },
+                onPlayVsAiChallenger = {
+                    onlineDuelViewModel.cancelMatchmaking()
+                    duelAiClass = onlineUiState.selectedAiEnemyClass
+                    duelAiDifficulty = onlineUiState.selectedAiDifficulty
+                    duelBalanceMode = onlineUiState.selectedBalanceMode
+                    duelArenaEmpire = onlineUiState.selectedEmpire
+                    isGlobalAiFallbackSession = true
+                    duelSessionId++
+                    currentScreen = GameScreen.DUEL_GAMEPLAY
+                },
                 onFindMatch = {
                     onlineDuelViewModel.configureSession(
                         serverEndpoint = onlineUiState.serverEndpoint,
-                        helicopterClass = syncedProfile.selectedHelicopterClass,
+                        helicopterClass = onlineUiState.selectedHelicopterClass,
                         empire = onlineUiState.selectedEmpire,
                         balanceMode = onlineUiState.selectedBalanceMode,
                         tokenFetcher = { forceRefresh ->

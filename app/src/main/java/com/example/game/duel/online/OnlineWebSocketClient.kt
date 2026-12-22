@@ -75,6 +75,112 @@ object OnlineServerConfig {
         val trimmed = rawUrl.trim().trimEnd('/')
         return if (trimmed.endsWith("/ws")) trimmed else "$trimmed/ws"
     }
+
+    /**
+     * Convenience normalizer for user-typed endpoints inside the lobby input box.
+     * - Empty string stays empty.
+     * - `https://host` or bare `host.fly.dev` becomes `wss://host/ws`.
+     * - In debug builds, `http://127.0.0.1:8080` becomes `ws://127.0.0.1:8080/ws`.
+     * - Preserves `ws://` / `wss://` scheme as-is so validation still rejects unsafe non-local `ws://`.
+     */
+    fun normalizeUserInput(rawInput: String, allowCleartextLocal: Boolean = BuildConfig.DEBUG): String {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return ""
+        val withScheme = when {
+            trimmed.startsWith("wss://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("ws://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("https://", ignoreCase = true) -> "wss://${trimmed.substring(8)}"
+            trimmed.startsWith("http://", ignoreCase = true) -> {
+                if (allowCleartextLocal) "ws://${trimmed.substring(7)}" else trimmed
+            }
+            trimmed.contains("://") -> trimmed
+            else -> {
+                val lower = trimmed.lowercase()
+                val isLoopback = lower.startsWith("127.0.0.1") ||
+                    lower.startsWith("localhost") ||
+                    lower.startsWith("10.0.2.2")
+                if (isLoopback && allowCleartextLocal) "ws://$trimmed" else "wss://$trimmed"
+            }
+        }
+        return normalizeWebSocketUrl(withScheme)
+    }
+
+    /**
+     * Maps a validated WebSocket endpoint (`wss://host/ws` or `ws://127.0.0.1:8080/ws`)
+     * to its HTTP `/ready` health-check URL (`https://host/ready`).
+     */
+    fun toReadyCheckUrl(wsUrl: String): String? {
+        val trimmed = wsUrl.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val uri = URI(trimmed)
+            val httpScheme = when (uri.scheme?.lowercase()) {
+                "wss" -> "https"
+                "ws" -> "http"
+                else -> return null
+            }
+            val host = uri.host ?: return null
+            val portPart = if (uri.port != -1) ":${uri.port}" else ""
+            "$httpScheme://$host$portPart/ready"
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    data class ServerProbeResult(
+        val reachable: Boolean,
+        val ready: Boolean,
+        val latencyMs: Long,
+        val message: String
+    )
+
+    fun probeServerReady(wsUrl: String, allowCleartextLocal: Boolean = BuildConfig.DEBUG): ServerProbeResult {
+        if (!isValidEndpoint(wsUrl, allowCleartextLocal = allowCleartextLocal)) {
+            return ServerProbeResult(false, false, 0L, "Invalid WebSocket URL.")
+        }
+        val readyUrl = toReadyCheckUrl(wsUrl)
+            ?: return ServerProbeResult(false, false, 0L, "Could not derive /ready URL.")
+        val client = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+        val startNs = System.nanoTime()
+        return try {
+            val request = Request.Builder().url(readyUrl).get().build()
+            client.newCall(request).execute().use { response ->
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val body = response.body?.string().orEmpty()
+                val authOk = body.contains("\"authConfigured\":true") || body.contains("\"authConfigured\": true")
+                when {
+                    response.isSuccessful && authOk -> ServerProbeResult(
+                        reachable = true,
+                        ready = true,
+                        latencyMs = latencyMs,
+                        message = "Server ONLINE & READY (${latencyMs}ms)"
+                    )
+                    response.isSuccessful -> ServerProbeResult(
+                        reachable = true,
+                        ready = false,
+                        latencyMs = latencyMs,
+                        message = "Server reached (${latencyMs}ms), awaiting Firebase Auth config."
+                    )
+                    else -> ServerProbeResult(
+                        reachable = true,
+                        ready = false,
+                        latencyMs = latencyMs,
+                        message = "Server returned HTTP ${response.code} (${latencyMs}ms)."
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            ServerProbeResult(
+                reachable = false,
+                ready = false,
+                latencyMs = 0L,
+                message = "Cannot reach server: ${t.javaClass.simpleName}"
+            )
+        }
+    }
 }
 
 sealed class OnlineSocketEvent {

@@ -59,6 +59,8 @@ data class OnlineDuelUiState(
     val selectedEmpire: EmpireType = EmpireType.DRAGON,
     val selectedBalanceMode: DuelStatBalanceMode = DuelStatBalanceMode.STANDARDIZED,
     val selectedHelicopterClass: HelicopterClass = HelicopterClass.SCOUT,
+    val selectedAiEnemyClass: HelicopterClass = HelicopterClass.STEALTH,
+    val selectedAiDifficulty: com.example.game.duel.ai.DuelAiDifficulty = com.example.game.duel.ai.DuelAiDifficulty.VETERAN,
     val queuePosition: Int = 0,
     val queueElapsedSec: Int = 0,
     val aiFallbackAfterSec: Int = 25,
@@ -230,6 +232,18 @@ class OnlineDuelViewModel(
                 selectedHelicopterClass = helicopterClass,
                 selectedEmpire = empire,
                 selectedBalanceMode = balanceMode
+            )
+        }
+    }
+
+    fun updateAiChallenger(
+        enemyClass: HelicopterClass = _uiState.value.selectedAiEnemyClass,
+        difficulty: com.example.game.duel.ai.DuelAiDifficulty = _uiState.value.selectedAiDifficulty
+    ) {
+        _uiState.update {
+            it.copy(
+                selectedAiEnemyClass = enemyClass,
+                selectedAiDifficulty = difficulty
             )
         }
     }

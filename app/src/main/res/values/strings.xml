@@ -113,4 +113,14 @@
     <string name="online_outcome_winner_note">No interstitial ad for winners — ready for your next challenger.</string>
     <string name="online_outcome_loser_note">Returning to Global 1v1 matchmaking queue.</string>
     <string name="online_outcome_menu">MAIN MENU</string>
+    <string name="online_lobby_select_aircraft">SELECT YOUR AIRCRAFT</string>
+    <string name="online_lobby_ai_challenger_title">AI HELI CHALLENGER (BACKUP)</string>
+    <string name="online_lobby_ai_challenger_subtitle">Play immediately against 1 AI helicopter if the live PvP server is not set up or no players are online.</string>
+    <string name="online_lobby_ai_challenger_badge">AI OPPONENT</string>
+    <string name="online_lobby_ai_enemy_label">ENEMY AI AIRCRAFT</string>
+    <string name="online_lobby_ai_difficulty_label">AI SKILL</string>
+    <string name="online_lobby_play_vs_ai">PLAY VS AI CHALLENGER</string>
+    <string name="online_lobby_test_server">TEST</string>
+    <string name="online_lobby_testing_server">TESTING…</string>
+    <string name="online_lobby_endpoint_auto_hint">Paste your domain (e.g. heliwar-online-duel.fly.dev) or full wss:// URL.</string>
 </resources>

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,8 +69,10 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.game.ads.AdMobBannerBar
+import com.example.game.duel.ai.DuelAiDifficulty
 import com.example.game.duel.model.DuelStatBalanceMode
 import com.example.game.model.EmpireType
+import com.example.game.model.HelicopterClass
 import com.example.game.model.PlayerProfile
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ArmorCard
@@ -80,11 +84,15 @@ import com.example.ui.theme.MilitaryGold
 import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThreatRed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Dedicated GLOBAL 1v1 PLAYER MATCH experience hosting 4 distinct screen views inside the
  * single isolated `ONLINE_DUEL_LOBBY` route:
- *  1. Global 1v1 Lobby (`OnlineLobbyIdleView`)
+ *  1. Global 1v1 Lobby (`OnlineLobbyIdleView` — server endpoint + real /ready probe, all 4 aircraft,
+ *     match format, war zone, live PvP search, and honest AI Heli Challenger backup)
  *  2. Matchmaking / Finding Opponent (`OnlineFindingOpponentView`)
  *  3. Waiting for Next Challenger (`OnlineWaitingChallengerView` — winner auto-requeue)
  *  4. Match Found (`OnlineMatchFoundView` — explicit HUMAN PILOT vs AI FALLBACK badge)
@@ -101,9 +109,14 @@ fun OnlineDuelLobbyScreen(
     onFindMatch: () -> Unit,
     onCancelMatch: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectHelicopter: (HelicopterClass) -> Unit = {},
+    onSelectAiEnemyClass: (HelicopterClass) -> Unit = {},
+    onSelectAiDifficulty: (DuelAiDifficulty) -> Unit = {},
+    onPlayVsAiChallenger: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isEndpointValid = remember(uiState.serverEndpoint) {
         OnlineServerConfig.isValidEndpoint(uiState.serverEndpoint, allowCleartextLocal = BuildConfig.DEBUG)
     }
@@ -111,6 +124,8 @@ fun OnlineDuelLobbyScreen(
     var showEndpointEditor by remember { mutableStateOf(false) }
     var endpointDraft by remember(uiState.serverEndpoint) { mutableStateOf(uiState.serverEndpoint) }
     var endpointError by remember { mutableStateOf<String?>(null) }
+    var isProbingServer by remember { mutableStateOf(false) }
+    var probeResult by remember(uiState.serverEndpoint) { mutableStateOf<OnlineServerConfig.ServerProbeResult?>(null) }
 
     val handleExitToMenu = {
         if (uiState.phase == OnlineDuelState.SEARCHING ||
@@ -159,36 +174,50 @@ fun OnlineDuelLobbyScreen(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
-            // Persistent Top Header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // Non-truncating Header: Title gets full width, Status Badge sits cleanly underneath
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                IconButton(
-                    onClick = handleExitToMenu,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("online_lobby_back_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.online_lobby_back_desc),
-                        tint = Color.White
-                    )
-                }
+                    IconButton(
+                        onClick = handleExitToMenu,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("online_lobby_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.online_lobby_back_desc),
+                            tint = Color.White
+                        )
+                    }
 
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
                     Text(
                         text = stringResource(R.string.online_lobby_title),
-                        fontSize = 16.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
                         color = CyberCyan,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp, end = 8.dp)
                     )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, bottom = 4.dp)
+                ) {
                     Text(
                         text = stringResource(R.string.online_lobby_subtitle),
                         fontSize = 10.sp,
@@ -196,11 +225,11 @@ fun OnlineDuelLobbyScreen(
                         fontFamily = FontFamily.Monospace,
                         color = TextSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
+                    ConnectionStatusBadge(phase = uiState.phase, rttMs = uiState.rttMs)
                 }
-
-                ConnectionStatusBadge(phase = uiState.phase, rttMs = uiState.rttMs)
             }
 
             Column(
@@ -251,6 +280,8 @@ fun OnlineDuelLobbyScreen(
                                 showEndpointEditor = showEndpointEditor,
                                 endpointDraft = endpointDraft,
                                 endpointError = endpointError,
+                                isProbingServer = isProbingServer,
+                                probeResult = probeResult,
                                 onToggleEndpointEditor = {
                                     endpointDraft = uiState.serverEndpoint
                                     endpointError = null
@@ -261,7 +292,10 @@ fun OnlineDuelLobbyScreen(
                                     endpointError = null
                                 },
                                 onSaveEndpoint = {
-                                    val candidate = endpointDraft.trim()
+                                    val candidate = OnlineServerConfig.normalizeUserInput(
+                                        endpointDraft,
+                                        allowCleartextLocal = BuildConfig.DEBUG
+                                    )
                                     if (candidate.isNotEmpty() &&
                                         !OnlineServerConfig.isValidEndpoint(candidate, allowCleartextLocal = BuildConfig.DEBUG)
                                     ) {
@@ -269,6 +303,8 @@ fun OnlineDuelLobbyScreen(
                                         return@OnlineLobbyIdleView
                                     }
                                     OnlineServerConfig.saveEndpoint(context, candidate)
+                                    endpointDraft = candidate
+                                    probeResult = null
                                     onUpdateEndpoint(candidate)
                                     showEndpointEditor = false
                                 },
@@ -276,11 +312,31 @@ fun OnlineDuelLobbyScreen(
                                     OnlineServerConfig.saveEndpoint(context, "")
                                     endpointDraft = ""
                                     endpointError = null
+                                    probeResult = null
                                     onUpdateEndpoint("")
                                 },
+                                onTestServer = {
+                                    if (isProbingServer || !isEndpointValid) return@OnlineLobbyIdleView
+                                    isProbingServer = true
+                                    probeResult = null
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            OnlineServerConfig.probeServerReady(
+                                                wsUrl = uiState.serverEndpoint,
+                                                allowCleartextLocal = BuildConfig.DEBUG
+                                            )
+                                        }
+                                        probeResult = res
+                                        isProbingServer = false
+                                    }
+                                },
+                                onSelectHelicopter = onSelectHelicopter,
                                 onSelectBalanceMode = onSelectBalanceMode,
                                 onSelectEmpire = onSelectEmpire,
-                                onFindMatch = onFindMatch
+                                onFindMatch = onFindMatch,
+                                onSelectAiEnemyClass = onSelectAiEnemyClass,
+                                onSelectAiDifficulty = onSelectAiDifficulty,
+                                onPlayVsAiChallenger = onPlayVsAiChallenger
                             )
                         }
                     }
@@ -295,7 +351,8 @@ fun OnlineDuelLobbyScreen(
 }
 
 /**
- * View 1: Dedicated Global 1v1 Lobby (endpoint config, hangar aircraft, format, empire, search CTA).
+ * View 1: Dedicated Global 1v1 Lobby (endpoint config + real health probe, all 4 aircraft,
+ * format, war zone, live PvP matchmaking, and honest AI Heli Challenger backup).
  */
 @Composable
 private fun OnlineLobbyIdleView(
@@ -305,13 +362,20 @@ private fun OnlineLobbyIdleView(
     showEndpointEditor: Boolean,
     endpointDraft: String,
     endpointError: String?,
+    isProbingServer: Boolean,
+    probeResult: OnlineServerConfig.ServerProbeResult?,
     onToggleEndpointEditor: () -> Unit,
     onEndpointDraftChange: (String) -> Unit,
     onSaveEndpoint: () -> Unit,
     onClearEndpoint: () -> Unit,
+    onTestServer: () -> Unit,
+    onSelectHelicopter: (HelicopterClass) -> Unit,
     onSelectBalanceMode: (DuelStatBalanceMode) -> Unit,
     onSelectEmpire: (EmpireType) -> Unit,
-    onFindMatch: () -> Unit
+    onFindMatch: () -> Unit,
+    onSelectAiEnemyClass: (HelicopterClass) -> Unit,
+    onSelectAiDifficulty: (DuelAiDifficulty) -> Unit,
+    onPlayVsAiChallenger: () -> Unit
 ) {
     // Server endpoint status / configuration card
     Surface(
@@ -329,7 +393,7 @@ private fun OnlineLobbyIdleView(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
                     Icon(
                         imageVector = if (isEndpointValid) Icons.Default.Dns else Icons.Default.CloudOff,
@@ -378,7 +442,48 @@ private fun OnlineLobbyIdleView(
                 }
             }
 
+            if (isEndpointValid && !showEndpointEditor) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = probeResult?.message ?: "Tap TEST to verify server health (/ready).",
+                        fontSize = 11.sp,
+                        color = when {
+                            probeResult == null -> TextSecondary
+                            probeResult.ready -> HealthGreen
+                            probeResult.reachable -> AmberWarning
+                            else -> ThreatRed
+                        },
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    OutlinedButton(
+                        onClick = onTestServer,
+                        enabled = !isProbingServer,
+                        border = BorderStroke(1.dp, CyberCyan),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("online_test_server_button")
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isProbingServer) R.string.online_lobby_testing_server else R.string.online_lobby_test_server
+                            ),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = CyberCyan
+                        )
+                    }
+                }
+            }
+
             if (showEndpointEditor) {
+                Text(
+                    text = stringResource(R.string.online_lobby_endpoint_auto_hint),
+                    fontSize = 10.sp,
+                    color = TextSecondary
+                )
                 OutlinedTextField(
                     value = endpointDraft,
                     onValueChange = onEndpointDraftChange,
@@ -431,7 +536,107 @@ private fun OnlineLobbyIdleView(
         }
     }
 
-    PilotAircraftCard(profile = profile)
+    // All 4 Helicopter Fighter Aircraft Selector
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = CarbonSurface,
+        border = BorderStroke(1.dp, TacticalBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.online_lobby_select_aircraft),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace,
+                    color = CyberCyan
+                )
+                Text(
+                    text = profile.callsign.uppercase(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            val classes = HelicopterClass.entries
+            classes.chunked(2).forEach { rowItems ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    rowItems.forEach { helo ->
+                        val selected = uiState.selectedHelicopterClass == helo
+                        Surface(
+                            onClick = { onSelectHelicopter(helo) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) helo.themeColor.copy(alpha = 0.16f) else ArmorCard,
+                            border = BorderStroke(
+                                width = if (selected) 1.8.dp else 1.dp,
+                                color = if (selected) helo.themeColor else TacticalBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 76.dp)
+                                .testTag("online_helo_${helo.name.lowercase()}")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = helo.title.substringBefore(" "),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = helo.themeColor
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selected aircraft",
+                                            tint = helo.themeColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = helo.title.substringAfter(" ", helo.title),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "HP ${helo.baseHealth.toInt()} • SPD ${helo.baseSpeed.toInt()} • DMG ${helo.baseMissileDamage.toInt()}",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Match Format Selector
     Surface(
@@ -534,6 +739,7 @@ private fun OnlineLobbyIdleView(
 
     StatusNoticeBanner(errorMessage = uiState.errorMessage, statusNotice = uiState.statusNotice)
 
+    // Primary Live Online Matchmaking Button
     Button(
         onClick = onFindMatch,
         enabled = isEndpointValid,
@@ -560,6 +766,157 @@ private fun OnlineLobbyIdleView(
             fontWeight = FontWeight.Black,
             fontFamily = FontFamily.Monospace
         )
+    }
+
+    // Honest AI Heli Challenger Backup Card (Playable even before live server deployment)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0x22F59E0B),
+        border = BorderStroke(1.4.dp, AmberWarning),
+        modifier = Modifier.fillMaxWidth().testTag("online_ai_challenger_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SmartToy,
+                    contentDescription = "AI Challenger",
+                    tint = AmberWarning,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.online_lobby_ai_challenger_title),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = AmberWarning,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.online_lobby_ai_challenger_subtitle),
+                        fontSize = 10.sp,
+                        color = Color(0xFFFDE68A)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = AmberWarning
+                ) {
+                    Text(
+                        text = stringResource(R.string.online_lobby_ai_challenger_badge),
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        color = GunmetalBlack,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.online_lobby_ai_enemy_label),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = TextSecondary
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                HelicopterClass.entries.forEach { enemyHelo ->
+                    val selected = uiState.selectedAiEnemyClass == enemyHelo
+                    Surface(
+                        onClick = { onSelectAiEnemyClass(enemyHelo) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) enemyHelo.themeColor.copy(alpha = 0.24f) else ArmorCard,
+                        border = BorderStroke(1.dp, if (selected) enemyHelo.themeColor else TacticalBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("online_ai_enemy_${enemyHelo.name.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
+                            Text(
+                                text = enemyHelo.title.substringBefore(" "),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (selected) enemyHelo.themeColor else Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.online_lobby_ai_difficulty_label),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = TextSecondary
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                DuelAiDifficulty.entries.forEach { diff ->
+                    val selected = uiState.selectedAiDifficulty == diff
+                    Surface(
+                        onClick = { onSelectAiDifficulty(diff) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) Color(0x44F59E0B) else ArmorCard,
+                        border = BorderStroke(1.dp, if (selected) AmberWarning else TacticalBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("online_ai_diff_${diff.name.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
+                            Text(
+                                text = diff.title,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (selected) AmberWarning else Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onPlayVsAiChallenger,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("online_play_vs_ai_button")
+            ) {
+                Icon(Icons.Default.SmartToy, contentDescription = null, tint = GunmetalBlack)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.online_lobby_play_vs_ai),
+                    color = GunmetalBlack,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
     }
 }
 
@@ -626,7 +983,7 @@ private fun OnlineFindingOpponentView(
         }
     }
 
-    PilotAircraftCard(profile = profile)
+    PilotAircraftCard(profile = profile, selectedClass = uiState.selectedHelicopterClass)
 
     MatchSetupSummaryRow(
         balanceMode = uiState.selectedBalanceMode,
@@ -757,7 +1114,7 @@ private fun OnlineWaitingChallengerView(
         }
     }
 
-    PilotAircraftCard(profile = profile)
+    PilotAircraftCard(profile = profile, selectedClass = uiState.selectedHelicopterClass)
 
     MatchSetupSummaryRow(
         balanceMode = uiState.selectedBalanceMode,
@@ -873,7 +1230,7 @@ private fun OnlineMatchFoundView(
         }
     }
 
-    PilotAircraftCard(profile = profile)
+    PilotAircraftCard(profile = profile, selectedClass = uiState.selectedHelicopterClass)
 
     Text(
         text = "VS",
@@ -916,11 +1273,14 @@ private fun OnlineMatchFoundView(
 }
 
 @Composable
-private fun PilotAircraftCard(profile: PlayerProfile) {
+private fun PilotAircraftCard(
+    profile: PlayerProfile,
+    selectedClass: HelicopterClass
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = ArmorCard,
-        border = BorderStroke(1.dp, TacticalBorder),
+        border = BorderStroke(1.dp, selectedClass.themeColor.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -930,11 +1290,11 @@ private fun PilotAircraftCard(profile: PlayerProfile) {
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0x3300E5FF),
+                color = selectedClass.themeColor.copy(alpha = 0.2f),
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Flight, contentDescription = null, tint = CyberCyan)
+                    Icon(Icons.Default.Flight, contentDescription = null, tint = selectedClass.themeColor)
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -946,7 +1306,7 @@ private fun PilotAircraftCard(profile: PlayerProfile) {
                     color = TextSecondary
                 )
                 Text(
-                    text = profile.selectedHelicopterClass.title.uppercase(),
+                    text = selectedClass.title.uppercase(),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
@@ -1137,7 +1497,7 @@ private fun ConnectionStatusBadge(phase: OnlineDuelState, rttMs: Long?) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Box(
                 modifier = Modifier
