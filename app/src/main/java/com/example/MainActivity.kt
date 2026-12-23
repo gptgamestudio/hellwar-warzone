@@ -364,7 +364,7 @@ private fun AuthenticatedGameNavigation(
     var sortieSessionId by rememberSaveable(user.uid) { mutableIntStateOf(0) }
     var duelAiClass by rememberSaveable(user.uid) { mutableStateOf(HelicopterClass.STEALTH) }
     var duelAiDifficulty by rememberSaveable(user.uid) { mutableStateOf(DuelAiDifficulty.VETERAN) }
-    var duelBalanceMode by rememberSaveable(user.uid) { mutableStateOf(DuelStatBalanceMode.HANGAR_SCALED) }
+    var duelBalanceMode by rememberSaveable(user.uid) { mutableStateOf(DuelStatBalanceMode.STANDARDIZED) }
     var duelArenaEmpire by rememberSaveable(user.uid) { mutableStateOf(initialStickyEmpire) }
     var duelSessionId by rememberSaveable(user.uid) { mutableIntStateOf(0) }
     var isGlobalAiFallbackSession by rememberSaveable(user.uid) { mutableStateOf(false) }

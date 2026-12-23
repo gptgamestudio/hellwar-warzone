@@ -104,9 +104,9 @@ internal object DuelCameraFraming {
             p1Vel = p1Vel,
             p1HeadingAngle = p1HeadingAngle
         )
-        val smoothX = 1f - exp(-7.5f * safeDelta)
-        val smoothY = 1f - exp(-8.5f * safeDelta)
-        val smoothZ = 1f - exp(-5.0f * safeDelta)
+        val smoothX = 1f - exp(-13.5f * safeDelta)
+        val smoothY = 1f - exp(-14.5f * safeDelta)
+        val smoothZ = 1f - exp(-7.5f * safeDelta)
         camera.x += (target.x - camera.x) * smoothX
         camera.y += (target.y - camera.y) * smoothY
         camera.z = (camera.z + (target.z - camera.z) * smoothZ).coerceIn(34.0f, 54.0f)

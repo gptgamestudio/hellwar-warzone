@@ -44,7 +44,8 @@ export class DuelEngineSim {
   static readonly AUTOCANNON_SPEED = 110.0;
   static readonly MAX_HOMING_SPEED = 128.0;
   static readonly OVERDRIVE_PLASMA_SPEED = 112.0;
-  static readonly Z_HIT_TOLERANCE = 6.0;
+  static readonly Z_HIT_TOLERANCE = 7.0;
+  static readonly ENGAGE_HEIGHT_LEVEL_RANGE = 220.0;
   static readonly MIN_DUEL_LOCK_RANGE = 180.0;
   static readonly ENDLESS_PROJECTILE_CULL_DIST = 1200.0;
   static readonly FLARE_ACTIVE_DURATION_SEC = 1.0;
@@ -337,16 +338,26 @@ export class DuelEngineSim {
     const rightInput = dirX * rightX + dirY * rightY;
     const steerActive = inputLen > 0.001;
 
-    const hoverBob = !steerActive ? Math.sin(this.elapsedMatchSec * 2.0) * 0.1 : 0;
-    const zDrive = steerActive ? fwdInput : fwdSpeedRatio;
-    const lateralLift = steerActive ? Math.abs(rightInput) * 0.15 : Math.abs(rightSpeedRatio) * 0.15;
-    const targetZ = clamp(
-      DEFAULT_FLIGHT_ALTITUDE_Z + (zDrive >= 0 ? zDrive * 1.65 : zDrive * 1.4) + lateralLift + hoverBob,
-      7.8,
-      11.2
-    );
-    const desiredVelZ = clamp((targetZ - pilot.z) * 3.2, -5.5, 5.5);
-    const velZSmooth = 1 - Math.exp(-7.0 * dt);
+    const opponent = pilot.slot === "PLAYER_1" ? this.player2 : this.player1;
+    const inEngagedWarzone =
+      opponent.isAlive &&
+      Math.abs(opponent.y - pilot.y) <= DuelEngineSim.ENGAGE_HEIGHT_LEVEL_RANGE;
+    let targetZ: number;
+    if (inEngagedWarzone) {
+      targetZ = DEFAULT_FLIGHT_ALTITUDE_Z;
+    } else {
+      const hoverBob = !steerActive ? Math.sin(this.elapsedMatchSec * 2.0) * 0.1 : 0;
+      const zDrive = steerActive ? fwdInput : fwdSpeedRatio;
+      const lateralLift = steerActive ? Math.abs(rightInput) * 0.15 : Math.abs(rightSpeedRatio) * 0.15;
+      targetZ = clamp(
+        DEFAULT_FLIGHT_ALTITUDE_Z + (zDrive >= 0 ? zDrive * 1.65 : zDrive * 1.4) + lateralLift + hoverBob,
+        7.8,
+        11.2
+      );
+    }
+    const zGain = inEngagedWarzone ? 9.5 : 3.2;
+    const desiredVelZ = clamp((targetZ - pilot.z) * zGain, -8.0, 8.0);
+    const velZSmooth = 1 - Math.exp(-(inEngagedWarzone ? 10.5 : 7.0) * dt);
     pilot.vz += (desiredVelZ - pilot.vz) * velZSmooth;
     pilot.z = clamp(pilot.z + pilot.vz * dt, 7.5, 11.4);
 
@@ -549,11 +560,10 @@ export class DuelEngineSim {
     const toOppX = opponent.x - pilot.x;
     const toOppY = opponent.y - pilot.y;
     const dyForward = toOppX * fwdX + toOppY * fwdY;
-    const lateralError = Math.abs(toOppX * rightX + toOppY * rightY);
     let elevationVz = 0;
-    if (opponent.isAlive && dyForward > 2 && lateralError <= 28) {
+    if (opponent.isAlive && dyForward > 2) {
       const travelSec = Math.max(8, dyForward) / shotSpeed;
-      elevationVz = clamp((opponent.z - pilot.z) / travelSec, -14, 14);
+      elevationVz = clamp((opponent.z - pilot.z) / travelSec, -16, 16);
     }
 
     const vx = fwdX * shotSpeed;
@@ -946,13 +956,13 @@ export class DuelEngineSim {
 function hitRadiusForKind(kind: ProjectileKind): number {
   switch (kind) {
     case "AUTOCANNON":
-      return 4.6;
-    case "PLASMA_OVERDRIVE":
-      return 5.0;
-    case "MRL_ROCKET":
-      return 5.2;
-    case "GUIDED_MISSILE":
       return 5.4;
+    case "PLASMA_OVERDRIVE":
+      return 5.6;
+    case "MRL_ROCKET":
+      return 5.6;
+    case "GUIDED_MISSILE":
+      return 5.8;
   }
 }
 

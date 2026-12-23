@@ -820,7 +820,7 @@ private fun DuelVirtualJoystick(
                         val widthPx = (if (size.width > 0) size.width else containerSize.width).toFloat().coerceAtLeast(1f)
                         val heightPx = (if (size.height > 0) size.height else containerSize.height).toFloat().coerceAtLeast(1f)
                         val center = Offset(widthPx / 2f, heightPx / 2f)
-                        val maxRadius = (minOf(widthPx, heightPx) * 0.34f).coerceAtLeast(1f)
+                        val maxRadius = (minOf(widthPx, heightPx) * 0.28f).coerceAtLeast(1f)
 
                         val dx = pointerPos.x - center.x
                         val dy = pointerPos.y - center.y
@@ -860,6 +860,7 @@ private fun DuelVirtualJoystick(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val outerRadius = minOf(size.width, size.height) / 2f - 3f
+            val innerRingRadius = outerRadius * 0.68f
             val knobRadius = outerRadius * 0.34f
 
             drawCircle(
@@ -876,6 +877,12 @@ private fun DuelVirtualJoystick(
                 radius = outerRadius,
                 center = center,
                 style = Stroke(width = if (isDragging) 3f else 2f)
+            )
+            drawCircle(
+                color = CyberCyan.copy(alpha = if (isEnabled) 0.24f else 0.10f),
+                radius = innerRingRadius,
+                center = center,
+                style = Stroke(width = 1.2f)
             )
             val knobCenter = Offset(center.x + knobOffsetPx.x, center.y + knobOffsetPx.y)
             drawCircle(

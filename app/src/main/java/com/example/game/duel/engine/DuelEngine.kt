@@ -321,17 +321,27 @@ class DuelEngine(
         val rightInput = dirX * right.x + dirY * right.y
         val steerActive = inputLen > 0.001f
 
-        // Smooth hover altitude Z around 9.5f matching Endless Battle climb/dive feel
-        val hoverBob = if (!steerActive) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
-        val zDrive = if (steerActive) fwdInput else fwdSpeedRatio
-        val lateralLift = if (steerActive) abs(rightInput) * 0.15f else abs(rightSpeedRatio) * 0.15f
-        val targetZ = (DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z +
-            (if (zDrive >= 0f) zDrive * 1.65f else zDrive * 1.4f) +
-            lateralLift +
-            hoverBob).coerceIn(7.8f, 11.2f)
+        // Auto-level both aircraft to the exact same combat altitude when engaged inside the warzone
+        // so projectiles connect cleanly without height mismatches.
+        val opponent = opponentOf(pilot.pilotId)
+        val inEngagedWarzone = opponent != null &&
+            opponent.isAlive &&
+            abs(opponent.pos.y - pilot.pos.y) <= ENGAGE_HEIGHT_LEVEL_RANGE
+        val targetZ = if (inEngagedWarzone) {
+            DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z
+        } else {
+            val hoverBob = if (!steerActive) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
+            val zDrive = if (steerActive) fwdInput else fwdSpeedRatio
+            val lateralLift = if (steerActive) abs(rightInput) * 0.15f else abs(rightSpeedRatio) * 0.15f
+            (DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z +
+                (if (zDrive >= 0f) zDrive * 1.65f else zDrive * 1.4f) +
+                lateralLift +
+                hoverBob).coerceIn(7.8f, 11.2f)
+        }
         val zDiff = targetZ - pilot.pos.z
-        val desiredVelZ = (zDiff * 3.2f).coerceIn(-5.5f, 5.5f)
-        val velZSmooth = 1f - exp(-7.0f * dt)
+        val zGain = if (inEngagedWarzone) 9.5f else 3.2f
+        val desiredVelZ = (zDiff * zGain).coerceIn(-8.0f, 8.0f)
+        val velZSmooth = 1f - exp(-(if (inEngagedWarzone) 10.5f else 7.0f) * dt)
         pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
         pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
 
@@ -539,10 +549,9 @@ class DuelEngine(
         val toOppX = opponent.pos.x - pilot.pos.x
         val toOppY = opponent.pos.y - pilot.pos.y
         val dyForward = toOppX * fwd.x + toOppY * fwd.y
-        val lateralError = abs(toOppX * right.x + toOppY * right.y)
-        val elevationVz = if (opponent.isAlive && dyForward > 2f && lateralError <= 28f) {
+        val elevationVz = if (opponent.isAlive && dyForward > 2f) {
             val travelSec = dyForward.coerceAtLeast(8f) / shotSpeed
-            ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-14f, 14f)
+            ((opponent.pos.z - pilot.pos.z) / travelSec).coerceIn(-16f, 16f)
         } else {
             0f
         }
@@ -969,10 +978,10 @@ class DuelEngine(
     }
 
     private fun hitRadiusForKind(kind: DuelProjectileKind): Float = when (kind) {
-        DuelProjectileKind.AUTOCANNON -> 4.6f
-        DuelProjectileKind.PLASMA_OVERDRIVE -> 5.0f
-        DuelProjectileKind.MRL_ROCKET -> 5.2f
-        DuelProjectileKind.GUIDED_MISSILE -> 5.4f
+        DuelProjectileKind.AUTOCANNON -> 5.4f
+        DuelProjectileKind.PLASMA_OVERDRIVE -> 5.6f
+        DuelProjectileKind.MRL_ROCKET -> 5.6f
+        DuelProjectileKind.GUIDED_MISSILE -> 5.8f
     }
 
     private fun hitOverdriveGain(kind: DuelProjectileKind): Float = when (kind) {
@@ -1041,7 +1050,8 @@ class DuelEngine(
         const val AUTOCANNON_SPEED = 110.0f
         const val MAX_HOMING_SPEED = 128.0f
         const val OVERDRIVE_PLASMA_SPEED = 112.0f
-        const val Z_HIT_TOLERANCE = 6.0f
+        const val Z_HIT_TOLERANCE = 7.0f
+        const val ENGAGE_HEIGHT_LEVEL_RANGE = 220.0f
         const val MIN_DUEL_LOCK_RANGE = 180.0f
         const val ENDLESS_PROJECTILE_CULL_DIST = 1200.0f
         const val FLARE_ACTIVE_DURATION_SEC = 1.0f

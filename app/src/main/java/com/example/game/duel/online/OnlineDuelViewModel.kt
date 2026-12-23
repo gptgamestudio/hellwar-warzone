@@ -358,11 +358,12 @@ class OnlineDuelViewModel(
         val hasOneShot = fireRocket || fireMissile || deployFlare
         val fireEdgeChanged = firePrimary != lastSentPrimary
         val nowMs = clockMs()
-        val moveChanged = kotlin.math.abs(moveX - lastSentMoveX) > 0.04f ||
-            kotlin.math.abs(moveY - lastSentMoveY) > 0.04f
+        val moveChanged = kotlin.math.abs(moveX - lastSentMoveX) > 0.015f ||
+            kotlin.math.abs(moveY - lastSentMoveY) > 0.015f
+        val stoppedNow = (moveX == 0f && moveY == 0f) && (lastSentMoveX != 0f || lastSentMoveY != 0f)
 
-        val minIntervalMs = if (moveChanged || firePrimary) 40L else 100L // ~25 Hz active, 10 Hz idle
-        if (!hasOneShot && !fireEdgeChanged && (nowMs - lastInputSentMs) < minIntervalMs) {
+        val minIntervalMs = if (moveChanged || firePrimary) 16L else 80L // ~60 Hz active, 12.5 Hz idle
+        if (!hasOneShot && !fireEdgeChanged && !stoppedNow && (nowMs - lastInputSentMs) < minIntervalMs) {
             return false
         }
 
