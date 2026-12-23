@@ -81,8 +81,8 @@
     <string name="online_lobby_server_unconfigured_hint">Enter your deployed wss:// WebSocket endpoint to connect (ws:// allowed for local debug loopback only).</string>
     <string name="online_lobby_configure_server">SERVER ENDPOINT</string>
     <string name="online_lobby_save_endpoint">SAVE</string>
-    <string name="online_lobby_clear_endpoint">CLEAR</string>
-    <string name="online_lobby_endpoint_hint">wss://your-server.example/ws</string>
+    <string name="online_lobby_clear_endpoint">RESET DEFAULT</string>
+    <string name="online_lobby_endpoint_hint">wss://heliwar-online-duel.fly.dev/ws</string>
     <string name="online_lobby_endpoint_invalid">Use a valid wss:// URL (or ws://127.0.0.1 / ws://10.0.2.2 in debug builds).</string>
     <string name="online_lobby_opponent_ai_badge">AI FALLBACK</string>
     <string name="online_lobby_opponent_human_badge">HUMAN PILOT</string>

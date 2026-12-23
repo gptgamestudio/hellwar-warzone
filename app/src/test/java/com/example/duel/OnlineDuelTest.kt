@@ -218,6 +218,8 @@ class OnlineDuelTest {
         assertEquals("https://duel.example.com/ready", OnlineServerConfig.toReadyCheckUrl("wss://duel.example.com/ws"))
         assertEquals("http://127.0.0.1:8080/ready", OnlineServerConfig.toReadyCheckUrl("ws://127.0.0.1:8080/ws"))
         assertNull(OnlineServerConfig.toReadyCheckUrl(""))
+        assertTrue(OnlineServerConfig.isValidEndpoint(OnlineServerConfig.DEFAULT_ENDPOINT, allowCleartextLocal = false))
+        assertEquals("https://heliwar-online-duel.fly.dev/ready", OnlineServerConfig.toReadyCheckUrl(OnlineServerConfig.DEFAULT_ENDPOINT))
     }
 
     @Test

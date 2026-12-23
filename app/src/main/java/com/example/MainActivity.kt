@@ -50,7 +50,10 @@ import com.example.game.duel.online.OnlineServerConfig
 import com.example.game.duel.online.OnlineWebSocketClient
 import com.example.game.duel.ui.DuelPlayScreen
 import com.example.game.duel.ui.DuelSetupScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.coroutines.resume
 import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
@@ -125,9 +128,16 @@ class MainActivity : ComponentActivity() {
         )
 
         networkMonitor = NetworkMonitor(applicationContext)
-        AdConsentManager.gatherConsent(this) { canRequest ->
-            if (canRequest) {
-                AdMobManager.initialize(applicationContext)
+        // Pre-create WebView code-cache subdirectories before UMP/AdMob spins up WebView
+        // to avoid Chromium's "Simple Cache Backend: cache directory inaccessible" creation race.
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                ensureWebViewCacheDirs(applicationContext.cacheDir)
+            }
+            AdConsentManager.gatherConsent(this@MainActivity) { canRequest ->
+                if (canRequest) {
+                    AdMobManager.initialize(applicationContext)
+                }
             }
         }
 
@@ -1106,5 +1116,19 @@ internal object StageContinuationResolver {
             targetEmpire = finalEmpire,
             endlessCheckpoint = cp
         )
+    }
+}
+
+private fun ensureWebViewCacheDirs(cacheDir: File) {
+    runCatching {
+        listOf(
+            "WebView/Default/HTTP Cache/Code Cache/js",
+            "WebView/Default/HTTP Cache/Code Cache/wasm"
+        ).forEach { relativePath ->
+            val dir = File(cacheDir, relativePath)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+        }
     }
 }

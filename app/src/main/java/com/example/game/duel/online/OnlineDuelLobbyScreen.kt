@@ -310,10 +310,10 @@ fun OnlineDuelLobbyScreen(
                                 },
                                 onClearEndpoint = {
                                     OnlineServerConfig.saveEndpoint(context, "")
-                                    endpointDraft = ""
+                                    endpointDraft = OnlineServerConfig.DEFAULT_ENDPOINT
                                     endpointError = null
                                     probeResult = null
-                                    onUpdateEndpoint("")
+                                    onUpdateEndpoint(OnlineServerConfig.DEFAULT_ENDPOINT)
                                 },
                                 onTestServer = {
                                     if (isProbingServer || !isEndpointValid) return@OnlineLobbyIdleView

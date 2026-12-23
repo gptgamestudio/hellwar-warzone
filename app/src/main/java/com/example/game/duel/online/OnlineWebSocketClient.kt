@@ -34,10 +34,12 @@ import java.util.concurrent.atomic.AtomicLong
 object OnlineServerConfig {
     private const val PREFS_NAME = "heliwar_online_config"
     private const val KEY_WS_URL = "ws_url"
+    const val DEFAULT_ENDPOINT = "wss://heliwar-online-duel.fly.dev/ws"
 
     fun loadSavedEndpoint(context: Context): String {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_WS_URL, "")?.trim().orEmpty()
+        val saved = prefs.getString(KEY_WS_URL, "")?.trim().orEmpty()
+        return saved.ifEmpty { DEFAULT_ENDPOINT }
     }
 
     fun saveEndpoint(context: Context, rawUrl: String): Boolean {
