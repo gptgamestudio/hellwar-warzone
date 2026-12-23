@@ -1,0 +1,103 @@
+name: Auto-Deploy Online Duel Server (Fly.io)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'online-server/**'
+      - '.github/workflows/deploy-online-server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: online-server-fly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy-online-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: online-server/package-lock.json
+
+      - name: Install online-server dependencies
+        run: npm --prefix online-server ci --no-audit --no-fund
+
+      - name: Typecheck online-server
+        run: npm --prefix online-server run typecheck
+
+      - name: Build online-server TypeScript
+        run: npm --prefix online-server run build
+
+      - name: Run online-server unit tests
+        run: npm --prefix online-server test
+
+      - name: Check FLY_API_TOKEN secret
+        id: check_secret
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -n "${FLY_API_TOKEN//[[:space:]]/}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            MSG="Secret FLY_API_TOKEN is not configured in GitHub Repo Settings -> Secrets and variables -> Actions."
+            {
+              echo "### Online Duel Server Deploy Skipped"
+              echo "$MSG"
+              echo ""
+              echo "Create a Fly.io deploy token scoped to \`heliwar-online-duel\` and save it as \`FLY_API_TOKEN\` in GitHub Actions Secrets."
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::$MSG"
+              exit 1
+            else
+              echo "::warning::$MSG"
+            fi
+          fi
+
+      - name: Setup flyctl
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy online-server to Fly.io (heliwar-online-duel)
+        if: steps.check_secret.outputs.configured == 'true'
+        working-directory: online-server
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl deploy --remote-only --ha=false -a heliwar-online-duel
+
+      - name: Verify live /ready endpoint
+        if: steps.check_secret.outputs.configured == 'true'
+        run: |
+          READY_URL="https://heliwar-online-duel.fly.dev/ready"
+          RESPONSE=""
+          for attempt in 1 2 3 4 5 6; do
+            if RESPONSE="$(curl -fsS --max-time 10 "$READY_URL" 2>/dev/null)"; then
+              if printf '%s' "$RESPONSE" | grep -q '"ready":true'; then
+                echo "Verified ready on attempt $attempt: $RESPONSE"
+                {
+                  echo "### Online Duel Server Deployed"
+                  echo "- App: \`heliwar-online-duel\` (single machine)"
+                  echo "- Health: \`$READY_URL\`"
+                  echo "- Response: \`$RESPONSE\`"
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            echo "Attempt $attempt not ready yet, retrying in 5s..."
+            sleep 5
+          done
+          echo "::error::Post-deploy health check failed for $READY_URL (last response: $RESPONSE)"
+          exit 1
