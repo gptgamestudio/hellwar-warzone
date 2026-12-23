@@ -9,6 +9,7 @@ import {
   computeDuelStats,
   createAuthoritativeCombatSimulation,
   decodeCompactStateSnapshot,
+  DUEL_MOVEMENT_TUNING,
   DuelAiControllerSim,
   DuelEngineSim,
   DuelRoomManager,
@@ -74,8 +75,9 @@ describe("Phase 3 — Authoritative 60 Hz Combat Simulation & Parity", () => {
     const rawLen = Math.sqrt(1 * 1 + 0.5 * 0.5);
     const dirX = 1 / rawLen;
     const dirY = 0.5 / rawLen;
-    const speed = scoutStats.flightSpeed * 1.04;
-    const alpha = 1 - Math.exp(-13.8 * dt);
+    const scoutTuning = DUEL_MOVEMENT_TUNING.SCOUT;
+    const speed = scoutStats.flightSpeed * scoutTuning.speedMultiplier;
+    const alpha = 1 - Math.exp(-scoutTuning.normalAccelRate * dt);
     const expectedVx = dirX * speed * alpha;
     const expectedVy = dirY * speed * alpha;
     const expectedDx = expectedVx * 0.5 * dt;
