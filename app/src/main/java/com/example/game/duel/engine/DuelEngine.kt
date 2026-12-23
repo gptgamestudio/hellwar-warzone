@@ -233,8 +233,8 @@ class DuelEngine(
     }
 
     private fun advancePilotRotorsAndTimers(pilot: DuelPilotState, dt: Float) {
-        pilot.mainRotorAngle = (pilot.mainRotorAngle + dt * 28f) % TWO_PI
-        pilot.tailRotorAngle = (pilot.tailRotorAngle + dt * 42f) % TWO_PI
+        pilot.mainRotorAngle = (pilot.mainRotorAngle + dt * 38f) % TWO_PI
+        pilot.tailRotorAngle = (pilot.tailRotorAngle + dt * 48f) % TWO_PI
         pilot.hitFlashTimer = (pilot.hitFlashTimer - dt).coerceAtLeast(0f)
         pilot.muzzleFlashTimer = (pilot.muzzleFlashTimer - dt).coerceAtLeast(0f)
         pilot.flareActiveTimer = (pilot.flareActiveTimer - dt).coerceAtLeast(0f)
@@ -289,8 +289,8 @@ class DuelEngine(
             if (abs(pilot.velocity.y) < 0.12f) pilot.velocity.y = 0f
         }
 
-        val stepVelX = (prevVelX + pilot.velocity.x) * 0.5f
-        val stepVelY = (prevVelY + pilot.velocity.y) * 0.5f
+        val stepVelX = if (reversingX) pilot.velocity.x else (prevVelX + pilot.velocity.x) * 0.5f
+        val stepVelY = if (reversingY) pilot.velocity.y else (prevVelY + pilot.velocity.y) * 0.5f
         pilot.pos.x += stepVelX * dt
         pilot.pos.y += stepVelY * dt
 
@@ -317,12 +317,17 @@ class DuelEngine(
         val fwdSpeedRatio = ((pilot.velocity.x * fwd.x + pilot.velocity.y * fwd.y) / safeSpeed).coerceIn(-1f, 1f)
         val rightSpeedRatio = ((pilot.velocity.x * right.x + pilot.velocity.y * right.y) / safeSpeed).coerceIn(-1f, 1f)
 
-        // Smooth hover altitude Z around 9.5f
-        val hoverBob = if (inputLen <= 0.001f) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
-        val activeMoveRatio = min(1f, inputLen)
+        val fwdInput = dirX * fwd.x + dirY * fwd.y
+        val rightInput = dirX * right.x + dirY * right.y
+        val steerActive = inputLen > 0.001f
+
+        // Smooth hover altitude Z around 9.5f matching Endless Battle climb/dive feel
+        val hoverBob = if (!steerActive) sin(elapsedMatchSec * 2.0f) * 0.10f else 0f
+        val zDrive = if (steerActive) fwdInput else fwdSpeedRatio
+        val lateralLift = if (steerActive) abs(rightInput) * 0.15f else abs(rightSpeedRatio) * 0.15f
         val targetZ = (DuelPilotState.DEFAULT_FLIGHT_ALTITUDE_Z +
-            fwdSpeedRatio * 1.4f +
-            activeMoveRatio * 0.20f +
+            (if (zDrive >= 0f) zDrive * 1.65f else zDrive * 1.4f) +
+            lateralLift +
             hoverBob).coerceIn(7.8f, 11.2f)
         val zDiff = targetZ - pilot.pos.z
         val desiredVelZ = (zDiff * 3.2f).coerceIn(-5.5f, 5.5f)
@@ -330,13 +335,15 @@ class DuelEngine(
         pilot.velocity.z += (desiredVelZ - pilot.velocity.z) * velZSmooth
         pilot.pos.z = (pilot.pos.z + pilot.velocity.z * dt).coerceIn(7.5f, 11.4f)
 
-        // Class-tuned aerodynamic bank & pitch tilt for crisp up/down/left/right flight feel
+        // Input-driven aerodynamic bank & pitch tilt matching Endless Battle Theater feel
         val maxBankRad = Math.toRadians(tuning.maxBankDegrees.toDouble()).toFloat()
-        val targetRoll = -rightSpeedRatio * maxBankRad
+        val rollDrive = if (steerActive) rightInput else rightSpeedRatio
+        val targetRoll = -rollDrive * maxBankRad
         pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1f - exp(-tuning.bankSmoothRate * dt))
 
         val maxPitchRad = Math.toRadians(tuning.maxPitchDegrees.toDouble()).toFloat()
-        val targetPitch = fwdSpeedRatio * maxPitchRad
+        val pitchDrive = if (steerActive) fwdInput else fwdSpeedRatio
+        val targetPitch = pitchDrive * maxPitchRad
         pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1f - exp(-tuning.pitchSmoothRate * dt))
     }
 

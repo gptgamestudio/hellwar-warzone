@@ -248,8 +248,8 @@ export class DuelEngineSim {
   }
 
   private advancePilotRotorsAndTimers(pilot: SimPilotState, dt: number): void {
-    pilot.mainRotorAngle = (pilot.mainRotorAngle + dt * 28) % TWO_PI;
-    pilot.tailRotorAngle = (pilot.tailRotorAngle + dt * 42) % TWO_PI;
+    pilot.mainRotorAngle = (pilot.mainRotorAngle + dt * 38) % TWO_PI;
+    pilot.tailRotorAngle = (pilot.tailRotorAngle + dt * 48) % TWO_PI;
     pilot.hitFlashTimer = Math.max(0, pilot.hitFlashTimer - dt);
     pilot.muzzleFlashTimer = Math.max(0, pilot.muzzleFlashTimer - dt);
     pilot.flareActiveTimer = Math.max(0, pilot.flareActiveTimer - dt);
@@ -304,8 +304,8 @@ export class DuelEngineSim {
       if (Math.abs(pilot.vy) < 0.12) pilot.vy = 0;
     }
 
-    const stepVelX = (prevVelX + pilot.vx) * 0.5;
-    const stepVelY = (prevVelY + pilot.vy) * 0.5;
+    const stepVelX = reversingX ? pilot.vx : (prevVelX + pilot.vx) * 0.5;
+    const stepVelY = reversingY ? pilot.vy : (prevVelY + pilot.vy) * 0.5;
     pilot.x += stepVelX * dt;
     pilot.y += stepVelY * dt;
 
@@ -333,10 +333,15 @@ export class DuelEngineSim {
     const fwdSpeedRatio = clamp((pilot.vx * fwdX + pilot.vy * fwdY) / safeSpeed, -1, 1);
     const rightSpeedRatio = clamp((pilot.vx * rightX + pilot.vy * rightY) / safeSpeed, -1, 1);
 
-    const hoverBob = inputLen <= 0.001 ? Math.sin(this.elapsedMatchSec * 2.0) * 0.1 : 0;
-    const activeMoveRatio = Math.min(1, inputLen);
+    const fwdInput = dirX * fwdX + dirY * fwdY;
+    const rightInput = dirX * rightX + dirY * rightY;
+    const steerActive = inputLen > 0.001;
+
+    const hoverBob = !steerActive ? Math.sin(this.elapsedMatchSec * 2.0) * 0.1 : 0;
+    const zDrive = steerActive ? fwdInput : fwdSpeedRatio;
+    const lateralLift = steerActive ? Math.abs(rightInput) * 0.15 : Math.abs(rightSpeedRatio) * 0.15;
     const targetZ = clamp(
-      DEFAULT_FLIGHT_ALTITUDE_Z + fwdSpeedRatio * 1.4 + activeMoveRatio * 0.2 + hoverBob,
+      DEFAULT_FLIGHT_ALTITUDE_Z + (zDrive >= 0 ? zDrive * 1.65 : zDrive * 1.4) + lateralLift + hoverBob,
       7.8,
       11.2
     );
@@ -346,11 +351,13 @@ export class DuelEngineSim {
     pilot.z = clamp(pilot.z + pilot.vz * dt, 7.5, 11.4);
 
     const maxBankRad = tuning.maxBankDegrees * DEG_TO_RAD;
-    const targetRoll = -rightSpeedRatio * maxBankRad;
+    const rollDrive = steerActive ? rightInput : rightSpeedRatio;
+    const targetRoll = -rollDrive * maxBankRad;
     pilot.rollAngle += (targetRoll - pilot.rollAngle) * (1 - Math.exp(-tuning.bankSmoothRate * dt));
 
     const maxPitchRad = tuning.maxPitchDegrees * DEG_TO_RAD;
-    const targetPitch = fwdSpeedRatio * maxPitchRad;
+    const pitchDrive = steerActive ? fwdInput : fwdSpeedRatio;
+    const targetPitch = pitchDrive * maxPitchRad;
     pilot.pitchAngle += (targetPitch - pilot.pitchAngle) * (1 - Math.exp(-tuning.pitchSmoothRate * dt));
   }
 

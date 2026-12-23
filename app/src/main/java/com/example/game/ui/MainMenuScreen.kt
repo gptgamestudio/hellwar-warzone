@@ -366,9 +366,10 @@ fun MainMenuScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                val pilotLabel = profile.callsign.trim().ifEmpty { "PLAYER" }.uppercase(Locale.ROOT)
                 MenuSecondaryButton(
                     icon = Icons.Default.FlashOn,
-                    title = stringResource(R.string.menu_duel_ai_title),
+                    title = "$pilotLabel VS AI",
                     subtitle = stringResource(R.string.menu_duel_ai_subtitle),
                     accentColor = CyberCyan,
                     onClick = onDuelVsAi,

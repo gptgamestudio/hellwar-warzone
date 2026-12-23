@@ -146,12 +146,15 @@ fun DuelSetupScreen(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Column(modifier = Modifier.weight(1f)) {
+                        val pilotLabel = profile.callsign.trim().ifEmpty { "PLAYER" }.uppercase()
                         Text(
-                            text = stringResource(R.string.duel_setup_header),
+                            text = "$pilotLabel VS AI",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.duel_setup_subheader),
