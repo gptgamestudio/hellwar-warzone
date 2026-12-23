@@ -2311,6 +2311,11 @@ class Renderer3D(
      * Isolated 1v1 Duel Arena Renderer (reuses existing battlefield sky, terrain, and 4 helicopter silhouettes).
      * Never alters Endless Battle rendering. Overdrive visual glows are intentionally hidden in Phase 2 Duel.
      */
+    data class StageClearBaseVisual(
+        val basePos: Vector3D,
+        val explosionProgress: Float
+    )
+
     fun renderDuel(
         scope: DrawScope,
         snapshot: DuelStateSnapshot,
@@ -2319,7 +2324,8 @@ class Renderer3D(
         config: DuelConfig = DuelConfig(),
         localSlot: PilotSlot = PilotSlot.PLAYER_1,
         width: Float,
-        height: Float
+        height: Float,
+        stageClearBase: StageClearBaseVisual? = null
     ) {
         if (width <= 0f || height <= 0f) return
         val localPilot = if (localSlot == PilotSlot.PLAYER_1) snapshot.player1 else snapshot.player2
@@ -2334,6 +2340,11 @@ class Renderer3D(
             drawGroundTerrain(scope, camera, horizonY, width, height, empire)
             if (!config.endlessArena) {
                 drawDuelArenaBounds(scope, camera, config, empire, width, height)
+            }
+
+            // Stage-Clear exploding enemy base (shown after defeating all 4 AI fighters)
+            if (stageClearBase != null) {
+                drawDuelEnemyBaseExplosion(scope, camera, stageClearBase, width, height)
             }
 
             // Ground shadows under both helicopters
@@ -2847,47 +2858,49 @@ class Renderer3D(
         when (projItem.kind) {
             DuelProjectileKind.AUTOCANNON,
             DuelProjectileKind.PLASMA_OVERDRIVE -> {
-                val tracerLen = 17f * unitScale
+                val tracerLen = 28f * unitScale
                 val mainColor = if (isLocal) Color(0xFF00E5FF) else Color(0xFFFF1744)
-                val glowColor = if (isLocal) Color(0x5500E5FF) else Color(0x55FF1744)
-                val coreColor = if (isLocal) Color(0xFFE0F7FA) else Color(0xFFFFCDD2)
-                val thickness = (4.2f * unitScale.coerceIn(0.45f, 2.2f)).coerceAtLeast(1.8f)
+                val glowColor = if (isLocal) Color(0x9900E5FF) else Color(0x99FF1744)
+                val coreColor = if (isLocal) Color(0xFFFFFFFF) else Color(0xFFFFEBEE)
+                val thickness = (4.8f * unitScale.coerceIn(0.55f, 2.5f)).coerceAtLeast(2.2f)
                 val halfDx = screenDirX * (tracerLen * 0.5f)
                 val halfDy = screenDirY * (tracerLen * 0.5f)
                 val start = Offset(cx - halfDx, cy - halfDy)
                 val end = Offset(cx + halfDx, cy + halfDy)
-                scope.drawLine(glowColor, start, end, thickness * 2.2f, StrokeCap.Round)
-                scope.drawLine(mainColor, start, end, thickness, StrokeCap.Round)
+                scope.drawLine(glowColor, start, end, thickness * 2.8f, StrokeCap.Round)
+                scope.drawLine(mainColor, start, end, thickness * 1.15f, StrokeCap.Round)
                 scope.drawLine(
                     coreColor,
-                    Offset(cx - halfDx * 0.56f, cy - halfDy * 0.56f),
-                    Offset(cx + halfDx * 0.56f, cy + halfDy * 0.56f),
-                    (thickness * 0.48f).coerceAtLeast(1.4f),
+                    Offset(cx - halfDx * 0.62f, cy - halfDy * 0.62f),
+                    Offset(cx + halfDx * 0.62f, cy + halfDy * 0.62f),
+                    (thickness * 0.54f).coerceAtLeast(1.6f),
                     StrokeCap.Round
                 )
             }
             DuelProjectileKind.MRL_ROCKET -> {
                 val bodyColor = if (isLocal) Color(0xFFFFD600) else Color(0xFFFF1744)
-                val glowColor = if (isLocal) Color(0x55FFD600) else Color(0x55FF1744)
-                val coreColor = if (isLocal) Color(0xFFFFF59D) else Color(0xFFFFCDD2)
-                val rw = 4.2f * unitScale
-                val rh = 11.5f * unitScale
+                val glowColor = if (isLocal) Color(0x88FFD600) else Color(0x88FF1744)
+                val coreColor = if (isLocal) Color(0xFFFFFDE7) else Color(0xFFFFCDD2)
+                val rw = 4.6f * unitScale
+                val rh = 13.0f * unitScale
                 scope.withTransform({ rotate(degrees = angleDeg, pivot = Offset(cx, cy)) }) {
-                    scope.drawCircle(glowColor, rw * 2.1f, Offset(cx, cy))
+                    scope.drawCircle(glowColor, rw * 2.6f, Offset(cx, cy))
+                    scope.drawOval(Color(0xCCFF6D00), Offset(cx - rw * 0.45f, cy + rh * 0.35f), Size(rw * 0.9f, rh * 0.7f))
                     scope.drawRoundRect(bodyColor, Offset(cx - rw / 2, cy - rh / 2), Size(rw, rh), androidx.compose.ui.geometry.CornerRadius(2f * unitScale))
                     scope.drawRoundRect(coreColor, Offset(cx - rw * 0.25f, cy - rh * 0.42f), Size(rw * 0.5f, rh * 0.72f), androidx.compose.ui.geometry.CornerRadius(1f * unitScale))
                 }
             }
             DuelProjectileKind.GUIDED_MISSILE -> {
                 val bodyColor = if (isLocal) Color(0xFFFFD600) else Color(0xFFFF1744)
-                val glowColor = if (isLocal) Color(0x55FFD600) else Color(0x55FF1744)
-                val coreColor = if (isLocal) Color(0xFFFFFDE7) else Color(0xFFFFCDD2)
-                val mw = 5.0f * unitScale
-                val mh = 15f * unitScale
+                val glowColor = if (isLocal) Color(0x99FF9100) else Color(0x99FF1744)
+                val coreColor = if (isLocal) Color(0xFFFFFFFF) else Color(0xFFFFEBEE)
+                val mw = 5.6f * unitScale
+                val mh = 17f * unitScale
                 scope.withTransform({ rotate(degrees = angleDeg, pivot = Offset(cx, cy)) }) {
-                    scope.drawCircle(glowColor, mw * 2.2f, Offset(cx, cy))
+                    scope.drawCircle(glowColor, mw * 2.8f, Offset(cx, cy))
+                    scope.drawOval(Color(0xEEFF6D00), Offset(cx - mw * 0.5f, cy + mh * 0.35f), Size(mw, mh * 0.85f))
                     scope.drawRoundRect(bodyColor, Offset(cx - mw / 2, cy - mh / 2), Size(mw, mh), androidx.compose.ui.geometry.CornerRadius(2.5f * unitScale))
-                    scope.drawCircle(coreColor, mw * 0.75f, Offset(cx, cy))
+                    scope.drawCircle(coreColor, mw * 0.78f, Offset(cx, cy))
                 }
             }
         }
@@ -2970,5 +2983,76 @@ class Renderer3D(
             scope.drawPath(pointer, Color(0xEEFF1744), style = Fill)
             scope.drawPath(pointer, Color.White, style = Stroke(width = 1.8f))
         }
+    }
+
+    private fun drawDuelEnemyBaseExplosion(
+        scope: DrawScope,
+        camera: Camera3D,
+        base: StageClearBaseVisual,
+        width: Float,
+        height: Float
+    ) {
+        val proj = camera.project(base.basePos, width, height) ?: return
+        val t = base.explosionProgress.coerceIn(0f, 1f)
+        val unit = (proj.scale / 20f).coerceIn(0.45f, 3.2f)
+        val cx = proj.screenPos.x
+        val cy = proj.screenPos.y
+
+        // Fortified enemy bunker silhouette collapsing as explosion peaks
+        val collapse = (1f - t * 0.45f).coerceIn(0.45f, 1f)
+        val baseW = 78f * unit
+        val baseH = 38f * unit * collapse
+        scope.drawRoundRect(
+            color = Color(0xFF263238).copy(alpha = (1f - t * 0.55f).coerceIn(0.2f, 1f)),
+            topLeft = Offset(cx - baseW * 0.5f, cy - baseH * 0.5f),
+            size = Size(baseW, baseH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f * unit)
+        )
+        scope.drawRect(
+            color = Color(0xFFFF5252).copy(alpha = (1f - t * 0.7f).coerceIn(0.15f, 0.9f)),
+            topLeft = Offset(cx - baseW * 0.42f, cy - baseH * 0.35f),
+            size = Size(baseW * 0.84f, 4f * unit)
+        )
+
+        // Expanding fiery shockwave rings + white-hot core blasts
+        val shockR1 = (24f + t * 145f) * unit
+        val shockR2 = (12f + (t * 1.15f).coerceAtMost(1f) * 105f) * unit
+        val blastAlpha = (1f - t * 0.72f).coerceIn(0f, 1f)
+        scope.drawCircle(
+            color = Color(0xFFFF6D00).copy(alpha = blastAlpha * 0.75f),
+            radius = shockR1,
+            center = Offset(cx, cy),
+            style = Stroke(width = (8f * unit * (1f - t * 0.5f)).coerceAtLeast(2f))
+        )
+        scope.drawCircle(
+            color = Color(0xFFFFD600).copy(alpha = blastAlpha * 0.8f),
+            radius = shockR2,
+            center = Offset(cx, cy)
+        )
+        val offsets = arrayOf(
+            Offset(-24f * unit * (0.4f + t), -10f * unit * (0.5f + t)),
+            Offset(22f * unit * (0.4f + t), -16f * unit * (0.4f + t)),
+            Offset(-12f * unit * (0.5f + t), 14f * unit * (0.4f + t)),
+            Offset(18f * unit * (0.5f + t), 12f * unit * (0.4f + t))
+        )
+        offsets.forEachIndexed { idx, off ->
+            val r = (18f + ((idx * 7 + 15) * (1f - t * 0.35f))) * unit * (0.65f + t * 0.6f)
+            scope.drawCircle(
+                color = (if (idx % 2 == 0) Color(0xFFFF3D00) else Color(0xFFFFC400)).copy(alpha = blastAlpha),
+                radius = r.coerceAtLeast(4f),
+                center = Offset(cx + off.x, cy + off.y)
+            )
+            scope.drawCircle(
+                color = Color(0xFFFFFFFF).copy(alpha = (blastAlpha * 0.85f).coerceIn(0f, 1f)),
+                radius = (r * 0.42f).coerceAtLeast(2f),
+                center = Offset(cx + off.x, cy + off.y)
+            )
+        }
+        // Rising smoke plume
+        scope.drawCircle(
+            color = Color(0xFF1C2331).copy(alpha = (0.65f * t).coerceIn(0f, 0.65f)),
+            radius = (42f + t * 65f) * unit,
+            center = Offset(cx, cy - t * 44f * unit)
+        )
     }
 }

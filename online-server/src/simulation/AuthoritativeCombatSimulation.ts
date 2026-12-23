@@ -71,6 +71,7 @@ export class AuthoritativeCombatSimulation implements ICombatSimulation {
       {
         endlessArena: config.endlessArena,
         enforceAiStandoff: config.enforceAiStandoff,
+        enforceSymmetricSpacing: !config.enforceAiStandoff,
         aiMinSeparationDistance: config.aiMinSeparationDistance,
         countdownSec: 0, // Room manager owns the synchronized pre-match countdown broadcast
         matchDurationSec: config.matchDurationSec,

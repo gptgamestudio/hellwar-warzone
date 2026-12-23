@@ -48,7 +48,9 @@ data class OnlineMatchResultState(
     val isAiOpponent: Boolean,
     val winnerSlot: PilotSlot?,
     val isDraw: Boolean,
-    val shouldShowLoserAd: Boolean
+    val shouldShowLoserAd: Boolean,
+    val aiStageNumber: Int = 1,
+    val aiStageCleared: Boolean = false
 )
 
 data class OnlineDuelUiState(
@@ -69,7 +71,7 @@ data class OnlineDuelUiState(
     val opponent: OnlineOpponentSummary? = null,
     val isAiOpponent: Boolean = false,
     val enforceAiStandoff: Boolean = false,
-    val aiMinSeparationDistance: Float = 72f,
+    val aiMinSeparationDistance: Float = 108f,
     val countdownRemainingSec: Float = 0f,
     val matchDurationSec: Float = 180f,
     val opponentDisconnectedGraceSec: Int? = null,
@@ -81,7 +83,9 @@ data class OnlineDuelUiState(
     val isReconnectAttempt: Boolean = false,
     val reconnectAttemptCount: Int = 0,
     val statusNotice: String? = null,
-    val lastSnapshotReceivedMs: Long = 0L
+    val lastSnapshotReceivedMs: Long = 0L,
+    val onlineAiStage: Int = 1,
+    val onlineAiDefeatedInStage: Int = 0
 )
 
 /**
@@ -407,15 +411,17 @@ class OnlineDuelViewModel(
      *   and automatically re-join the matchmaking queue to be notified of the next opponent (no ad).
      * - Losers return disconnected/idle ready to immediately search for another opponent.
      */
-    fun returnToLobbyFromFinished(autoWaitForWinner: Boolean = true) {
+    fun returnToLobbyFromFinished(
+        autoWaitForWinner: Boolean = true,
+        autoQueueForLoser: Boolean = false
+    ) {
         val state = _uiState.value
         val wasWinner = state.matchResult?.verdict == OnlineOutcomeVerdict.WIN
         visualInterpolator.reset()
         lastAcceptedSnapshotTick = -1L
         transport.resetInputSequence()
 
-        val shouldAutoWait = wasWinner &&
-            autoWaitForWinner &&
+        val shouldAutoWait = ((wasWinner && autoWaitForWinner) || (!wasWinner && autoQueueForLoser)) &&
             OnlineServerConfig.isValidEndpoint(state.serverEndpoint, allowCleartextLocal = allowCleartextLocal)
 
         _uiState.update {
@@ -426,8 +432,8 @@ class OnlineDuelViewModel(
                 latestSnapshot = null,
                 opponentDisconnectedGraceSec = null,
                 countdownRemainingSec = 0f,
-                waitingForNextChallenger = wasWinner,
-                statusNotice = if (wasWinner) "Waiting for next challenger…" else null,
+                waitingForNextChallenger = wasWinner || shouldAutoWait,
+                statusNotice = if (wasWinner || shouldAutoWait) "Waiting for next challenger…" else null,
                 errorMessage = null
             )
         }
@@ -811,10 +817,25 @@ class OnlineDuelViewModel(
                 val shouldShowLoserAd = verdict == OnlineOutcomeVerdict.LOSS &&
                     !consumedAdMatchIds.contains(msg.matchId)
 
+                val completedStage = state.onlineAiStage
+                var nextStage = state.onlineAiStage
+                var nextDefeated = state.onlineAiDefeatedInStage
+                var aiStageCleared = false
+                if (msg.isAiOpponent && verdict == OnlineOutcomeVerdict.WIN) {
+                    nextDefeated += 1
+                    if (nextDefeated >= 4) {
+                        aiStageCleared = true
+                        nextStage += 1
+                        nextDefeated = 0
+                    }
+                }
+
                 _uiState.update {
                     it.copy(
                         phase = OnlineDuelState.FINISHED,
                         opponentDisconnectedGraceSec = null,
+                        onlineAiStage = nextStage,
+                        onlineAiDefeatedInStage = nextDefeated,
                         matchResult = OnlineMatchResultState(
                             matchId = msg.matchId,
                             verdict = verdict,
@@ -822,7 +843,9 @@ class OnlineDuelViewModel(
                             isAiOpponent = msg.isAiOpponent,
                             winnerSlot = msg.winnerSlot,
                             isDraw = msg.isDraw,
-                            shouldShowLoserAd = shouldShowLoserAd
+                            shouldShowLoserAd = shouldShowLoserAd,
+                            aiStageNumber = completedStage,
+                            aiStageCleared = aiStageCleared
                         )
                     )
                 }

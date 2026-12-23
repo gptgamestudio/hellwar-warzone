@@ -376,20 +376,42 @@ class DuelEngine(
             }
         }
 
+        // Symmetric fixed combat separation for PvP in endless airspace so both pilots stay
+        // clearly spaced at the configured distance without unfair one-sided pushing.
+        val useSymmetricSpacing = config.enforceSymmetricSpacing && !config.enforceAiStandoff && config.endlessArena
+        val effectiveMinSep = if (useSymmetricSpacing) {
+            max(MIN_DUEL_SEPARATION, config.resolveAiMinSeparationDistance())
+        } else {
+            MIN_DUEL_SEPARATION
+        }
+
         val dx = player2.pos.x - player1.pos.x
         val dy = player2.pos.y - player1.pos.y
+        if (useSymmetricSpacing && effectiveMinSep > MIN_DUEL_SEPARATION) {
+            val yGap = player2.pos.y - player1.pos.y
+            if (yGap < effectiveMinSep) {
+                val halfPushY = (effectiveMinSep - yGap) * 0.5f
+                player1.pos.y -= halfPushY
+                player2.pos.y += halfPushY
+                val avgVy = (player1.velocity.y + player2.velocity.y) * 0.5f
+                if (player1.velocity.y > avgVy) player1.velocity.y = avgVy
+                if (player2.velocity.y < avgVy) player2.velocity.y = avgVy
+            }
+            return
+        }
+
         val distSq = dx * dx + dy * dy
-        val minSepSq = MIN_DUEL_SEPARATION * MIN_DUEL_SEPARATION
+        val minSepSq = effectiveMinSep * effectiveMinSep
         if (distSq >= minSepSq) return
 
         val pushX: Float
         val pushY: Float
         if (distSq < 0.0004f) {
             pushX = 0f
-            pushY = MIN_DUEL_SEPARATION * 0.5f
+            pushY = effectiveMinSep * 0.5f
         } else {
             val dist = sqrt(distSq)
-            val halfOverlap = (MIN_DUEL_SEPARATION - dist) * 0.5f
+            val halfOverlap = (effectiveMinSep - dist) * 0.5f
             pushX = (dx / dist) * halfOverlap
             pushY = (dy / dist) * halfOverlap
         }
@@ -534,7 +556,7 @@ class DuelEngine(
                 pos = leftMuzzle,
                 velocity = vel.copy(),
                 damage = pilot.mgDamage,
-                life = 4.0f
+                life = 10.0f
             )
         )
         addProjectile(
@@ -545,7 +567,7 @@ class DuelEngine(
                 pos = rightMuzzle,
                 velocity = vel.copy(),
                 damage = pilot.mgDamage,
-                life = 4.0f
+                life = 10.0f
             )
         )
     }
@@ -691,7 +713,7 @@ class DuelEngine(
             val dy = proj.pos.y - pilot.pos.y
             val dz = proj.pos.z - pilot.pos.z
             if (dx * dx + dy * dy + dz * dz <= effectiveRadius * effectiveRadius) {
-                spawnDeterministicParticles(proj.pos, Color(0xFF00E5FF), count = 6, speed = 7f)
+                spawnDeterministicParticles(proj.pos, Color(0xFF00E5FF), count = 10, speed = 10f)
                 it.remove()
             }
         }
@@ -819,12 +841,21 @@ class DuelEngine(
                         attacker.overdriveCharge = min(100f, attacker.overdriveCharge + hitOverdriveGain(proj.kind))
                     }
                 }
-                spawnDeterministicParticles(
-                    proj.pos,
-                    impactColorForKind(proj.kind),
-                    count = if (proj.kind == DuelProjectileKind.GUIDED_MISSILE) 10 else 4,
-                    speed = 8f
-                )
+                when (proj.kind) {
+                    DuelProjectileKind.GUIDED_MISSILE -> {
+                        spawnDeterministicParticles(proj.pos, Color(0xFFFF3D00), count = 16, speed = 14f)
+                        spawnDeterministicParticles(proj.pos, Color(0xFFFFF59D), count = 8, speed = 10f)
+                    }
+                    DuelProjectileKind.MRL_ROCKET -> {
+                        spawnDeterministicParticles(proj.pos, Color(0xFFFF6D00), count = 12, speed = 11f)
+                    }
+                    DuelProjectileKind.PLASMA_OVERDRIVE -> {
+                        spawnDeterministicParticles(proj.pos, Color(0xFF00E5FF), count = 10, speed = 10f)
+                    }
+                    DuelProjectileKind.AUTOCANNON -> {
+                        spawnDeterministicParticles(proj.pos, Color(0xFFFFD600), count = 7, speed = 8f)
+                    }
+                }
                 it.remove()
             }
         }
@@ -1012,11 +1043,11 @@ class DuelEngine(
         const val OVERDRIVE_PLASMA_SPEED = 112.0f
         const val Z_HIT_TOLERANCE = 6.0f
         const val MIN_DUEL_LOCK_RANGE = 180.0f
-        const val ENDLESS_PROJECTILE_CULL_DIST = 600.0f
+        const val ENDLESS_PROJECTILE_CULL_DIST = 1200.0f
         const val FLARE_ACTIVE_DURATION_SEC = 1.0f
-        const val FLARE_INITIAL_INTERCEPT_RADIUS = 20.0f
-        const val FLARE_ACTIVE_AURA_RADIUS = 12.0f
-        const val FLARE_ROCKET_INTERCEPT_RADIUS = 10.0f
+        const val FLARE_INITIAL_INTERCEPT_RADIUS = 24.0f
+        const val FLARE_ACTIVE_AURA_RADIUS = 14.0f
+        const val FLARE_ROCKET_INTERCEPT_RADIUS = 12.0f
         const val OVERDRIVE_PASSIVE_CHARGE_PER_SEC = 3.5f
         const val TARGET_LOCK_MIN_FORWARD_DOT = 0.25f
 

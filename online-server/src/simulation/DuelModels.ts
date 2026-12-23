@@ -197,6 +197,7 @@ export interface DuelEngineConfig {
   aiMinSeparationDistance: number;
   endlessArena: boolean;
   enforceAiStandoff: boolean;
+  enforceSymmetricSpacing?: boolean;
   matchDurationSec: number;
   countdownSec: number;
   statBalanceMode: DuelStatBalanceMode;
@@ -211,9 +212,10 @@ export const DEFAULT_DUEL_ENGINE_CONFIG: DuelEngineConfig = Object.freeze({
   edgeMarginY: 12,
   minStartingDistance: 24,
   startingDistance: 840, // 84 * 10
-  aiMinSeparationDistance: 72,
+  aiMinSeparationDistance: 108,
   endlessArena: true,
   enforceAiStandoff: true,
+  enforceSymmetricSpacing: false,
   matchDurationSec: 180,
   countdownSec: 5,
   statBalanceMode: "STANDARDIZED",
@@ -434,13 +436,13 @@ export function resolveAiMinSeparationDistance(config: DuelEngineConfig): number
   if (config.endlessArena) {
     return Number.isFinite(config.aiMinSeparationDistance)
       ? Math.max(MIN_AI_SEPARATION_FLOOR, config.aiMinSeparationDistance)
-      : 72;
+      : 108;
   }
   const minArenaSpan = Math.min(Math.max(0, config.maxX - config.minX), Math.max(0, config.maxY - config.minY));
   const maxSafeRadius = Math.max(MIN_AI_SEPARATION_FLOOR, minArenaSpan * 0.45);
   return Number.isFinite(config.aiMinSeparationDistance)
     ? clamp(config.aiMinSeparationDistance, MIN_AI_SEPARATION_FLOOR, maxSafeRadius)
-    : clamp(72, MIN_AI_SEPARATION_FLOOR, maxSafeRadius);
+    : clamp(108, MIN_AI_SEPARATION_FLOOR, maxSafeRadius);
 }
 
 export function computeSpawnYCoordinates(config: DuelEngineConfig): [number, number] {

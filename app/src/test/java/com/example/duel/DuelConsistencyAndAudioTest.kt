@@ -40,7 +40,7 @@ class DuelConsistencyAndAudioTest {
                 )
                 assertTrue("Endless airspace must be enabled in $empire", config.endlessArena)
                 assertTrue("AI standoff must be enabled in $empire", config.enforceAiStandoff)
-                assertEquals(72f, config.resolveAiMinSeparationDistance(), 0.001f)
+                assertEquals(108f, config.resolveAiMinSeparationDistance(), 0.001f)
 
                 val engine = DuelEngine(
                     config = config,
@@ -72,8 +72,8 @@ class DuelConsistencyAndAudioTest {
                     assertEquals("$empire/$heloClass P1 must always face North", 0f, engine.player1.headingAngle, 0.001f)
                     assertEquals("$empire/$heloClass AI must always face South", PI.toFloat(), engine.player2.headingAngle, 0.001f)
                     assertTrue(
-                        "$empire/$heloClass AI must stay >= 72f ahead of P1",
-                        engine.player2.pos.y >= engine.player1.pos.y + 72f - 0.5f
+                        "$empire/$heloClass AI must stay >= 108f ahead of P1",
+                        engine.player2.pos.y >= engine.player1.pos.y + 108f - 0.5f
                     )
                 }
 

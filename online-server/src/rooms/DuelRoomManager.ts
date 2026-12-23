@@ -143,11 +143,9 @@ export class DuelRoomManager {
           lastInput: null,
         };
 
-    // Enforce the strict Phase 2 rule: 72-unit standoff ONLY for AI fallback matches.
+    // Keep AI-only one-sided push strictly for AI fallback; both AI and PvP share the +50% fixed spacing (108u).
     const enforceAiStandoff = isAi;
-    const aiMinSeparationDistance = isAi
-      ? DUEL_REFERENCE_CONSTANTS.DEFAULT_AI_MIN_SEPARATION_DISTANCE
-      : DUEL_REFERENCE_CONSTANTS.MIN_DUEL_SEPARATION;
+    const aiMinSeparationDistance = DUEL_REFERENCE_CONSTANTS.DEFAULT_AI_MIN_SEPARATION_DISTANCE;
 
     const simulation = this.options.simulationFactory
       ? this.options.simulationFactory({

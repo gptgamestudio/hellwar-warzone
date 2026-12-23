@@ -144,6 +144,13 @@ fun DuelHudOverlay(
     onSfxVolumeChange: ((Float) -> Unit)? = null,
     opponentRoleTagOverride: String? = null,
     suppressLocalPauseAndOutcomeDialogs: Boolean = false,
+    nextChallengerCountdownSec: Int = 3,
+    isWaitingForPostMatchAd: Boolean = false,
+    stageNumber: Int? = null,
+    boutInStage: Int? = null,
+    isStageCleared: Boolean = false,
+    suppressOutcomeForFlyThrough: Boolean = false,
+    nextAiFighterLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -212,6 +219,24 @@ fun DuelHudOverlay(
                     color = if (totalSeconds <= 15 && snapshot.status == DuelMatchStatus.ACTIVE) ThreatRed else Color.White,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compactVertical) 3.dp else 5.dp)
                 )
+            }
+
+            if (stageNumber != null && boutInStage != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xCC0C1826),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.78f)),
+                    modifier = Modifier.testTag("duel_stage_badge")
+                ) {
+                    Text(
+                        text = stringResource(R.string.duel_stage_badge, stageNumber, boutInStage),
+                        fontSize = if (compactVertical) 8.5.sp else 9.5.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        color = AmberWarning,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
 
             if (snapshot.status == DuelMatchStatus.ACTIVE) {
@@ -443,12 +468,16 @@ fun DuelHudOverlay(
             )
         }
 
-        // MATCH OUTCOME MODAL
-        if (!suppressLocalPauseAndOutcomeDialogs && snapshot.status == DuelMatchStatus.FINISHED) {
+        // MATCH OUTCOME MODAL (hidden briefly while Stage-Clear enemy base explosion fly-through plays)
+        if (!suppressLocalPauseAndOutcomeDialogs && !suppressOutcomeForFlyThrough && snapshot.status == DuelMatchStatus.FINISHED) {
             DuelOutcomeDialog(
                 snapshot = snapshot,
                 aiDifficulty = aiDifficulty,
-                onRematch = onRematchClick,
+                nextChallengerCountdownSec = nextChallengerCountdownSec,
+                isWaitingForPostMatchAd = isWaitingForPostMatchAd,
+                stageNumber = stageNumber,
+                isStageCleared = isStageCleared,
+                nextAiFighterLabel = nextAiFighterLabel,
                 onChangeSetup = onChangeSetupClick,
                 onExitToMenu = onReturnToMenuClick
             )
@@ -1268,7 +1297,11 @@ private fun DuelVolumeRow(
 private fun DuelOutcomeDialog(
     snapshot: DuelStateSnapshot,
     aiDifficulty: DuelAiDifficulty,
-    onRematch: () -> Unit,
+    nextChallengerCountdownSec: Int,
+    isWaitingForPostMatchAd: Boolean,
+    stageNumber: Int? = null,
+    isStageCleared: Boolean = false,
+    nextAiFighterLabel: String? = null,
     onChangeSetup: () -> Unit,
     onExitToMenu: () -> Unit
 ) {
@@ -1381,17 +1414,86 @@ private fun DuelOutcomeDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Button(
-                    onClick = onRematch,
-                    colors = ButtonDefaults.buttonColors(containerColor = AmberWarning),
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isStageCleared) Color(0xFF1A2918) else Color(0xFF102030),
+                    border = BorderStroke(
+                        1.5.dp,
+                        when {
+                            isStageCleared -> HealthGreen
+                            isWaitingForPostMatchAd -> AmberWarning
+                            else -> CyberCyan
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("duel_rematch_button")
+                        .testTag("duel_wait_challenger_panel")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.duel_outcome_rematch), fontSize = 11.5.sp, color = Color.Black, fontWeight = FontWeight.Black)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                isStageCleared -> stringResource(R.string.duel_stage_clear_title)
+                                isWaitingForPostMatchAd -> stringResource(R.string.duel_outcome_wait_after_ad)
+                                else -> stringResource(R.string.duel_outcome_wait_challenger)
+                            },
+                            fontSize = if (isStageCleared) 13.sp else 11.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = when {
+                                isStageCleared -> HealthGreen
+                                isWaitingForPostMatchAd -> AmberWarning
+                                else -> CyberCyan
+                            },
+                            textAlign = TextAlign.Center
+                        )
+                        if (isStageCleared && stageNumber != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.duel_stage_clear_sub, stageNumber),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AmberWarning,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (!isWaitingForPostMatchAd) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${nextChallengerCountdownSec.coerceIn(1, 3)}",
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = AmberWarning
+                            )
+                            Text(
+                                text = if (isStageCleared && stageNumber != null) {
+                                    stringResource(R.string.duel_stage_next_label, stageNumber + 1)
+                                } else {
+                                    stringResource(R.string.duel_outcome_wait_countdown, nextChallengerCountdownSec.coerceIn(1, 3))
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                            if (nextAiFighterLabel != null) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = stringResource(R.string.duel_next_fighter_label, nextAiFighterLabel),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = CyberCyan,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))

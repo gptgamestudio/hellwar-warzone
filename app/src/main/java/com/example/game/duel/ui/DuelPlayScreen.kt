@@ -41,6 +41,7 @@ import com.example.game.duel.engine.DuelEngine
 import com.example.game.duel.model.DuelConfig
 import com.example.game.duel.model.DuelManualFireInputLatch
 import com.example.game.duel.model.DuelMatchStatus
+import com.example.game.duel.model.DuelOutcome
 import com.example.game.duel.model.DuelPilotLoadout
 import com.example.game.duel.model.DuelStatBalanceMode
 import com.example.game.duel.model.PilotSlot
@@ -171,6 +172,28 @@ fun DuelPlayScreen(
     }
 
     var rematchSeed by remember { mutableIntStateOf(1) }
+    var stageNumber by remember { mutableIntStateOf(1) }
+    var boutInStage by remember { mutableIntStateOf(1) }
+
+    // Alternating 4-helicopter roster starting with the player's selected AI aircraft
+    val aiStageRoster = remember(aiClass) {
+        buildList {
+            add(aiClass)
+            HelicopterClass.entries.forEach { cls ->
+                if (cls != aiClass) add(cls)
+            }
+        }
+    }
+    val currentAiClass = remember(aiStageRoster, stageNumber, boutInStage) {
+        val stageShift = (stageNumber - 1) % aiStageRoster.size
+        aiStageRoster[(stageShift + (boutInStage - 1)) % aiStageRoster.size]
+    }
+    val nextAiClass = remember(aiStageRoster, stageNumber, boutInStage) {
+        val nextBout = if (boutInStage >= 4) 1 else boutInStage + 1
+        val nextStage = if (boutInStage >= 4) stageNumber + 1 else stageNumber
+        val stageShift = (nextStage - 1) % aiStageRoster.size
+        aiStageRoster[(stageShift + (nextBout - 1)) % aiStageRoster.size]
+    }
 
     val playerLoadout = remember(profile) {
         DuelPilotLoadout.fromPlayerProfile(pilotId = "P1", profile = profile)
@@ -196,19 +219,19 @@ fun DuelPlayScreen(
             radarLevel = lvl
         )
     }
-    val aiSkin = remember(aiClass) {
-        when (aiClass) {
+    val aiSkin = remember(currentAiClass) {
+        when (currentAiClass) {
             HelicopterClass.SCOUT -> HelicopterSkin.MILITARY_CAMO
             HelicopterClass.HEAVY_GUNSHIP -> HelicopterSkin.BLOOD_DRAGON
             HelicopterClass.STEALTH -> HelicopterSkin.ARCTIC_WHITE
             HelicopterClass.ULTIMATE_WAR -> HelicopterSkin.PLASMA_NEON
         }
     }
-    val aiLoadout = remember(aiClass, aiDifficulty, aiUpgrades, aiSkin) {
+    val aiLoadout = remember(currentAiClass, aiDifficulty, aiUpgrades, aiSkin, stageNumber, boutInStage) {
         DuelPilotLoadout(
             pilotId = "AI_2",
-            callsign = "${aiClass.name.take(6)}-${aiDifficulty.title.take(3)}",
-            heloClass = aiClass,
+            callsign = "S$stageNumber-${currentAiClass.name.take(5)}-$boutInStage",
+            heloClass = currentAiClass,
             skin = aiSkin,
             upgrades = aiUpgrades
         )
@@ -264,18 +287,97 @@ fun DuelPlayScreen(
     val inputLatch = remember(engine) { DuelManualFireInputLatch() }
 
     var hasTriggeredPostMatchAd by remember(rematchSeed) { mutableStateOf(false) }
+    var isPostMatchAdDone by remember(rematchSeed) { mutableStateOf(false) }
+    var nextChallengerCountdownSec by remember(rematchSeed) { mutableIntStateOf(3) }
+    var isStageClearedVictory by remember(rematchSeed) { mutableStateOf(false) }
+    var isStageClearFlyThrough by remember(rematchSeed) { mutableStateOf(false) }
+    var stageClearProgress by remember(rematchSeed) { mutableFloatStateOf(0f) }
+    var stageClearBasePos by remember(rematchSeed) { mutableStateOf<Vector3D?>(null) }
 
-    // Trigger post-match interstitial ad ONCE upon duel finish (never interrupts active battle)
+    val startNextChallengerMatch: () -> Unit = {
+        val out = engine.outcome
+        val playerWon = out is DuelOutcome.Victory && out.winnerId == playerLoadout.pilotId
+        if (playerWon) {
+            if (boutInStage >= 4) {
+                stageNumber++
+                boutInStage = 1
+            } else {
+                boutInStage++
+            }
+        }
+        isPaused = false
+        inputLatch.clearAll()
+        aiController.reset()
+        audioCoordinator.reset(audioSystem)
+        camera.resetZoom()
+        cameraZoom = camera.zoom
+        rematchSeed++
+    }
+
+    // Winner / Loser AdMob split + Stage-Clear Enemy Base Explosion:
+    // - WINNER (1/4..3/4): NO ad -> straight to 3-2-1 WAIT FOR NEW CHALLENGER (next AI heli).
+    // - WINNER (4/4): NO ad -> 2.1s enemy base explosion + straight fly-through -> CONGRATULATIONS! NEXT STAGE.
+    // - LOSER: Interstitial ad once, then after dismissal start 3-2-1 countdown (retry current bout).
     LaunchedEffect(snapshot.status, rematchSeed) {
-        if (snapshot.status == DuelMatchStatus.FINISHED && !hasTriggeredPostMatchAd) {
-            hasTriggeredPostMatchAd = true
-            AdMobManager.showInterstitialIfReady(activity) {}
+        if (snapshot.status == DuelMatchStatus.FINISHED) {
+            val out = snapshot.outcome
+            val playerWon = out is DuelOutcome.Victory && out.winnerId == playerLoadout.pilotId
+            val playerLost = out is DuelOutcome.Victory && out.loserId == playerLoadout.pilotId
+            if (playerWon && boutInStage >= 4) {
+                isStageClearedVictory = true
+                isStageClearFlyThrough = true
+                stageClearBasePos = Vector3D(engine.player2.pos.x, engine.player2.pos.y + 42f, 4f)
+                val startTimeMs = System.currentTimeMillis()
+                while (stageClearProgress < 1f && !isExiting) {
+                    val elapsed = (System.currentTimeMillis() - startTimeMs) / 2_100f
+                    stageClearProgress = elapsed.coerceIn(0f, 1f)
+                    engine.player1.pos.y += 1.6f
+                    engine.player1.mainRotorAngle = (engine.player1.mainRotorAngle + 0.65f) % (kotlin.math.PI.toFloat() * 2f)
+                    DuelCameraFraming.updateCamera(
+                        camera = camera,
+                        p1Pos = engine.player1.pos,
+                        p2Pos = engine.player2.pos,
+                        deltaSec = 0.016f,
+                        config = engine.config,
+                        p1Vel = Vector3D(0f, 48f, 0f),
+                        p1HeadingAngle = 0f
+                    )
+                    frameTick++
+                    kotlinx.coroutines.delay(16L)
+                }
+                isStageClearFlyThrough = false
+                isPostMatchAdDone = true
+            } else if (playerLost && !hasTriggeredPostMatchAd) {
+                hasTriggeredPostMatchAd = true
+                kotlinx.coroutines.delay(900L)
+                if (!isExiting) {
+                    AdMobManager.showInterstitialIfReady(activity) {
+                        isPostMatchAdDone = true
+                    }
+                }
+            } else {
+                isPostMatchAdDone = true
+            }
         }
     }
 
-    // Helper for clean post-match or exit navigation without duplicate interstitial displays
+    // Automatic 3 -> 2 -> 1 countdown for new challenger / next stage after outcome (and after loser ad completes)
+    LaunchedEffect(snapshot.status, isPostMatchAdDone, isStageClearFlyThrough, isExiting, isFullScreenAdShowing, rematchSeed) {
+        if (snapshot.status == DuelMatchStatus.FINISHED && isPostMatchAdDone && !isStageClearFlyThrough && !isExiting && !isFullScreenAdShowing) {
+            for (sec in 3 downTo 1) {
+                nextChallengerCountdownSec = sec
+                kotlinx.coroutines.delay(1_000L)
+                if (isExiting || isFullScreenAdShowing) return@LaunchedEffect
+            }
+            if (!isExiting) {
+                startNextChallengerMatch()
+            }
+        }
+    }
+
+    // Helper for clean exit navigation without duplicate interstitial displays
     val navigateWithOptionalInterstitial: (() -> Unit) -> Unit = { onContinue ->
-        if (!hasTriggeredPostMatchAd && (engine.status == DuelMatchStatus.FINISHED || isPaused)) {
+        if (!hasTriggeredPostMatchAd && isPaused) {
             hasTriggeredPostMatchAd = true
             AdMobManager.showInterstitialIfReady(activity) {
                 onContinue()
@@ -465,7 +567,10 @@ fun DuelPlayScreen(
                             config = engine.config,
                             localSlot = PilotSlot.PLAYER_1,
                             width = size.width,
-                            height = size.height
+                            height = size.height,
+                            stageClearBase = stageClearBasePos?.let {
+                                Renderer3D.StageClearBaseVisual(it, stageClearProgress)
+                            }
                         )
                     }
                 }
@@ -475,6 +580,13 @@ fun DuelPlayScreen(
                     aiDifficulty = aiDifficulty,
                     cameraZoom = cameraZoom,
                     isPaused = isPaused,
+                    nextChallengerCountdownSec = nextChallengerCountdownSec,
+                    isWaitingForPostMatchAd = snapshot.status == DuelMatchStatus.FINISHED && !isPostMatchAdDone && !isStageClearFlyThrough,
+                    stageNumber = stageNumber,
+                    boutInStage = boutInStage,
+                    isStageCleared = isStageClearedVictory,
+                    suppressOutcomeForFlyThrough = isStageClearFlyThrough,
+                    nextAiFighterLabel = nextAiClass.title,
                     onJoystickInput = { x, y ->
                         inputLatch.onJoystick(x, y, controlsEnabled = engine.status == DuelMatchStatus.ACTIVE && !isPaused)
                     },
@@ -508,13 +620,7 @@ fun DuelPlayScreen(
                     },
                     onRematchClick = {
                         navigateWithOptionalInterstitial {
-                            isPaused = false
-                            inputLatch.clearAll()
-                            aiController.reset()
-                            audioCoordinator.reset(audioSystem)
-                            camera.resetZoom()
-                            cameraZoom = camera.zoom
-                            rematchSeed++
+                            startNextChallengerMatch()
                         }
                     },
                     onChangeSetupClick = {

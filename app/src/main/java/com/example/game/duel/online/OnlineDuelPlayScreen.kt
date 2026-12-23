@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -229,24 +230,43 @@ fun OnlineDuelPlayScreen(
         previousOnlinePhase = uiState.phase
     }
 
-    // Winner / Loser AdMob Split:
-    // - WINNER: NEVER triggers an interstitial ad; returns to waiting-for-next-challenger lobby.
-    // - LOSER: Sees Defeat result, then gets a single interstitial attempt when available/consented;
-    //          automatically returns to the dedicated GLOBAL 1v1 lobby after dismissal or if unavailable.
+    // Winner / Loser AdMob Split + Unified 3-2-1 WAIT FOR OPPONENT countdown:
+    // - WINNER / DRAW: NEVER triggers an interstitial ad; immediately shows 3-2-1 countdown, then waits for next challenger.
+    // - LOSER: Sees Defeat result, gets a single interstitial attempt when available/consented;
+    //          AFTER dismissal (or if unavailable), shows 3-2-1 countdown, then auto-requeues.
     val matchResult = uiState.matchResult
+    var isOnlineAdDone by remember(matchResult?.matchId) { mutableStateOf(false) }
+    var onlineWaitCountdownSec by remember(matchResult?.matchId) { mutableIntStateOf(3) }
+
     LaunchedEffect(matchResult?.matchId, matchResult?.shouldShowLoserAd) {
         val mr = matchResult ?: return@LaunchedEffect
         if (mr.verdict == OnlineOutcomeVerdict.LOSS && mr.shouldShowLoserAd) {
-            kotlinx.coroutines.delay(1_200L)
+            kotlinx.coroutines.delay(900L)
             if (!isExiting && viewModel.markLoserAdConsumed(mr.matchId)) {
                 AdMobManager.showInterstitialIfReady(activity) {
-                    if (!isExiting) {
-                        isExiting = true
-                        inputLatch.clearAll()
-                        viewModel.returnToLobbyFromFinished()
-                        onReturnToLobby()
-                    }
+                    isOnlineAdDone = true
                 }
+            } else {
+                isOnlineAdDone = true
+            }
+        } else {
+            isOnlineAdDone = true
+        }
+    }
+
+    LaunchedEffect(matchResult?.matchId, isOnlineAdDone, isExiting, isFullScreenAdShowing) {
+        val mr = matchResult ?: return@LaunchedEffect
+        if (uiState.phase == OnlineDuelState.FINISHED && isOnlineAdDone && !isExiting && !isFullScreenAdShowing) {
+            for (sec in 3 downTo 1) {
+                onlineWaitCountdownSec = sec
+                kotlinx.coroutines.delay(1_000L)
+                if (isExiting || isFullScreenAdShowing) return@LaunchedEffect
+            }
+            if (!isExiting) {
+                isExiting = true
+                inputLatch.clearAll()
+                viewModel.returnToLobbyFromFinished(autoWaitForWinner = true, autoQueueForLoser = true)
+                onReturnToLobby()
             }
         }
     }
@@ -443,6 +463,8 @@ fun OnlineDuelPlayScreen(
                     aiDifficulty = uiState.opponent?.aiDifficulty ?: DuelAiDifficulty.VETERAN,
                     cameraZoom = cameraZoom,
                     isPaused = isMenuOpen,
+                    stageNumber = if (uiState.isAiOpponent) uiState.onlineAiStage else null,
+                    boutInStage = if (uiState.isAiOpponent) (uiState.onlineAiDefeatedInStage + 1).coerceIn(1, 4) else null,
                     onJoystickInput = { x, y -> inputLatch.onJoystick(x, y, controlsEnabled = controlsAllowed) },
                     onMgFireHoldingChange = { holding -> inputLatch.onMgHoldChanged(holding, controlsEnabled = controlsAllowed) },
                     onMgFireTap = { inputLatch.onMgTap(controlsEnabled = controlsAllowed) },
@@ -548,18 +570,12 @@ fun OnlineDuelPlayScreen(
                 )
             }
 
-            // Online Winner / Loser / Draw Outcome Overlay
+            // Online Winner / Loser / Draw Outcome Overlay with 3-2-1 WAIT FOR OPPONENT countdown
             if (uiState.phase == OnlineDuelState.FINISHED && uiState.matchResult != null) {
                 OnlineOutcomeOverlay(
                     result = uiState.matchResult!!,
-                    onPrimaryLobbyAction = {
-                        if (!isExiting) {
-                            isExiting = true
-                            inputLatch.clearAll()
-                            viewModel.returnToLobbyFromFinished()
-                            onReturnToLobby()
-                        }
-                    },
+                    waitCountdownSec = onlineWaitCountdownSec,
+                    isWaitingForPostMatchAd = !isOnlineAdDone,
                     onMainMenu = {
                         if (!isExiting) {
                             isExiting = true
@@ -680,30 +696,28 @@ private fun OnlineMatchMenuOverlay(
 @Composable
 private fun OnlineOutcomeOverlay(
     result: OnlineMatchResultState,
-    onPrimaryLobbyAction: () -> Unit,
+    waitCountdownSec: Int,
+    isWaitingForPostMatchAd: Boolean,
     onMainMenu: () -> Unit
 ) {
-    val (title, accent, icon, note, cta) = when (result.verdict) {
-        OnlineOutcomeVerdict.WIN -> Quintuple(
+    val (title, accent, icon, note) = when (result.verdict) {
+        OnlineOutcomeVerdict.WIN -> Quadruple(
             stringResource(R.string.duel_outcome_victory),
             Color(0xFF22C55E),
             Icons.Default.EmojiEvents,
-            stringResource(R.string.online_outcome_winner_note),
-            stringResource(R.string.online_outcome_winner_cta)
+            stringResource(R.string.online_outcome_winner_note)
         )
-        OnlineOutcomeVerdict.LOSS -> Quintuple(
+        OnlineOutcomeVerdict.LOSS -> Quadruple(
             stringResource(R.string.duel_outcome_defeat),
             Color(0xFFEF4444),
             Icons.Default.Warning,
-            stringResource(R.string.online_outcome_loser_note),
-            stringResource(R.string.online_outcome_loser_cta)
+            stringResource(R.string.online_outcome_loser_note)
         )
-        OnlineOutcomeVerdict.DRAW, OnlineOutcomeVerdict.NONE -> Quintuple(
+        OnlineOutcomeVerdict.DRAW, OnlineOutcomeVerdict.NONE -> Quadruple(
             stringResource(R.string.duel_outcome_draw),
             Color(0xFFFBBF24),
             Icons.Default.Handshake,
-            "Equal combat durability.",
-            stringResource(R.string.online_outcome_draw_cta)
+            "Equal combat durability."
         )
     }
 
@@ -762,22 +776,75 @@ private fun OnlineOutcomeOverlay(
                     color = Color(0xFF94A3B8),
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    onClick = onPrimaryLobbyAction,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (result.aiStageCleared) Color(0xFF1A2918) else Color(0xFF102030),
+                    border = BorderStroke(
+                        1.5.dp,
+                        when {
+                            result.aiStageCleared -> Color(0xFF22C55E)
+                            isWaitingForPostMatchAd -> Color(0xFFFBBF24)
+                            else -> Color(0xFF00E5FF)
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("online_outcome_lobby_button")
+                        .testTag("online_wait_opponent_panel")
                 ) {
-                    Text(
-                        text = cta,
-                        color = Color(0xFF090D14),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                result.aiStageCleared -> stringResource(R.string.duel_stage_clear_title)
+                                isWaitingForPostMatchAd -> stringResource(R.string.duel_outcome_wait_after_ad)
+                                else -> stringResource(R.string.duel_outcome_wait_opponent)
+                            },
+                            fontSize = if (result.aiStageCleared) 13.sp else 11.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            color = when {
+                                result.aiStageCleared -> Color(0xFF22C55E)
+                                isWaitingForPostMatchAd -> Color(0xFFFBBF24)
+                                else -> Color(0xFF00E5FF)
+                            },
+                            textAlign = TextAlign.Center
+                        )
+                        if (result.aiStageCleared) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.duel_stage_clear_sub, result.aiStageNumber),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFFBBF24),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (!isWaitingForPostMatchAd) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${waitCountdownSec.coerceIn(1, 3)}",
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFFBBF24)
+                            )
+                            Text(
+                                text = if (result.aiStageCleared) {
+                                    stringResource(R.string.duel_stage_next_label, result.aiStageNumber + 1)
+                                } else {
+                                    stringResource(R.string.duel_outcome_wait_countdown, waitCountdownSec.coerceIn(1, 3))
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
                 OutlinedButton(
                     onClick = onMainMenu,
@@ -798,10 +865,9 @@ private fun OnlineOutcomeOverlay(
     }
 }
 
-private data class Quintuple<A, B, C, D, E>(
+private data class Quadruple<A, B, C, D>(
     val first: A,
     val second: B,
     val third: C,
-    val fourth: D,
-    val fifth: E
+    val fourth: D
 )

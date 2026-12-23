@@ -46,11 +46,11 @@ export class DuelEngineSim {
   static readonly OVERDRIVE_PLASMA_SPEED = 112.0;
   static readonly Z_HIT_TOLERANCE = 6.0;
   static readonly MIN_DUEL_LOCK_RANGE = 180.0;
-  static readonly ENDLESS_PROJECTILE_CULL_DIST = 600.0;
+  static readonly ENDLESS_PROJECTILE_CULL_DIST = 1200.0;
   static readonly FLARE_ACTIVE_DURATION_SEC = 1.0;
-  static readonly FLARE_INITIAL_INTERCEPT_RADIUS = 20.0;
-  static readonly FLARE_ACTIVE_AURA_RADIUS = 12.0;
-  static readonly FLARE_ROCKET_INTERCEPT_RADIUS = 10.0;
+  static readonly FLARE_INITIAL_INTERCEPT_RADIUS = 24.0;
+  static readonly FLARE_ACTIVE_AURA_RADIUS = 14.0;
+  static readonly FLARE_ROCKET_INTERCEPT_RADIUS = 12.0;
   static readonly OVERDRIVE_PASSIVE_CHARGE_PER_SEC = 3.5;
   static readonly MAX_PROJECTILES = 160;
 
@@ -391,18 +391,38 @@ export class DuelEngineSim {
       }
     }
 
-    // Physical collision floor for ALL matches (including Human-vs-Human).
+    // Symmetric fixed combat separation for PvP in endless airspace so both pilots stay
+    // clearly spaced at the configured distance without unfair one-sided pushing.
+    const useSymmetricSpacing = Boolean(this.config.enforceSymmetricSpacing) && !this.config.enforceAiStandoff && this.config.endlessArena;
+    const effectiveMinSep = useSymmetricSpacing
+      ? Math.max(DuelEngineSim.MIN_DUEL_SEPARATION, resolveAiMinSeparationDistance(this.config))
+      : DuelEngineSim.MIN_DUEL_SEPARATION;
+
+    if (useSymmetricSpacing && effectiveMinSep > DuelEngineSim.MIN_DUEL_SEPARATION) {
+      const yGap = p2.y - p1.y;
+      if (yGap < effectiveMinSep) {
+        const halfPushY = (effectiveMinSep - yGap) * 0.5;
+        p1.y -= halfPushY;
+        p2.y += halfPushY;
+        const avgVy = (p1.vy + p2.vy) * 0.5;
+        if (p1.vy > avgVy) p1.vy = avgVy;
+        if (p2.vy < avgVy) p2.vy = avgVy;
+      }
+      return;
+    }
+
+    // Physical collision floor for bounded/legacy matches.
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
     const distSq = dx * dx + dy * dy;
-    const minSepSq = DuelEngineSim.MIN_DUEL_SEPARATION * DuelEngineSim.MIN_DUEL_SEPARATION;
+    const minSepSq = effectiveMinSep * effectiveMinSep;
     if (distSq >= minSepSq) return;
 
     let pushX = 0;
-    let pushY = DuelEngineSim.MIN_DUEL_SEPARATION * 0.5;
+    let pushY = effectiveMinSep * 0.5;
     if (distSq >= 0.0004) {
       const dist = Math.sqrt(distSq);
-      const halfOverlap = (DuelEngineSim.MIN_DUEL_SEPARATION - dist) * 0.5;
+      const halfOverlap = (effectiveMinSep - dist) * 0.5;
       pushX = (dx / dist) * halfOverlap;
       pushY = (dy / dist) * halfOverlap;
     }
@@ -553,7 +573,7 @@ export class DuelEngineSim {
       vz: elevationVz,
       damage: pilot.mgDamage,
       splashRadius: 0,
-      life: 4.0,
+      life: 10.0,
       homingTurnRate: 0,
       maxSpeed: 0,
     });
@@ -571,7 +591,7 @@ export class DuelEngineSim {
       vz: elevationVz,
       damage: pilot.mgDamage,
       splashRadius: 0,
-      life: 4.0,
+      life: 10.0,
       homingTurnRate: 0,
       maxSpeed: 0,
     });

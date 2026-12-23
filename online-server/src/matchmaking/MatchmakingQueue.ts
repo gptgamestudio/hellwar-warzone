@@ -38,6 +38,13 @@ export interface MatchmakingConfig {
   defaultAiDifficulty?: DuelAiDifficulty;
 }
 
+const AI_CLASS_ROTATION: readonly PilotLoadout["helicopterClass"][] = [
+  "SCOUT",
+  "STEALTH",
+  "HEAVY_GUNSHIP",
+  "ULTIMATE_WAR",
+];
+
 const DEFAULT_AI_LOADOUT: PilotLoadout = {
   helicopterClass: "SCOUT",
   empire: "HUMAN",
@@ -58,6 +65,7 @@ const DEFAULT_AI_LOADOUT: PilotLoadout = {
 export class MatchmakingQueue {
   private readonly queue: QueueParticipant[] = [];
   private readonly queuedUids = new Set<string>();
+  private readonly aiClassRotationByUid = new Map<string, number>();
   private readonly defaultAiDifficulty: DuelAiDifficulty;
 
   constructor(private readonly config: MatchmakingConfig) {
@@ -168,6 +176,9 @@ export class MatchmakingQueue {
       const waitedMs = nowMs - entry.enqueuedAtMs;
       if (waitedMs >= this.config.aiFallbackTimeoutMs && this.config.aiFallbackTimeoutMs > 0) {
         this.queuedUids.delete(entry.uid);
+        const rotIdx = this.aiClassRotationByUid.get(entry.uid) ?? 0;
+        const nextAiClass = AI_CLASS_ROTATION[rotIdx % AI_CLASS_ROTATION.length];
+        this.aiClassRotationByUid.set(entry.uid, (rotIdx + 1) % AI_CLASS_ROTATION.length);
         pairings.push({
           matchId: `m-${randomUUID()}`,
           opponentType: "AI_FALLBACK",
@@ -177,6 +188,7 @@ export class MatchmakingQueue {
           aiDifficulty: this.defaultAiDifficulty,
           aiLoadout: {
             ...DEFAULT_AI_LOADOUT,
+            helicopterClass: nextAiClass,
             empire: entry.loadout.empire,
             balanceMode: entry.loadout.balanceMode,
           },

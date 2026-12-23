@@ -353,9 +353,9 @@ describe("Phase 2 — Heliwar Online WebSocket Server Foundation", () => {
       assert.equal(ma2.type, "MATCH_ASSIGNED");
       assert.equal(ma1.localSlot, "PLAYER_1");
       assert.equal(ma2.localSlot, "PLAYER_2");
-      // Strictly NO 72-unit AI standoff in Human-vs-Human matches!
+      // PvP keeps enforceAiStandoff=false (symmetric push) with the +50% fixed 108-unit spacing.
       assert.equal(ma1.enforceAiStandoff, false);
-      assert.equal(ma1.aiMinSeparationDistance, DUEL_REFERENCE_CONSTANTS.MIN_DUEL_SEPARATION);
+      assert.equal(ma1.aiMinSeparationDistance, DUEL_REFERENCE_CONSTANTS.DEFAULT_AI_MIN_SEPARATION_DISTANCE);
       assert.equal(ma2.enforceAiStandoff, false);
     } finally {
       await Promise.all([p1.close(), p2.close()]);
@@ -408,7 +408,7 @@ describe("Phase 2 — Heliwar Online WebSocket Server Foundation", () => {
     const room = rooms.createRoom(aiPairing, t0 + 25_000);
     assert.equal(room.isAiOpponent, true);
     assert.equal(room.enforceAiStandoff, true);
-    assert.equal(room.aiMinSeparationDistance, 72);
+    assert.equal(room.aiMinSeparationDistance, 108);
     assert.equal(room.participants[1].isAi, true);
     assert.equal(room.participants[1].uid, null);
   });

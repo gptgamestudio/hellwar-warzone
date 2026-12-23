@@ -161,6 +161,7 @@ data class DuelConfig(
     val aiMinSeparationDistance: Float = DEFAULT_AI_MIN_SEPARATION_DISTANCE,
     val endlessArena: Boolean = true,
     val enforceAiStandoff: Boolean = true,
+    val enforceSymmetricSpacing: Boolean = false,
     val matchDurationSec: Float = DEFAULT_MATCH_DURATION_SEC,
     val countdownSec: Float = DEFAULT_COUNTDOWN_SEC,
     val statBalanceMode: DuelStatBalanceMode = DuelStatBalanceMode.STANDARDIZED,
@@ -214,8 +215,8 @@ data class DuelConfig(
         const val DEFAULT_STARTING_DISTANCE = BASELINE_STARTING_DISTANCE * 10f
         /** Minimum protected standoff floor matching DuelEngine.MIN_DUEL_SEPARATION. */
         const val MIN_AI_SEPARATION_FLOOR = 14f
-        /** Default AI protected standoff distance keeping opponent clearly spaced ahead of the player. */
-        const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = 72f
+        /** Default fixed combat standoff distance (+50% from original 72f) keeping helicopters clearly spaced. */
+        const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = 108f
         const val DEFAULT_MATCH_DURATION_SEC = 180f
         const val DEFAULT_COUNTDOWN_SEC = 5f
     }

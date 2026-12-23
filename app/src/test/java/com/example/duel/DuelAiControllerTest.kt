@@ -547,7 +547,7 @@ class DuelAiControllerTest {
         val defaultCfg = DuelConfig()
         assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
         assertEquals(DuelConfig.DEFAULT_AI_MIN_SEPARATION_DISTANCE, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
-        assertEquals(72f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
+        assertEquals(108f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
 
         val customCfg = DuelConfig(aiMinSeparationDistance = 96f)
         assertEquals(96f, customCfg.resolveAiMinSeparationDistance(), 0.001f)

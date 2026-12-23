@@ -53,6 +53,15 @@
     <string name="duel_outcome_defeat">DEFEAT</string>
     <string name="duel_outcome_draw">DRAW</string>
     <string name="duel_outcome_rematch">REMATCH</string>
+    <string name="duel_outcome_wait_challenger">WAIT FOR NEW CHALLENGER</string>
+    <string name="duel_outcome_wait_opponent">WAIT FOR OPPONENT</string>
+    <string name="duel_outcome_wait_countdown">STARTING IN %1$d…</string>
+    <string name="duel_outcome_wait_after_ad">PREPARING NEXT CHALLENGER…</string>
+    <string name="duel_stage_badge">STAGE %1$d • AI %2$d/4</string>
+    <string name="duel_stage_clear_title">CONGRATULATIONS!</string>
+    <string name="duel_stage_clear_sub">ENEMY BASE DESTROYED • STAGE %1$d CLEARED</string>
+    <string name="duel_stage_next_label">NEXT STAGE %1$d</string>
+    <string name="duel_next_fighter_label">NEXT: %1$s</string>
     <string name="duel_outcome_setup">CHANGE SETUP</string>
     <string name="duel_outcome_menu">MAIN MENU</string>
     <string name="duel_hud_fire">FIRE</string>

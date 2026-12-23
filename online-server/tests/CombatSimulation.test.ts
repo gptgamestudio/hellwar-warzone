@@ -112,10 +112,10 @@ describe("Phase 3 — Authoritative 60 Hz Combat Simulation & Parity", () => {
     assert.equal(engineA.player2.headingAngle, Math.PI);
   });
 
-  // 2. Human-versus-human separation (14f physical floor ONLY, NO 72f AI standoff)
-  it("2. allows Human-vs-Human pilots inside 72 units while enforcing 14-unit physical floor", () => {
+  // 2. Human-versus-human symmetric +50% fixed combat spacing (108 units)
+  it("2. enforces symmetric 108-unit fixed combat spacing for Human-vs-Human pilots in endless airspace", () => {
     const engine = new DuelEngineSim(
-      { countdownSec: 0, endlessArena: true, enforceAiStandoff: false, startingDistance: 40 },
+      { countdownSec: 0, endlessArena: true, enforceAiStandoff: false, enforceSymmetricSpacing: true, startingDistance: 40 },
       { pilotId: "h1", callsign: "H1", heloClass: "SCOUT" },
       { pilotId: "h2", callsign: "H2", heloClass: "SCOUT" }
     );
@@ -126,9 +126,9 @@ describe("Phase 3 — Authoritative 60 Hz Combat Simulation & Parity", () => {
         { ...EMPTY_SIM_INPUT, moveY: -1 }
       );
     }
-    const dist = Math.hypot(engine.player2.x - engine.player1.x, engine.player2.y - engine.player1.y);
-    assert.ok(dist >= DuelEngineSim.MIN_DUEL_SEPARATION - 0.05, `Physical floor broken: dist=${dist}`);
-    assert.ok(dist < 72, `PvP must NOT enforce AI 72-unit standoff, got dist=${dist}`);
+    const yGap = engine.player2.y - engine.player1.y;
+    assert.ok(yGap >= 107.95, `PvP breached fixed 108-unit spacing: yGap=${yGap}`);
+    assert.ok(Math.abs(engine.player1.y + engine.player2.y) < 0.05, "Symmetric PvP push must keep center balanced");
   });
 
   // 3. AI-only 72-unit standoff
