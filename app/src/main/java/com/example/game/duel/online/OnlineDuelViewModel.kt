@@ -649,6 +649,8 @@ class OnlineDuelViewModel(
         when (msg) {
             is OnlineServerMessage.AuthSuccess -> {
                 reconnectJob?.cancel()
+                val wasReconnectAttempt = _uiState.value.isReconnectAttempt ||
+                    _uiState.value.phase == OnlineDuelState.RECONNECTING
                 _uiState.update {
                     it.copy(
                         authenticatedUid = msg.uid,
@@ -667,6 +669,16 @@ class OnlineDuelViewModel(
                     }
                 } else if (pendingQueueAfterAuth) {
                     sendQueueJoin()
+                } else if (wasReconnectAttempt) {
+                    _uiState.update {
+                        it.copy(
+                            phase = OnlineDuelState.ERROR,
+                            matchId = null,
+                            isReconnectAttempt = false,
+                            statusNotice = null,
+                            errorMessage = "Match ended while reconnecting. Return to lobby to queue again."
+                        )
+                    }
                 }
             }
 
@@ -701,6 +713,7 @@ class OnlineDuelViewModel(
                     it.copy(
                         phase = OnlineDuelState.MATCHED,
                         matchId = msg.matchId,
+                        matchResult = null,
                         opponent = msg.opponent,
                         isAiOpponent = msg.isAiOpponent,
                         waitingForNextChallenger = false,

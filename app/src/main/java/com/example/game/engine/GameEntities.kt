@@ -140,6 +140,7 @@ data class PlayerHelo(
     }
 
     fun takeDamage(amount: Float): Float {
+        if (!amount.isFinite() || amount <= 0f) return health
         var remaining = amount
 
         // 1. Absorb with Energy Shield
@@ -390,7 +391,7 @@ data class BossSubsystem(
     val offset: Vector3D
 ) {
     fun takeDamage(amount: Float): Boolean {
-        if (isDestroyed) return false
+        if (isDestroyed || !amount.isFinite() || amount <= 0f) return false
         health = kotlin.math.max(0f, health - amount)
         if (health <= 0f) {
             isDestroyed = true
@@ -506,7 +507,7 @@ data class BossCombatEntity(
     }
 
     fun takeDamage(amount: Float, isWeakPointHit: Boolean = false): Float {
-        if (isInvulnerable) return 0f
+        if (isInvulnerable || !amount.isFinite() || amount <= 0f) return 0f
         val effectiveDamage = if (isWeakPointHit && weakPoint?.isExposed == true) amount * weakPoint.damageMultiplier else amount
         var remaining = effectiveDamage
         if (shield > 0f) {

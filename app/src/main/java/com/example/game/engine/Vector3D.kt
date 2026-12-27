@@ -104,6 +104,44 @@ class Camera3D(
         targetZoom = DEFAULT_ZOOM
     }
 
+    fun addShake(amount: Float) {
+        if (!amount.isFinite() || amount <= 0f) return
+        val current = if (screenShake.isFinite()) screenShake.coerceIn(0f, MAX_SCREEN_SHAKE) else 0f
+        screenShake = maxOf(current, amount.coerceIn(0f, MAX_SCREEN_SHAKE))
+    }
+
+    /**
+     * Advances capped, damped harmonic camera shake independently so Duel and Online cameras
+     * share identical frame-rate-independent shake behavior with Endless mode.
+     */
+    fun updateShake(delta: Float) {
+        val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
+        if (!screenShake.isFinite()) screenShake = 0f
+        if (!shakePhase.isFinite()) shakePhase = 0f
+
+        if (screenShake > 0.02f) {
+            val cappedShake = screenShake.coerceIn(0f, MAX_SCREEN_SHAKE)
+            shakePhase = (shakePhase + safeDelta * 46.0f) % (kotlin.math.PI.toFloat() * 200f)
+            val normAmp = cappedShake * 0.5f
+            shakeOffsetX = (sin(shakePhase * 1.13f) * normAmp).coerceIn(-MAX_SHAKE_OFFSET_X, MAX_SHAKE_OFFSET_X)
+            shakeOffsetY = (cos(shakePhase * 1.47f) * normAmp * 0.6f).coerceIn(-MAX_SHAKE_OFFSET_Y, MAX_SHAKE_OFFSET_Y)
+            screenShake = cappedShake * kotlin.math.exp(-SHAKE_DECAY_RATE * safeDelta)
+            if (!screenShake.isFinite() || screenShake <= 0.02f) {
+                screenShake = 0f
+                shakeOffsetX = 0f
+                shakeOffsetY = 0f
+                shakePhase = 0f
+            }
+        } else {
+            screenShake = 0f
+            shakeOffsetX = 0f
+            shakeOffsetY = 0f
+            shakePhase = 0f
+        }
+    }
+
+    internal fun currentShakeOffsetForTest(): Pair<Float, Float> = shakeOffsetX to shakeOffsetY
+
     fun updateFollow(
         targetX: Float,
         targetY: Float,
@@ -177,25 +215,7 @@ class Camera3D(
         zoom = if (nextZoom.isFinite()) nextZoom else DEFAULT_ZOOM
 
         // Capped, damped harmonic camera shake avoids harsh white-noise jitter and preserves framing near edges
-        if (screenShake > 0.02f) {
-            val cappedShake = screenShake.coerceIn(0f, MAX_SCREEN_SHAKE)
-            shakePhase = (shakePhase + safeDelta * 46.0f) % (kotlin.math.PI.toFloat() * 200f)
-            val normAmp = cappedShake * 0.5f
-            shakeOffsetX = (sin(shakePhase * 1.13f) * normAmp).coerceIn(-MAX_SHAKE_OFFSET_X, MAX_SHAKE_OFFSET_X)
-            shakeOffsetY = (cos(shakePhase * 1.47f) * normAmp * 0.6f).coerceIn(-MAX_SHAKE_OFFSET_Y, MAX_SHAKE_OFFSET_Y)
-            screenShake = cappedShake * kotlin.math.exp(-SHAKE_DECAY_RATE * safeDelta)
-            if (!screenShake.isFinite() || screenShake <= 0.02f) {
-                screenShake = 0f
-                shakeOffsetX = 0f
-                shakeOffsetY = 0f
-                shakePhase = 0f
-            }
-        } else {
-            screenShake = 0f
-            shakeOffsetX = 0f
-            shakeOffsetY = 0f
-            shakePhase = 0f
-        }
+        updateShake(safeDelta)
     }
 
     /**

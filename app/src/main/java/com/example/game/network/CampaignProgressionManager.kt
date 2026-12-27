@@ -198,8 +198,23 @@ class CampaignProgressionManager(
     private fun currentSeq(map: MutableMap<String, AtomicLong>, key: String): Long =
         synchronized(this) { map[key]?.get() ?: 0L }
 
-    private fun snapshotCheckpoint(checkpoint: EndlessCheckpoint): EndlessCheckpoint =
+    private fun sanitizeFiniteDouble(value: Float, fallback: Double = 0.0): Double =
+        if (value.isFinite()) value.toDouble() else fallback
+
+    private fun sanitizeFiniteFloat(value: Double, fallback: Float = 0f): Float {
+        if (!value.isFinite()) return fallback
+        val f = value.toFloat()
+        return if (f.isFinite()) f else fallback
+    }
+
+    private fun sanitizeCheckpoint(checkpoint: EndlessCheckpoint): EndlessCheckpoint =
         checkpoint.copy(
+            playerX = if (checkpoint.playerX.isFinite()) checkpoint.playerX else 0f,
+            playerY = if (checkpoint.playerY.isFinite()) checkpoint.playerY else 0f,
+            overdriveCharge = if (checkpoint.overdriveCharge.isFinite()) checkpoint.overdriveCharge else 0f,
+            activeBossHealth = if (checkpoint.activeBossHealth.isFinite()) checkpoint.activeBossHealth.coerceAtLeast(0f) else 0f,
+            activeBossMaxHealth = if (checkpoint.activeBossMaxHealth.isFinite()) checkpoint.activeBossMaxHealth.coerceAtLeast(0f) else 0f,
+            waveCooldownRemainingSec = if (checkpoint.waveCooldownRemainingSec.isFinite()) checkpoint.waveCooldownRemainingSec.coerceAtLeast(0f) else 0f,
             settledWaves = checkpoint.settledWaves.toSet(),
             pendingClaimWaves = checkpoint.pendingClaimWaves.toMap()
         )
@@ -247,8 +262,8 @@ class CampaignProgressionManager(
             put("currentWave", checkpoint.currentWave)
             put("wavesCompleted", checkpoint.wavesCompleted)
             put("activeEmpire", checkpoint.activeEmpire.name)
-            put("playerX", checkpoint.playerX.toDouble())
-            put("playerY", checkpoint.playerY.toDouble())
+            put("playerX", sanitizeFiniteDouble(checkpoint.playerX))
+            put("playerY", sanitizeFiniteDouble(checkpoint.playerY))
             put("hearts", checkpoint.hearts)
             put("hitsRemainingInHeart", checkpoint.hitsRemainingInHeart)
             put("score", checkpoint.score)
@@ -256,7 +271,7 @@ class CampaignProgressionManager(
             put("confirmedCreditsEarned", checkpoint.confirmedCreditsEarned)
             put("waveEnemiesDefeated", checkpoint.waveEnemiesDefeated)
             put("waveTotalEnemies", checkpoint.waveTotalEnemies)
-            put("overdriveCharge", checkpoint.overdriveCharge.toDouble())
+            put("overdriveCharge", sanitizeFiniteDouble(checkpoint.overdriveCharge))
             put("endlessSessionId", checkpoint.endlessSessionId ?: "")
             put("settledWaves", JSONArray(checkpoint.settledWaves.toList()))
             put("pendingClaimWaves", pendingObj)
@@ -266,11 +281,11 @@ class CampaignProgressionManager(
             put("bossesDefeated", checkpoint.bossesDefeated)
             put("bossRotationIndex", checkpoint.bossRotationIndex)
             put("bossEncounterState", checkpoint.bossEncounterState)
-            put("activeBossHealth", checkpoint.activeBossHealth.toDouble())
-            put("activeBossMaxHealth", checkpoint.activeBossMaxHealth.toDouble())
+            put("activeBossHealth", sanitizeFiniteDouble(checkpoint.activeBossHealth).coerceAtLeast(0.0))
+            put("activeBossMaxHealth", sanitizeFiniteDouble(checkpoint.activeBossMaxHealth).coerceAtLeast(0.0))
             put("activeBossHitsRemaining", checkpoint.activeBossHitsRemaining)
             put("bossRewardClaimed", checkpoint.bossRewardClaimed)
-            put("waveCooldownRemainingSec", checkpoint.waveCooldownRemainingSec.toDouble())
+            put("waveCooldownRemainingSec", sanitizeFiniteDouble(checkpoint.waveCooldownRemainingSec).coerceAtLeast(0.0))
         }.toString()
     }
 
@@ -303,8 +318,8 @@ class CampaignProgressionManager(
                 currentWave = obj.optInt("currentWave", 1).coerceAtLeast(1),
                 wavesCompleted = obj.optInt("wavesCompleted", 0).coerceAtLeast(0),
                 activeEmpire = empire,
-                playerX = obj.optDouble("playerX", 0.0).toFloat(),
-                playerY = obj.optDouble("playerY", 0.0).toFloat(),
+                playerX = sanitizeFiniteFloat(obj.optDouble("playerX", 0.0)),
+                playerY = sanitizeFiniteFloat(obj.optDouble("playerY", 0.0)),
                 hearts = obj.optInt("hearts", 5).coerceIn(1, 5),
                 hitsRemainingInHeart = obj.optInt("hitsRemainingInHeart", 10).coerceIn(1, 10),
                 score = obj.optInt("score", 0).coerceAtLeast(0),
@@ -312,7 +327,7 @@ class CampaignProgressionManager(
                 confirmedCreditsEarned = obj.optInt("confirmedCreditsEarned", 0).coerceAtLeast(0),
                 waveEnemiesDefeated = obj.optInt("waveEnemiesDefeated", 0).coerceAtLeast(0),
                 waveTotalEnemies = obj.optInt("waveTotalEnemies", 4).coerceAtLeast(1),
-                overdriveCharge = obj.optDouble("overdriveCharge", 0.0).toFloat(),
+                overdriveCharge = sanitizeFiniteFloat(obj.optDouble("overdriveCharge", 0.0)),
                 endlessSessionId = obj.optString("endlessSessionId", "").takeIf { it.isNotBlank() },
                 settledWaves = settled,
                 pendingClaimWaves = pending,
@@ -322,13 +337,14 @@ class CampaignProgressionManager(
                 bossesDefeated = obj.optInt("bossesDefeated", 0).coerceAtLeast(0),
                 bossRotationIndex = obj.optInt("bossRotationIndex", 0).coerceAtLeast(0) % 4,
                 bossEncounterState = obj.optString("bossEncounterState", "NORMAL_WAVE").ifBlank { "NORMAL_WAVE" },
-                activeBossHealth = obj.optDouble("activeBossHealth", 0.0).toFloat().coerceAtLeast(0f),
-                activeBossMaxHealth = obj.optDouble("activeBossMaxHealth", 0.0).toFloat().coerceAtLeast(0f),
+                activeBossHealth = sanitizeFiniteFloat(obj.optDouble("activeBossHealth", 0.0)).coerceAtLeast(0f),
+                activeBossMaxHealth = sanitizeFiniteFloat(obj.optDouble("activeBossMaxHealth", 0.0)).coerceAtLeast(0f),
                 activeBossHitsRemaining = obj.optInt("activeBossHitsRemaining", 0).coerceAtLeast(0),
                 bossRewardClaimed = obj.optBoolean("bossRewardClaimed", false),
-                waveCooldownRemainingSec = obj.optDouble("waveCooldownRemainingSec", 0.0).toFloat().coerceAtLeast(0f)
+                waveCooldownRemainingSec = sanitizeFiniteFloat(obj.optDouble("waveCooldownRemainingSec", 0.0)).coerceAtLeast(0f)
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            SafeLog.w("CampaignProgression", "Failed to parse endless checkpoint (${SafeLog.safeThrowableSummary(t)})")
             null
         }
     }
@@ -642,23 +658,30 @@ class CampaignProgressionManager(
 
         val sp = prefs ?: return updated
         lazyIoExecutor.execute {
-            val writeEmp = currentSeq(empireProgressWriteSeq, empKey) == empSeq
-            val writeAgg = currentSeq(aggregateRecordWriteSeq, uid) == aggSeq
-            if (!writeEmp && !writeAgg) return@execute
-            recordWriteCount.incrementAndGet()
-            val editor = sp.edit()
-            if (writeEmp) {
-                editor.putString(empKey, serializeEmpireProgress(updatedEmp))
+            runCatching {
+                val writeEmp = currentSeq(empireProgressWriteSeq, empKey) == empSeq
+                val writeAgg = currentSeq(aggregateRecordWriteSeq, uid) == aggSeq
+                if (!writeEmp && !writeAgg) return@runCatching
+                recordWriteCount.incrementAndGet()
+                val editor = sp.edit()
+                if (writeEmp) {
+                    editor.putString(empKey, serializeEmpireProgress(updatedEmp))
+                }
+                if (writeAgg) {
+                    editor
+                        .putInt("${KEY_ENDLESS_HIGHEST_WAVE}_$uid", updated.highestWave)
+                        .putInt("${KEY_ENDLESS_BEST_SCORE}_$uid", updated.bestSurvivalScore)
+                        .putInt("${KEY_ENDLESS_TOTAL_WAVES}_$uid", updated.totalWavesCompleted)
+                        .putInt("${KEY_ENDLESS_TOTAL_REGULAR_KILLS}_$uid", updated.totalRegularKills)
+                        .putInt("${KEY_ENDLESS_TOTAL_BOSSES_DEFEATED}_$uid", updated.totalBossesDefeated)
+                }
+                editor.apply()
+            }.onFailure { t ->
+                SafeLog.w(
+                    "CampaignProgression",
+                    "Async empire record save failed (${SafeLog.safeThrowableSummary(t)})"
+                )
             }
-            if (writeAgg) {
-                editor
-                    .putInt("${KEY_ENDLESS_HIGHEST_WAVE}_$uid", updated.highestWave)
-                    .putInt("${KEY_ENDLESS_BEST_SCORE}_$uid", updated.bestSurvivalScore)
-                    .putInt("${KEY_ENDLESS_TOTAL_WAVES}_$uid", updated.totalWavesCompleted)
-                    .putInt("${KEY_ENDLESS_TOTAL_REGULAR_KILLS}_$uid", updated.totalRegularKills)
-                    .putInt("${KEY_ENDLESS_TOTAL_BOSSES_DEFEATED}_$uid", updated.totalBossesDefeated)
-            }
-            editor.apply()
         }
         return updated
     }
@@ -727,7 +750,7 @@ class CampaignProgressionManager(
     @Synchronized
     fun saveEndlessCheckpoint(uid: String, checkpoint: EndlessCheckpoint) {
         ensureLegacyEndlessMigrated(uid)
-        val snapshot = snapshotCheckpoint(checkpoint)
+        val snapshot = sanitizeCheckpoint(checkpoint)
         val existing = loadEndlessCheckpointForExactEmpire(uid, snapshot.activeEmpire)
         val existingLastEmp = loadLastEndlessEmpireInternal(uid)
         if (existing != null && existingLastEmp == snapshot.activeEmpire && hasSameCheckpointState(existing, snapshot)) {
@@ -763,7 +786,7 @@ class CampaignProgressionManager(
      * @return true if the checkpoint state changed and a write was performed/scheduled.
      */
     fun saveEndlessCheckpointAsync(uid: String, checkpoint: EndlessCheckpoint): Boolean {
-        val snapshot = snapshotCheckpoint(checkpoint)
+        val snapshot = sanitizeCheckpoint(checkpoint)
         val empKey = endlessCheckpointKey(uid, snapshot.activeEmpire)
         val cpSeq: Long
         val lastSeq: Long
@@ -791,18 +814,25 @@ class CampaignProgressionManager(
 
         val sp = prefs ?: return true
         lazyIoExecutor.execute {
-            val writeCp = currentSeq(checkpointWriteSeq, empKey) == cpSeq
-            val writeLast = currentSeq(lastEmpireWriteSeq, uid) == lastSeq
-            if (!writeCp && !writeLast) return@execute
-            checkpointWriteCount.incrementAndGet()
-            val editor = sp.edit()
-            if (writeCp) {
-                editor.putString(empKey, serializeEndlessCheckpoint(snapshot))
+            runCatching {
+                val writeCp = currentSeq(checkpointWriteSeq, empKey) == cpSeq
+                val writeLast = currentSeq(lastEmpireWriteSeq, uid) == lastSeq
+                if (!writeCp && !writeLast) return@runCatching
+                checkpointWriteCount.incrementAndGet()
+                val editor = sp.edit()
+                if (writeCp) {
+                    editor.putString(empKey, serializeEndlessCheckpoint(snapshot))
+                }
+                if (writeLast) {
+                    editor.putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", snapshot.activeEmpire.name)
+                }
+                editor.apply()
+            }.onFailure { t ->
+                SafeLog.w(
+                    "CampaignProgression",
+                    "Async endless checkpoint save failed (${SafeLog.safeThrowableSummary(t)})"
+                )
             }
-            if (writeLast) {
-                editor.putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", snapshot.activeEmpire.name)
-            }
-            editor.apply()
         }
         return true
     }
@@ -971,26 +1001,33 @@ class CampaignProgressionManager(
 
         val sp = prefs ?: return
         lazyIoExecutor.execute {
-            val editor = sp.edit()
-            if (empKey != null) {
-                if (currentSeq(checkpointWriteSeq, empKey) == cpSeq) {
-                    editor.remove(empKey)
-                }
-                if (clearLast && lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
-                    editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
-                }
-            } else {
-                editor.remove("${KEY_ENDLESS_CHECKPOINT_JSON}_$uid")
-                if (lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
-                    editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
-                }
-                allCpSeqs?.forEach { (k, seq) ->
-                    if (currentSeq(checkpointWriteSeq, k) == seq) {
-                        editor.remove(k)
+            runCatching {
+                val editor = sp.edit()
+                if (empKey != null) {
+                    if (currentSeq(checkpointWriteSeq, empKey) == cpSeq) {
+                        editor.remove(empKey)
+                    }
+                    if (clearLast && lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
+                        editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
+                    }
+                } else {
+                    editor.remove("${KEY_ENDLESS_CHECKPOINT_JSON}_$uid")
+                    if (lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
+                        editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
+                    }
+                    allCpSeqs?.forEach { (k, seq) ->
+                        if (currentSeq(checkpointWriteSeq, k) == seq) {
+                            editor.remove(k)
+                        }
                     }
                 }
+                editor.apply()
+            }.onFailure { t ->
+                SafeLog.w(
+                    "CampaignProgression",
+                    "Async endless checkpoint clear failed (${SafeLog.safeThrowableSummary(t)})"
+                )
             }
-            editor.apply()
         }
     }
 

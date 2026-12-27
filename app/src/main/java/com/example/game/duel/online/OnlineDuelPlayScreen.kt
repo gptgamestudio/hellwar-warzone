@@ -79,6 +79,7 @@ import com.example.game.duel.ui.DuelCameraFraming
 import com.example.game.duel.ui.DuelHudOverlay
 import com.example.game.engine.Camera3D
 import com.example.game.engine.EnemySpriteAtlas
+import com.example.game.engine.FramePerfMonitor
 import com.example.game.engine.Renderer3D
 import com.example.game.model.HelicopterClass
 import com.example.game.model.HelicopterSkin
@@ -163,7 +164,18 @@ fun OnlineDuelPlayScreen(
     var cameraZoom by remember(camera) { mutableFloatStateOf(camera.zoom) }
     val spriteAtlas = remember(context) { EnemySpriteAtlas.fromResources(context.resources) }
     val renderer = remember(spriteAtlas) { Renderer3D(spriteAtlas) }
+    val perfMonitor = remember(uiState.matchId, uiState.selectedEmpire) {
+        FramePerfMonitor("ONLINE_PVP_${uiState.selectedEmpire.name}")
+    }
+    val effectsController = remember(uiState.matchId) { OnlineVisualEffectsController() }
+    val latestScreenShakeEnabled by androidx.compose.runtime.rememberUpdatedState(tacticalSettings.screenShakeEnabled)
     val inputLatch = remember(uiState.matchId) { DuelManualFireInputLatch() }
+
+    DisposableEffect(effectsController) {
+        onDispose {
+            effectsController.reset()
+        }
+    }
 
     var isMenuOpen by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
@@ -231,6 +243,12 @@ fun OnlineDuelPlayScreen(
         previousOnlinePhase = uiState.phase
     }
 
+    LaunchedEffect(uiState.phase) {
+        if (uiState.phase == OnlineDuelState.FINISHED || uiState.phase == OnlineDuelState.ERROR) {
+            isMenuOpen = false
+        }
+    }
+
     // Winner / Loser AdMob Split + Unified 3-2-1 WAIT FOR OPPONENT countdown:
     // - WINNER / DRAW: NEVER triggers an interstitial ad; immediately shows 3-2-1 countdown, then waits for next challenger.
     // - LOSER: Sees Defeat result, gets a single interstitial attempt when available/consented;
@@ -239,7 +257,7 @@ fun OnlineDuelPlayScreen(
     var isOnlineAdDone by remember(matchResult?.matchId) { mutableStateOf(false) }
     var onlineWaitCountdownSec by remember(matchResult?.matchId) { mutableIntStateOf(3) }
 
-    LaunchedEffect(matchResult?.matchId, matchResult?.shouldShowLoserAd) {
+    LaunchedEffect(matchResult?.matchId) {
         val mr = matchResult ?: return@LaunchedEffect
         if (mr.verdict == OnlineOutcomeVerdict.LOSS && mr.shouldShowLoserAd) {
             kotlinx.coroutines.delay(900L)
@@ -255,7 +273,18 @@ fun OnlineDuelPlayScreen(
         }
     }
 
-    LaunchedEffect(matchResult?.matchId, isOnlineAdDone, isExiting, isFullScreenAdShowing) {
+    // Safety fallback: if a post-match ad callback is ever lost while no fullscreen ad is visible,
+    // unblock the outcome countdown so the losing player can never stay stuck waiting.
+    LaunchedEffect(matchResult?.matchId, isOnlineAdDone, isFullScreenAdShowing) {
+        if (matchResult != null && !isOnlineAdDone && !isFullScreenAdShowing) {
+            kotlinx.coroutines.delay(5_000L)
+            if (!isFullScreenAdShowing) {
+                isOnlineAdDone = true
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.phase, matchResult?.matchId, isOnlineAdDone, isExiting, isFullScreenAdShowing) {
         val mr = matchResult ?: return@LaunchedEffect
         if (uiState.phase == OnlineDuelState.FINISHED && isOnlineAdDone && !isExiting && !isFullScreenAdShowing) {
             for (sec in 3 downTo 1) {
@@ -366,7 +395,16 @@ fun OnlineDuelPlayScreen(
 
                 // Interpolate positions visually between authoritative server snapshots
                 if (serverSnap != null) {
+                    val updateStartNanos = System.nanoTime()
                     val (interpP1, interpP2) = viewModel.visualInterpolator.stepVisual(deltaSec)
+                    effectsController.step(deltaSec)
+                    effectsController.onAuthoritativeSnapshot(
+                        snap = serverSnap,
+                        localSlot = currentState.localSlot,
+                        camera = camera,
+                        screenShakeEnabled = latestScreenShakeEnabled,
+                        isReconnecting = currentState.phase == OnlineDuelState.RECONNECTING
+                    )
                     val worldSnap = OnlineSnapshotMapper.toDuelStateSnapshot(
                         snap = serverSnap,
                         p1Callsign = p1Callsign,
@@ -409,6 +447,7 @@ fun OnlineDuelPlayScreen(
                             p1HeadingAngle = localPilot.headingAngle
                         )
                     }
+                    perfMonitor.recordUpdateNanos(System.nanoTime() - updateStartNanos)
 
                     if (!isFullScreenAdShowing && !isExiting) {
                         val hudSnap = OnlineSnapshotMapper.toLocalPerspectiveHudSnapshot(worldSnap, currentState.localSlot)
@@ -459,9 +498,16 @@ fun OnlineDuelPlayScreen(
                     @Suppress("UNUSED_VARIABLE")
                     val tick = frameTick
                     if (size.width > size.height && size.width > 0f && size.height > 0f) {
+                        val renderStartNanos = System.nanoTime()
+                        val localParticles = effectsController.activeParticles
+                        val drawSnapshot = if (localParticles.isEmpty()) {
+                            worldSnap
+                        } else {
+                            worldSnap.copy(particles = localParticles)
+                        }
                         renderer.renderDuel(
                             scope = this,
-                            snapshot = worldSnap,
+                            snapshot = drawSnapshot,
                             camera = camera,
                             empire = uiState.selectedEmpire,
                             config = renderConfig,
@@ -469,6 +515,7 @@ fun OnlineDuelPlayScreen(
                             width = size.width,
                             height = size.height
                         )
+                        perfMonitor.recordRenderNanos(System.nanoTime() - renderStartNanos)
                     }
                 }
             }
@@ -567,7 +614,7 @@ fun OnlineDuelPlayScreen(
             }
 
             // Online Audio / Leave Menu (Server simulation NEVER pauses)
-            if (isMenuOpen && uiState.phase != OnlineDuelState.FINISHED) {
+            if (isMenuOpen && uiState.phase != OnlineDuelState.FINISHED && uiState.phase != OnlineDuelState.ERROR) {
                 OnlineMatchMenuOverlay(
                     musicEnabled = tacticalSettings.isMusicActive,
                     onToggleMusic = { settingsManager.setMusicEnabled(it) },
@@ -593,6 +640,70 @@ fun OnlineDuelPlayScreen(
                     result = uiState.matchResult!!,
                     waitCountdownSec = onlineWaitCountdownSec,
                     isWaitingForPostMatchAd = !isOnlineAdDone,
+                    onMainMenu = {
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            viewModel.leaveActiveMatchAndDisconnect()
+                            onReturnToMainMenu()
+                        }
+                    }
+                )
+            } else if (uiState.phase == OnlineDuelState.FINISHED) {
+                val snapshotOutcome = uiState.latestSnapshot?.outcome
+                val fallbackTitle = when {
+                    snapshotOutcome?.isDraw == true -> stringResource(R.string.duel_outcome_draw)
+                    snapshotOutcome?.winnerSlot != null && snapshotOutcome.winnerSlot == uiState.localSlot ->
+                        stringResource(R.string.duel_outcome_victory)
+                    snapshotOutcome?.winnerSlot != null && uiState.localSlot != null ->
+                        stringResource(R.string.duel_outcome_defeat)
+                    else -> "MATCH ENDED"
+                }
+                val fallbackAccent = when (fallbackTitle) {
+                    stringResource(R.string.duel_outcome_victory) -> Color(0xFF22C55E)
+                    stringResource(R.string.duel_outcome_defeat) -> Color(0xFFEF4444)
+                    else -> Color(0xFFFBBF24)
+                }
+                OnlineRecoveryOverlay(
+                    title = fallbackTitle,
+                    message = "Match finished. If the final result does not appear automatically, return to the lobby.",
+                    accent = fallbackAccent,
+                    overlayTestTag = "online_finished_recovery_overlay",
+                    lobbyButtonTestTag = "online_finished_recovery_lobby_button",
+                    menuButtonTestTag = "online_finished_recovery_menu_button",
+                    onReturnToLobby = {
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            viewModel.leaveActiveMatchAndDisconnect()
+                            onReturnToLobby()
+                        }
+                    },
+                    onMainMenu = {
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            viewModel.leaveActiveMatchAndDisconnect()
+                            onReturnToMainMenu()
+                        }
+                    }
+                )
+            } else if (uiState.phase == OnlineDuelState.ERROR) {
+                OnlineRecoveryOverlay(
+                    title = "CONNECTION ENDED",
+                    message = uiState.errorMessage ?: "Connection to the match server was lost.",
+                    accent = Color(0xFFF59E0B),
+                    overlayTestTag = "online_error_recovery_overlay",
+                    lobbyButtonTestTag = "online_error_recovery_lobby_button",
+                    menuButtonTestTag = "online_error_recovery_menu_button",
+                    onReturnToLobby = {
+                        if (!isExiting) {
+                            isExiting = true
+                            inputLatch.clearAll()
+                            viewModel.leaveActiveMatchAndDisconnect()
+                            onReturnToLobby()
+                        }
+                    },
                     onMainMenu = {
                         if (!isExiting) {
                             isExiting = true
@@ -869,6 +980,90 @@ private fun OnlineOutcomeOverlay(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("online_outcome_menu_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.online_outcome_menu),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineRecoveryOverlay(
+    title: String,
+    message: String,
+    accent: Color,
+    overlayTestTag: String,
+    lobbyButtonTestTag: String,
+    menuButtonTestTag: String,
+    onReturnToLobby: () -> Unit,
+    onMainMenu: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xCC050A12))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .testTag(overlayTestTag)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xF50E1621),
+            border = BorderStroke(2.dp, accent),
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth(0.88f)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(22.dp)
+            ) {
+                Icon(Icons.Default.Warning, contentDescription = title, tint = accent, modifier = Modifier.size(36.dp))
+                Text(
+                    text = title,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace,
+                    color = accent,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = message,
+                    fontSize = 12.sp,
+                    color = Color(0xFFCBD5E1),
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onReturnToLobby,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF), contentColor = Color(0xFF051018)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(lobbyButtonTestTag)
+                ) {
+                    Text(
+                        text = "RETURN TO LOBBY",
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                OutlinedButton(
+                    onClick = onMainMenu,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(menuButtonTestTag)
                 ) {
                     Text(
                         text = stringResource(R.string.online_outcome_menu),

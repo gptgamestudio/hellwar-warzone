@@ -2283,11 +2283,44 @@ class Renderer3D(
         scope.drawLine(coreColor, Offset(cx, cy - tracerLen * 0.28f), Offset(cx, cy + tracerLen * 0.28f), (thickness * 0.48f).coerceAtLeast(1.4f), StrokeCap.Round)
     }
 
+    internal data class SafeParticleDrawParams(
+        val alpha: Float,
+        val radius: Float
+    )
+
+    internal object ParticleRenderMath {
+        fun computeDrawParams(
+            life: Float,
+            maxLife: Float,
+            baseRadius: Float,
+            projectedScale: Float
+        ): SafeParticleDrawParams? {
+            if (!life.isFinite() || !maxLife.isFinite() || !baseRadius.isFinite() || !projectedScale.isFinite()) {
+                return null
+            }
+            if (maxLife <= 0f || life <= 0f || baseRadius <= 0f || projectedScale <= 0f) {
+                return null
+            }
+            val lifePct = (life / maxLife).coerceIn(0f, 1f)
+            if (lifePct <= 0f) return null
+            val rawRadius = baseRadius * (projectedScale / 20f) * (0.4f + lifePct * 0.6f)
+            if (!rawRadius.isFinite()) return null
+            return SafeParticleDrawParams(
+                alpha = lifePct,
+                radius = rawRadius.coerceAtLeast(1f)
+            )
+        }
+    }
+
     private fun drawParticle(scope: DrawScope, camera: Camera3D, particle: VisualParticle, width: Float, height: Float) {
         val proj = camera.project(particle.pos, width, height) ?: return
-        val lifePct = (particle.life / particle.maxLife).coerceIn(0f, 1f)
-        val radius = particle.radius * (proj.scale / 20f) * (0.4f + lifePct * 0.6f)
-        scope.drawCircle(particle.color.copy(alpha = lifePct), radius.coerceAtLeast(1f), proj.screenPos)
+        val params = ParticleRenderMath.computeDrawParams(
+            life = particle.life,
+            maxLife = particle.maxLife,
+            baseRadius = particle.radius,
+            projectedScale = proj.scale
+        ) ?: return
+        scope.drawCircle(particle.color.copy(alpha = params.alpha), params.radius, proj.screenPos)
     }
 
     private fun drawTargetLockReticle(scope: DrawScope, camera: Camera3D, engine: GameEngine, width: Float, height: Float) {
@@ -2932,9 +2965,13 @@ class Renderer3D(
         height: Float
     ) {
         val proj = camera.project(particle.pos, width, height) ?: return
-        val lifePct = (particle.life / particle.maxLife.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-        val radius = particle.radius * (proj.scale / 20f) * (0.4f + lifePct * 0.6f)
-        scope.drawCircle(particle.color.copy(alpha = lifePct), radius.coerceAtLeast(1f), proj.screenPos)
+        val params = ParticleRenderMath.computeDrawParams(
+            life = particle.life,
+            maxLife = particle.maxLife,
+            baseRadius = particle.radius,
+            projectedScale = proj.scale
+        ) ?: return
+        scope.drawCircle(particle.color.copy(alpha = params.alpha), params.radius, proj.screenPos)
     }
 
     private fun drawDuelTargetLockReticle(

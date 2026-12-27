@@ -716,32 +716,37 @@ data class DuelPilotState(
 
     fun effectiveDurabilityRatio(): Float {
         val maxPool = maxHealth + maxArmor + maxShield
-        if (maxPool <= 0f) return 0f
-        return ((health + armor + shield) / maxPool).coerceIn(0f, 1f)
+        if (!maxPool.isFinite() || maxPool <= 0f) return 0f
+        val currentPool = health + armor + shield
+        if (!currentPool.isFinite()) return 0f
+        return (currentPool / maxPool).coerceIn(0f, 1f)
     }
 
     fun applySequentialDamage(incomingDamage: Float): DamageBreakdown {
-        val clampedIncoming = incomingDamage.coerceAtLeast(0f)
-        if (!isAlive || clampedIncoming <= 0f) {
+        if (!isAlive || !incomingDamage.isFinite() || incomingDamage <= 0f) {
             return DamageBreakdown(
-                incomingDamage = clampedIncoming,
+                incomingDamage = if (incomingDamage.isFinite()) incomingDamage.coerceAtLeast(0f) else 0f,
                 shieldAbsorbed = 0f,
                 armorAbsorbed = 0f,
                 healthDamage = 0f,
                 defeated = !isAlive
             )
         }
+        val clampedIncoming = incomingDamage
+        val safeShield = if (shield.isFinite()) shield.coerceAtLeast(0f) else 0f
+        val safeArmor = if (armor.isFinite()) armor.coerceAtLeast(0f) else 0f
+        val safeHealth = if (health.isFinite()) health.coerceAtLeast(0f) else 0f
 
-        val shieldAbsorbed = min(shield.coerceAtLeast(0f), clampedIncoming)
-        shield = (shield - shieldAbsorbed).coerceAtLeast(0f)
+        val shieldAbsorbed = min(safeShield, clampedIncoming)
+        shield = (safeShield - shieldAbsorbed).coerceAtLeast(0f)
         val afterShield = (clampedIncoming - shieldAbsorbed).coerceAtLeast(0f)
 
-        val armorAbsorbed = min(armor.coerceAtLeast(0f), afterShield)
-        armor = (armor - armorAbsorbed).coerceAtLeast(0f)
+        val armorAbsorbed = min(safeArmor, afterShield)
+        armor = (safeArmor - armorAbsorbed).coerceAtLeast(0f)
         val afterArmor = (afterShield - armorAbsorbed).coerceAtLeast(0f)
 
-        val healthDamage = min(health.coerceAtLeast(0f), afterArmor)
-        health = (health - healthDamage).coerceAtLeast(0f)
+        val healthDamage = min(safeHealth, afterArmor)
+        health = (safeHealth - healthDamage).coerceAtLeast(0f)
         hitFlashTimer = 0.16f
         shieldRegenDelayTimer = SHIELD_REGEN_DELAY_SEC
 

@@ -4122,7 +4122,7 @@ class GameEngine(
      * mitigation before penetrating into the 5-Heart x 10-Hit survival system.
      */
     fun applyPlayerIncomingDamage(rawDamage: Float, hitWeight: Int = 1) {
-        if (isGameOver || player.invulnerableTimer > 0f) return
+        if (isGameOver || player.invulnerableTimer > 0f || !rawDamage.isFinite() || rawDamage <= 0f) return
         var remaining = rawDamage.coerceAtLeast(1f)
 
         if (player.shield > 0f) {

@@ -174,6 +174,8 @@ internal object DuelCameraFraming {
         camera.x = if (nextX.isFinite()) nextX.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else targetX
         camera.y = if (nextY.isFinite()) nextY.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else targetY
         camera.z = if (nextZ.isFinite()) nextZ else Camera3D.DEFAULT_FOLLOW_Z
+
+        camera.updateShake(safeDelta)
     }
 }
 
@@ -339,6 +341,8 @@ fun DuelPlayScreen(
     val spriteAtlas = remember(context) { EnemySpriteAtlas.fromResources(context.resources) }
     val renderer = remember(spriteAtlas) { Renderer3D(spriteAtlas) }
     val perfMonitor = remember(selectedArena) { FramePerfMonitor("DUEL_AI_${selectedArena.name}") }
+    val shakeTracker = remember(engine) { DuelCameraShakeTracker() }
+    val latestScreenShakeEnabled by androidx.compose.runtime.rememberUpdatedState(tacticalSettings.screenShakeEnabled)
     val snapshot by engine.state.collectAsState()
 
     var isPaused by remember { mutableStateOf(false) }
@@ -373,7 +377,9 @@ fun DuelPlayScreen(
         isPaused = false
         inputLatch.clearAll()
         aiController.reset()
+        shakeTracker.reset()
         audioCoordinator.reset(audioSystem)
+        camera.resetFollowState()
         camera.resetZoom()
         cameraZoom = camera.zoom
         rematchSeed++
@@ -392,6 +398,9 @@ fun DuelPlayScreen(
                 isStageClearedVictory = true
                 isStageClearFlyThrough = true
                 stageClearBasePos = Vector3D(engine.player2.pos.x, engine.player2.pos.y + 42f, 4f)
+                if (latestScreenShakeEnabled) {
+                    camera.addShake(0.45f)
+                }
                 val startTimeMs = System.currentTimeMillis()
                 while (stageClearProgress < 1f && !isExiting) {
                     val elapsed = (System.currentTimeMillis() - startTimeMs) / 2_100f
@@ -585,6 +594,11 @@ fun DuelPlayScreen(
                     val preStepCount = engine.fixedStepCount
                     val updateStartNanos = System.nanoTime()
                     engine.update(deltaSec = delta, p1Input = p1Input, p2Input = p2Input)
+                    shakeTracker.onDuelSnapshot(
+                        snapshot = engine.state.value,
+                        camera = camera,
+                        screenShakeEnabled = latestScreenShakeEnabled
+                    )
                     perfMonitor.recordUpdateNanos(System.nanoTime() - updateStartNanos)
                     inputLatch.markSimulationStepped(engine.fixedStepCount > preStepCount)
 
