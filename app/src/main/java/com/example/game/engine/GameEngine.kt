@@ -309,6 +309,8 @@ class GameEngine(
         const val MAX_ENEMY_POOL = 32
         const val MAX_HAZARDS = 16
         const val MAX_STRUCTURES = 140
+        private const val ENVIRONMENT_CHUNK_SIZE = 30f
+        private const val MAX_CHUNKS_PER_CALL = 24
         private const val HUD_SYNC_INTERVAL = 0.04f
 
         const val ENDLESS_BOSS_CYCLE_KILLS = 100
@@ -316,6 +318,14 @@ class GameEngine(
         const val ENDLESS_WAVES_PER_CYCLE = 14
         const val WAVE_COOLDOWN_DURATION_SEC = 4.0f
         const val AUTO_SCROLL_SPEED = 6.8f
+        const val PLAYER_ACCEL_RATE_X = 18.5f
+        const val PLAYER_ACCEL_RATE_Y_FWD = 18.5f
+        const val PLAYER_ACCEL_RATE_Y_BACK = 19.5f
+        const val PLAYER_REVERSE_ACCEL_RATE = 28.0f
+        const val PLAYER_DECEL_RATE = 20.5f
+        const val PLAYER_STOP_EPSILON = 0.15f
+        const val PLAYER_ROLL_SMOOTH_RATE = 15.0f
+        const val PLAYER_PITCH_SMOOTH_RATE = 13.0f
         const val WAVE_1_ENEMY_COUNT = 5
         const val WAVE_1_COOLDOWN_SEC = WAVE_COOLDOWN_DURATION_SEC
         const val WAVE_2_ENEMY_COUNT = 10
@@ -698,9 +708,11 @@ class GameEngine(
         creditedWaveNumbers.clear()
         creditedWaveNumbers.addAll(checkpoint.settledWaves)
 
+        val safeCheckpointX = if (checkpoint.playerX.isFinite()) checkpoint.playerX else 0f
+        val safeCheckpointY = if (checkpoint.playerY.isFinite()) checkpoint.playerY else minY
         player.pos = Vector3D(
-            checkpoint.playerX.coerceIn(minX, maxX),
-            checkpoint.playerY.coerceAtLeast(minY),
+            safeCheckpointX.coerceIn(minX, maxX),
+            safeCheckpointY.coerceAtLeast(minY),
             9.5f
         )
         player.velocity = Vector3D(0f, 0f, 0f)
@@ -737,11 +749,9 @@ class GameEngine(
         activeBoss = null
         bossSpawned = false
 
-        furthestGeneratedY = (player.pos.y - 30f).coerceAtLeast(-20f)
-        while (furthestGeneratedY < player.pos.y + 120f) {
-            generateEnvironmentChunk(furthestGeneratedY)
-            furthestGeneratedY += 30f
-        }
+        val safeBaseY = if (player.pos.y.isFinite()) player.pos.y else 0f
+        furthestGeneratedY = (safeBaseY - ENVIRONMENT_CHUNK_SIZE).coerceAtLeast(-20f)
+        populateEnvironmentChunksAhead(safeBaseY + 120f)
 
         val parsedBossState = runCatching {
             BossEncounterState.valueOf(checkpoint.bossEncounterState)
@@ -991,8 +1001,9 @@ class GameEngine(
      * - Frame-rate independent delta-time trapezoidal integration across mobile refresh rates.
      */
     private fun updatePlayerMovement(delta: Float) {
-        var inputX = joystickInputX.coerceIn(-1f, 1f)
-        var inputY = joystickInputY.coerceIn(-1f, 1f)
+        val safeDelta = if (delta.isFinite()) delta.coerceIn(0.0001f, 0.16f) else 0.016f
+        var inputX = if (joystickInputX.isFinite()) joystickInputX.coerceIn(-1f, 1f) else 0f
+        var inputY = if (joystickInputY.isFinite()) joystickInputY.coerceIn(-1f, 1f) else 0f
 
         if (isLeftPressed) inputX -= 1f
         if (isRightPressed) inputX += 1f
@@ -1013,7 +1024,11 @@ class GameEngine(
             dirY = 0f
         }
 
-        val effectiveMaxSpeed = player.flightSpeed
+        if (!player.velocity.x.isFinite()) player.velocity.x = 0f
+        if (!player.velocity.y.isFinite()) player.velocity.y = 0f
+        if (!player.velocity.z.isFinite()) player.velocity.z = 0f
+
+        val effectiveMaxSpeed = if (player.flightSpeed.isFinite() && player.flightSpeed > 0f) player.flightSpeed else 32f
         val targetVelX = dirX * effectiveMaxSpeed
         val targetVelY = if (dirY > 0f) {
             dirY * effectiveMaxSpeed
@@ -1028,30 +1043,30 @@ class GameEngine(
 
         val reversingX = dirX * prevVelX < -0.1f
         val reversingY = dirY * prevVelY < -0.1f
-        val accelRateX = if (reversingX) 22.0f else 13.0f
-        val accelAlphaX = 1f - kotlin.math.exp(-accelRateX * delta)
-        val decelAlpha = 1f - kotlin.math.exp(-15.5f * delta)
+        val accelRateX = if (reversingX) PLAYER_REVERSE_ACCEL_RATE else PLAYER_ACCEL_RATE_X
+        val accelAlphaX = 1f - kotlin.math.exp(-accelRateX * safeDelta)
+        val decelAlpha = 1f - kotlin.math.exp(-PLAYER_DECEL_RATE * safeDelta)
 
         if (dirX != 0f) {
             player.velocity.x += (targetVelX - player.velocity.x) * accelAlphaX
         } else {
             player.velocity.x *= (1f - decelAlpha)
-            if (kotlin.math.abs(player.velocity.x) < 0.12f) {
+            if (kotlin.math.abs(player.velocity.x) < PLAYER_STOP_EPSILON) {
                 player.velocity.x = 0f
             }
         }
 
         if (dirY != 0f) {
             val accelRateY = when {
-                reversingY -> 22.0f
-                dirY < 0f -> 14.5f
-                else -> 13.0f
+                reversingY -> PLAYER_REVERSE_ACCEL_RATE
+                dirY < 0f -> PLAYER_ACCEL_RATE_Y_BACK
+                else -> PLAYER_ACCEL_RATE_Y_FWD
             }
-            val accelAlphaY = 1f - kotlin.math.exp(-accelRateY * delta)
+            val accelAlphaY = 1f - kotlin.math.exp(-accelRateY * safeDelta)
             player.velocity.y += (targetVelY - player.velocity.y) * accelAlphaY
         } else {
             player.velocity.y *= (1f - decelAlpha)
-            if (kotlin.math.abs(player.velocity.y) < 0.12f) {
+            if (kotlin.math.abs(player.velocity.y) < PLAYER_STOP_EPSILON) {
                 player.velocity.y = 0f
             }
         }
@@ -1059,15 +1074,22 @@ class GameEngine(
         // Frame-rate consistent integration + continuous delta-time automatic forward scrolling
         val stepVelX = if (reversingX) player.velocity.x else (prevVelX + player.velocity.x) * 0.5f
         val stepVelY = if (reversingY) player.velocity.y else (prevVelY + player.velocity.y) * 0.5f
-        player.pos.x += stepVelX * delta
-        player.pos.y += stepVelY * delta
+        player.pos.x += stepVelX * safeDelta
+        player.pos.y += stepVelY * safeDelta
 
-        val autoScrollStep = AUTO_SCROLL_SPEED * delta
+        val autoScrollStep = AUTO_SCROLL_SPEED * safeDelta
         player.pos.y += autoScrollStep
 
-        // Open-world boundary clamping (unbounded +Y in Endless Battle)
-        player.pos.x = player.pos.x.coerceIn(minX, maxX)
-        player.pos.y = player.pos.y.coerceAtLeast(minY)
+        // Open-world boundary clamping (clear wall-push velocity so leaving edges feels crisp)
+        val clampedX = player.pos.x.coerceIn(minX, maxX)
+        if (clampedX != player.pos.x) {
+            player.pos.x = clampedX
+            player.velocity.x = 0f
+        }
+        if (player.pos.y < minY) {
+            player.pos.y = minY
+            if (player.velocity.y < 0f) player.velocity.y = 0f
+        }
 
         // Bounded dynamic flight altitude kept aligned with or slightly below enemy aircraft and Big Boss
         val hoverBob = if (inputLen <= 0.001f) sin(gameTime * 2.0f) * 0.10f else 0f
@@ -1075,17 +1097,17 @@ class GameEngine(
             .coerceIn(7.8f, 11.2f)
         val zDiff = targetZ - player.pos.z
         val desiredVelZ = (zDiff * 3.2f).coerceIn(-5.5f, 5.5f)
-        val velZSmooth = 1f - kotlin.math.exp(-7.0f * delta)
+        val velZSmooth = 1f - kotlin.math.exp(-7.0f * safeDelta)
         player.velocity.z += (desiredVelZ - player.velocity.z) * velZSmooth
-        player.pos.z = (player.pos.z + player.velocity.z * delta).coerceIn(7.5f, 11.4f)
+        player.pos.z = (player.pos.z + player.velocity.z * safeDelta).coerceIn(7.5f, 11.4f)
 
         // Banking roll on strafe (left input banks left wing down -> positive rollAngle)
         val targetRoll = -dirX * maxBankAngleRad
-        player.rollAngle += (targetRoll - player.rollAngle) * (1f - kotlin.math.exp(-12.0f * delta))
+        player.rollAngle += (targetRoll - player.rollAngle) * (1f - kotlin.math.exp(-PLAYER_ROLL_SMOOTH_RATE * safeDelta))
 
         // Pitch tilt on forward/backward flight
         val targetPitch = dirY * maxPitchAngleRad
-        player.pitchAngle += (targetPitch - player.pitchAngle) * (1f - kotlin.math.exp(-10.0f * delta))
+        player.pitchAngle += (targetPitch - player.pitchAngle) * (1f - kotlin.math.exp(-PLAYER_PITCH_SMOOTH_RATE * safeDelta))
     }
 
     private fun updateWeapons(delta: Float) {
@@ -4083,11 +4105,9 @@ class GameEngine(
         structures.clear()
         activeBoss = null
         bossSpawned = false
-        furthestGeneratedY = (player.pos.y - 20f).coerceAtLeast(-20f)
-        while (furthestGeneratedY < player.pos.y + 120f) {
-            generateEnvironmentChunk(furthestGeneratedY)
-            furthestGeneratedY += 30f
-        }
+        val safeBaseY = if (player.pos.y.isFinite()) player.pos.y else 0f
+        furthestGeneratedY = (safeBaseY - 20f).coerceAtLeast(-20f)
+        populateEnvironmentChunksAhead(safeBaseY + 120f)
         threatAlert = ThreatAlert(
             "WAVE $waveNumberForBanner // ENTERING ${newEmpire.title} THEATER!",
             newEmpire.primaryColor,
@@ -4319,20 +4339,39 @@ class GameEngine(
         transitionEndlessEmpire(newEmpire, currentWave)
     }
 
-    private fun generateInitialEnvironment() {
-        furthestGeneratedY = -20f
-        while (furthestGeneratedY < 120f) {
-            generateEnvironmentChunk(furthestGeneratedY)
-            furthestGeneratedY += 30f
+    private fun populateEnvironmentChunksAhead(
+        targetMaxY: Float,
+        maxChunks: Int = MAX_CHUNKS_PER_CALL
+    ) {
+        if (!targetMaxY.isFinite() || maxChunks <= 0) return
+        val maxSpan = maxChunks * ENVIRONMENT_CHUNK_SIZE
+        if (!furthestGeneratedY.isFinite() || targetMaxY - furthestGeneratedY > maxSpan) {
+            furthestGeneratedY = targetMaxY - maxSpan
+        }
+        var chunksGenerated = 0
+        while (furthestGeneratedY < targetMaxY && chunksGenerated < maxChunks) {
+            val prevY = furthestGeneratedY
+            generateEnvironmentChunk(prevY)
+            val nextY = prevY + ENVIRONMENT_CHUNK_SIZE
+            if (!nextY.isFinite() || nextY <= prevY) {
+                // Guard against IEEE-754 float precision stall at very large world Y values
+                furthestGeneratedY = targetMaxY
+                break
+            }
+            furthestGeneratedY = nextY
+            chunksGenerated++
         }
     }
 
+    private fun generateInitialEnvironment() {
+        furthestGeneratedY = -20f
+        populateEnvironmentChunksAhead(120f)
+    }
+
     private fun updateEnvironment(delta: Float) {
-        // Stream open-world terrain chunks as player explores
-        while (furthestGeneratedY < player.pos.y + 110f) {
-            generateEnvironmentChunk(furthestGeneratedY)
-            furthestGeneratedY += 30f
-        }
+        // Stream open-world terrain chunks as player explores (bounded & finite-safe)
+        val safePlayerY = if (player.pos.y.isFinite()) player.pos.y else 0f
+        populateEnvironmentChunksAhead(safePlayerY + 110f)
 
         val hIt = hazards.iterator()
         while (hIt.hasNext()) {

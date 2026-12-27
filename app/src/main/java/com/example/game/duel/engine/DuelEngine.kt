@@ -261,6 +261,11 @@ class DuelEngine(
             dirY = 0f
         }
 
+        val safeDt = if (dt.isFinite()) dt.coerceIn(0.0001f, 0.1f) else FIXED_DT
+        if (!pilot.velocity.x.isFinite()) pilot.velocity.x = 0f
+        if (!pilot.velocity.y.isFinite()) pilot.velocity.y = 0f
+        if (!pilot.velocity.z.isFinite()) pilot.velocity.z = 0f
+
         val tuning = config.movementTuning.forClass(pilot.heloClass)
         val speed = pilot.flightSpeed * tuning.speedMultiplier
         val targetVelX = dirX * speed
@@ -271,28 +276,28 @@ class DuelEngine(
         val reversingX = dirX * prevVelX < -0.1f
         val reversingY = dirY * prevVelY < -0.1f
 
-        val decelAlpha = 1f - exp(-tuning.decelRate * dt)
+        val decelAlpha = 1f - exp(-tuning.decelRate * safeDt)
 
         if (dirX != 0f) {
-            val accelAlphaX = 1f - exp(-(if (reversingX) tuning.reverseAccelRate else tuning.normalAccelRate) * dt)
+            val accelAlphaX = 1f - exp(-(if (reversingX) tuning.reverseAccelRate else tuning.normalAccelRate) * safeDt)
             pilot.velocity.x += (targetVelX - pilot.velocity.x) * accelAlphaX
         } else {
             pilot.velocity.x *= (1f - decelAlpha)
-            if (abs(pilot.velocity.x) < 0.12f) pilot.velocity.x = 0f
+            if (abs(pilot.velocity.x) < 0.15f) pilot.velocity.x = 0f
         }
 
         if (dirY != 0f) {
-            val accelAlphaY = 1f - exp(-(if (reversingY) tuning.reverseAccelRate else tuning.normalAccelRate) * dt)
+            val accelAlphaY = 1f - exp(-(if (reversingY) tuning.reverseAccelRate else tuning.normalAccelRate) * safeDt)
             pilot.velocity.y += (targetVelY - pilot.velocity.y) * accelAlphaY
         } else {
             pilot.velocity.y *= (1f - decelAlpha)
-            if (abs(pilot.velocity.y) < 0.12f) pilot.velocity.y = 0f
+            if (abs(pilot.velocity.y) < 0.15f) pilot.velocity.y = 0f
         }
 
         val stepVelX = if (reversingX) pilot.velocity.x else (prevVelX + pilot.velocity.x) * 0.5f
         val stepVelY = if (reversingY) pilot.velocity.y else (prevVelY + pilot.velocity.y) * 0.5f
-        pilot.pos.x += stepVelX * dt
-        pilot.pos.y += stepVelY * dt
+        pilot.pos.x += stepVelX * safeDt
+        pilot.pos.y += stepVelY * safeDt
 
         // Endless top/bottom/left/right airspace when endlessArena=true; hard clamp only in bounded mode
         if (!config.endlessArena) {

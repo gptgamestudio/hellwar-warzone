@@ -47,6 +47,7 @@ import com.example.game.duel.model.DuelStatBalanceMode
 import com.example.game.duel.model.PilotSlot
 import com.example.game.engine.Camera3D
 import com.example.game.engine.EnemySpriteAtlas
+import com.example.game.engine.FramePerfMonitor
 import com.example.game.engine.Renderer3D
 import com.example.game.engine.Vector3D
 import com.example.game.model.EmpireType
@@ -61,6 +62,9 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 internal object DuelCameraFraming {
+    private const val LEAD_SMOOTH_RATE = 7.5f
+    private const val BLEND_SMOOTH_RATE = 6.5f
+
     fun computeCameraTarget(
         p1Pos: Vector3D,
         @Suppress("UNUSED_PARAMETER") p2Pos: Vector3D,
@@ -68,21 +72,32 @@ internal object DuelCameraFraming {
         p1Vel: Vector3D = Vector3D(0f, 0f, 0f),
         p1HeadingAngle: Float = 0f
     ): Vector3D {
+        val safePosX = if (p1Pos.x.isFinite()) p1Pos.x.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else 0f
+        val safePosY = if (p1Pos.y.isFinite()) p1Pos.y.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else 0f
+        val safePosZ = if (p1Pos.z.isFinite()) p1Pos.z.coerceIn(0f, 100f) else 9.5f
+        val rawVelX = if (p1Vel.x.isFinite()) p1Vel.x.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val rawVelY = if (p1Vel.y.isFinite()) p1Vel.y.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val rawVelZ = if (p1Vel.z.isFinite()) p1Vel.z.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val safeVelX = if (kotlin.math.abs(rawVelX) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelX
+        val safeVelY = if (kotlin.math.abs(rawVelY) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelY
+        val safeVelZ = if (kotlin.math.abs(rawVelZ) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelZ
+        val safeHeading = if (p1HeadingAngle.isFinite()) p1HeadingAngle else 0f
+
         // Camera orientation stays fixed upright while smoothly tracking player position, velocity, and heading.
-        val fwdX = sin(p1HeadingAngle)
-        val fwdY = cos(p1HeadingAngle)
+        val fwdX = sin(safeHeading)
+        val fwdY = cos(safeHeading)
         val southFacingBlend = ((-fwdY) * 0.5f + 0.5f).coerceIn(0f, 1f)
 
-        val leadX = (p1Vel.x * 0.14f + fwdX * 4.5f).coerceIn(-10f, 10f)
+        val leadX = (safeVelX * 0.14f + fwdX * 4.5f).coerceIn(-10f, 10f)
         val baseFollowY = Camera3D.DEFAULT_FOLLOW_Y - southFacingBlend * 18.0f
-        val leadY = (p1Vel.y * 0.09f).coerceIn(-6.5f, 4.5f)
-        val speedXY = hypot(p1Vel.x, p1Vel.y)
+        val leadY = (safeVelY * 0.09f).coerceIn(-6.5f, 4.5f)
+        val speedXY = hypot(safeVelX, safeVelY)
         val speedZoomZ = (speedXY * 0.032f).coerceIn(0f, 2.2f)
-        val leadZ = (p1Vel.z * 0.14f).coerceIn(-0.8f, 0.9f)
+        val leadZ = (safeVelZ * 0.14f).coerceIn(-0.8f, 0.9f)
 
-        val targetX = p1Pos.x + leadX
-        val targetY = p1Pos.y + baseFollowY + leadY
-        val targetZ = (p1Pos.z + Camera3D.FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ + southFacingBlend * 3.0f)
+        val targetX = (safePosX + leadX).coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        val targetY = (safePosY + baseFollowY + leadY).coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        val targetZ = (safePosZ + Camera3D.FOLLOW_HEIGHT_OFFSET + leadZ + speedZoomZ + southFacingBlend * 3.0f)
             .coerceIn(36.0f, 53.0f)
         return Vector3D(targetX, targetY, targetZ)
     }
@@ -90,26 +105,75 @@ internal object DuelCameraFraming {
     fun updateCamera(
         camera: Camera3D,
         p1Pos: Vector3D,
-        p2Pos: Vector3D,
+        @Suppress("UNUSED_PARAMETER") p2Pos: Vector3D,
         deltaSec: Float,
-        config: DuelConfig = DuelConfig(),
+        @Suppress("UNUSED_PARAMETER") config: DuelConfig = DuelConfig(),
         p1Vel: Vector3D = Vector3D(0f, 0f, 0f),
         p1HeadingAngle: Float = 0f
     ) {
-        val safeDelta = deltaSec.coerceIn(0.001f, 0.1f)
-        val target = computeCameraTarget(
-            p1Pos = p1Pos,
-            p2Pos = p2Pos,
-            config = config,
-            p1Vel = p1Vel,
-            p1HeadingAngle = p1HeadingAngle
-        )
+        val safeDelta = if (deltaSec.isFinite()) deltaSec.coerceIn(0.001f, 0.1f) else 0.016f
+
+        if (!camera.x.isFinite()) camera.x = 0f
+        if (!camera.y.isFinite()) camera.y = Camera3D.DEFAULT_FOLLOW_Y
+        if (!camera.z.isFinite()) camera.z = Camera3D.DEFAULT_FOLLOW_Z
+        if (!camera.smoothedLeadX.isFinite()) camera.smoothedLeadX = 0f
+        if (!camera.smoothedLeadY.isFinite()) camera.smoothedLeadY = 0f
+        if (!camera.smoothedLeadZ.isFinite()) camera.smoothedLeadZ = 0f
+        if (!camera.smoothedSouthBlend.isFinite()) camera.smoothedSouthBlend = 0f
+
+        val safePosX = if (p1Pos.x.isFinite()) {
+            p1Pos.x.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        } else {
+            camera.x.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        }
+        val safePosY = if (p1Pos.y.isFinite()) {
+            p1Pos.y.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        } else {
+            (camera.y - Camera3D.DEFAULT_FOLLOW_Y).coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        }
+        val safePosZ = if (p1Pos.z.isFinite()) p1Pos.z.coerceIn(0f, 100f) else 9.5f
+
+        val rawVelX = if (p1Vel.x.isFinite()) p1Vel.x.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val rawVelY = if (p1Vel.y.isFinite()) p1Vel.y.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val rawVelZ = if (p1Vel.z.isFinite()) p1Vel.z.coerceIn(-Camera3D.MAX_SAFE_VELOCITY, Camera3D.MAX_SAFE_VELOCITY) else 0f
+        val safeVelX = if (kotlin.math.abs(rawVelX) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelX
+        val safeVelY = if (kotlin.math.abs(rawVelY) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelY
+        val safeVelZ = if (kotlin.math.abs(rawVelZ) < Camera3D.VELOCITY_DEADZONE) 0f else rawVelZ
+        val safeHeading = if (p1HeadingAngle.isFinite()) p1HeadingAngle else 0f
+
+        // Smooth velocity look-ahead & heading blend prevent jitter on rapid reversals and turns (zero per-frame allocation)
+        val fwdX = sin(safeHeading)
+        val fwdY = cos(safeHeading)
+        val desiredSouthBlend = ((-fwdY) * 0.5f + 0.5f).coerceIn(0f, 1f)
+        val desiredLeadX = (safeVelX * 0.14f + fwdX * 4.5f).coerceIn(-10f, 10f)
+        val desiredLeadY = (safeVelY * 0.09f).coerceIn(-6.5f, 4.5f)
+        val desiredLeadZ = (safeVelZ * 0.14f).coerceIn(-0.8f, 0.9f)
+
+        val leadAlpha = 1f - exp(-LEAD_SMOOTH_RATE * safeDelta)
+        val blendAlpha = 1f - exp(-BLEND_SMOOTH_RATE * safeDelta)
+        camera.smoothedLeadX += (desiredLeadX - camera.smoothedLeadX) * leadAlpha
+        camera.smoothedLeadY += (desiredLeadY - camera.smoothedLeadY) * leadAlpha
+        camera.smoothedLeadZ += (desiredLeadZ - camera.smoothedLeadZ) * leadAlpha
+        camera.smoothedSouthBlend += (desiredSouthBlend - camera.smoothedSouthBlend) * blendAlpha
+
+        val speedXY = hypot(safeVelX, safeVelY)
+        val speedZoomZ = (speedXY * 0.032f).coerceIn(0f, 2.2f)
+        val baseFollowY = Camera3D.DEFAULT_FOLLOW_Y - camera.smoothedSouthBlend * 18.0f
+
+        val targetX = (safePosX + camera.smoothedLeadX).coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        val targetY = (safePosY + baseFollowY + camera.smoothedLeadY).coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD)
+        val targetZ = (safePosZ + Camera3D.FOLLOW_HEIGHT_OFFSET + camera.smoothedLeadZ + speedZoomZ + camera.smoothedSouthBlend * 3.0f)
+            .coerceIn(36.0f, 53.0f)
+
         val smoothX = 1f - exp(-13.5f * safeDelta)
         val smoothY = 1f - exp(-14.5f * safeDelta)
         val smoothZ = 1f - exp(-7.5f * safeDelta)
-        camera.x += (target.x - camera.x) * smoothX
-        camera.y += (target.y - camera.y) * smoothY
-        camera.z = (camera.z + (target.z - camera.z) * smoothZ).coerceIn(34.0f, 54.0f)
+        val nextX = camera.x + (targetX - camera.x) * smoothX
+        val nextY = camera.y + (targetY - camera.y) * smoothY
+        val nextZ = (camera.z + (targetZ - camera.z) * smoothZ).coerceIn(34.0f, 54.0f)
+        camera.x = if (nextX.isFinite()) nextX.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else targetX
+        camera.y = if (nextY.isFinite()) nextY.coerceIn(-Camera3D.MAX_WORLD_COORD, Camera3D.MAX_WORLD_COORD) else targetY
+        camera.z = if (nextZ.isFinite()) nextZ else Camera3D.DEFAULT_FOLLOW_Z
     }
 }
 
@@ -274,6 +338,7 @@ fun DuelPlayScreen(
 
     val spriteAtlas = remember(context) { EnemySpriteAtlas.fromResources(context.resources) }
     val renderer = remember(spriteAtlas) { Renderer3D(spriteAtlas) }
+    val perfMonitor = remember(selectedArena) { FramePerfMonitor("DUEL_AI_${selectedArena.name}") }
     val snapshot by engine.state.collectAsState()
 
     var isPaused by remember { mutableStateOf(false) }
@@ -456,6 +521,7 @@ fun DuelPlayScreen(
                     audioSystem.abandonAudioFocus()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    activity?.let { AdMobManager.onHostActivityResumed(it) }
                     if (!isExiting) {
                         activity?.let { act ->
                             if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
@@ -517,7 +583,9 @@ fun DuelPlayScreen(
                     )
 
                     val preStepCount = engine.fixedStepCount
+                    val updateStartNanos = System.nanoTime()
                     engine.update(deltaSec = delta, p1Input = p1Input, p2Input = p2Input)
+                    perfMonitor.recordUpdateNanos(System.nanoTime() - updateStartNanos)
                     inputLatch.markSimulationStepped(engine.fixedStepCount > preStepCount)
 
                     DuelCameraFraming.updateCamera(
@@ -559,6 +627,7 @@ fun DuelPlayScreen(
                     @Suppress("UNUSED_VARIABLE")
                     val tick = frameTick
                     if (size.width > size.height && size.width > 0f && size.height > 0f) {
+                        val renderStartNanos = System.nanoTime()
                         renderer.renderDuel(
                             scope = this,
                             snapshot = snapshot,
@@ -572,6 +641,7 @@ fun DuelPlayScreen(
                                 Renderer3D.StageClearBaseVisual(it, stageClearProgress)
                             }
                         )
+                        perfMonitor.recordRenderNanos(System.nanoTime() - renderStartNanos)
                     }
                 }
 

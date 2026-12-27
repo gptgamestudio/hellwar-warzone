@@ -16,14 +16,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.example.game.ui.MobileJoystickMath
+import com.example.game.ui.MobileVirtualJoystick
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -174,7 +182,7 @@ fun DuelHudOverlay(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compactVertical = maxHeight < 380.dp
-        val joystickSize = if (compactVertical) 78.dp else 94.dp
+        val joystickSize = MobileJoystickMath.computeSize(maxWidth, maxHeight)
         val primaryBtnSize = if (compactVertical) 52.dp else 60.dp
         val tacticalBtnSize = if (compactVertical) 48.dp else 54.dp
 
@@ -305,8 +313,12 @@ fun DuelHudOverlay(
             modifier = Modifier.align(Alignment.Center)
         )
 
-        // ZOOM OUT / ZOOM IN BUTTONS (matching Endless layout)
+        // ZOOM OUT / ZOOM IN BUTTONS (matching Endless layout while keeping right ZOOM IN clear of weapon cluster)
         val zoomBottomClearance = joystickSize + if (compactVertical) 12.dp else 18.dp
+        val rightZoomBottomClearance = if (compactVertical) 122.dp else 144.dp
+        val lowerLeftSafeInsets = Modifier
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
         DuelZoomButton(
             label = stringResource(R.string.hud_zoom_out),
             contentDesc = stringResource(R.string.hud_zoom_out_desc),
@@ -319,6 +331,7 @@ fun DuelHudOverlay(
             },
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .then(lowerLeftSafeInsets)
                 .padding(start = 14.dp, bottom = zoomBottomClearance)
                 .testTag("duel_zoom_out_button")
         )
@@ -335,17 +348,18 @@ fun DuelHudOverlay(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = zoomBottomClearance + if (compactVertical) 44.dp else 52.dp)
+                .padding(end = 14.dp, bottom = rightZoomBottomClearance)
                 .testTag("duel_zoom_in_button")
         )
 
-        // LOWER-LEFT: 360-Degree Circular Virtual Joystick (Locked during countdown)
+        // LOWER-LEFT: Large Responsive 360-Degree Circular Virtual Joystick (Locked during countdown)
         DuelVirtualJoystick(
             sizeDp = joystickSize,
             isEnabled = controlsEnabled,
             onVectorChange = onJoystickInput,
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .then(lowerLeftSafeInsets)
                 .padding(start = 14.dp, bottom = if (compactVertical) 8.dp else 14.dp)
         )
 
@@ -775,137 +789,13 @@ private fun DuelVirtualJoystick(
     onVectorChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var knobOffsetPx by remember { mutableStateOf(Offset.Zero) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    val currentEnabled by androidx.compose.runtime.rememberUpdatedState(isEnabled)
-    val currentOnVectorChange by androidx.compose.runtime.rememberUpdatedState(onVectorChange)
-
-    DisposableEffect(Unit) {
-        onDispose {
-            knobOffsetPx = Offset.Zero
-            isDragging = false
-            currentOnVectorChange(0f, 0f)
-        }
-    }
-
-    LaunchedEffect(isEnabled) {
-        if (!isEnabled) {
-            knobOffsetPx = Offset.Zero
-            isDragging = false
-            currentOnVectorChange(0f, 0f)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .size(sizeDp)
-            .onSizeChanged { containerSize = it }
-            .semantics { contentDescription = "Duel flight navigation joystick" }
-            .testTag("duel_virtual_joystick")
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val activePointerId = down.id
-
-                    fun updateVector(pointerPos: Offset) {
-                        if (!currentEnabled) {
-                            knobOffsetPx = Offset.Zero
-                            isDragging = false
-                            currentOnVectorChange(0f, 0f)
-                            return
-                        }
-                        isDragging = true
-                        val widthPx = (if (size.width > 0) size.width else containerSize.width).toFloat().coerceAtLeast(1f)
-                        val heightPx = (if (size.height > 0) size.height else containerSize.height).toFloat().coerceAtLeast(1f)
-                        val center = Offset(widthPx / 2f, heightPx / 2f)
-                        val maxRadius = (minOf(widthPx, heightPx) * 0.28f).coerceAtLeast(1f)
-
-                        val dx = pointerPos.x - center.x
-                        val dy = pointerPos.y - center.y
-                        val dist = sqrt(dx * dx + dy * dy)
-                        val clampedDist = dist.coerceAtMost(maxRadius)
-                        val scale = if (dist > 0.001f) clampedDist / dist else 0f
-
-                        val clampedX = dx * scale
-                        val clampedY = dy * scale
-                        knobOffsetPx = Offset(clampedX, clampedY)
-
-                        val normX = (clampedX / maxRadius).coerceIn(-1f, 1f)
-                        val normY = (-clampedY / maxRadius).coerceIn(-1f, 1f)
-                        currentOnVectorChange(normX, normY)
-                    }
-
-                    updateVector(down.position)
-                    down.consume()
-
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == activePointerId }
-                            if (change == null || !change.pressed) break
-                            updateVector(change.position)
-                            change.consume()
-                        }
-                    } finally {
-                        knobOffsetPx = Offset.Zero
-                        isDragging = false
-                        currentOnVectorChange(0f, 0f)
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerRadius = minOf(size.width, size.height) / 2f - 3f
-            val innerRingRadius = outerRadius * 0.68f
-            val knobRadius = outerRadius * 0.34f
-
-            drawCircle(
-                color = if (isEnabled) Color(0x780A1522) else Color(0x440A1522),
-                radius = outerRadius,
-                center = center
-            )
-            drawCircle(
-                color = when {
-                    !isEnabled -> CyberCyan.copy(alpha = 0.25f)
-                    isDragging -> CyberCyan
-                    else -> CyberCyan.copy(alpha = 0.62f)
-                },
-                radius = outerRadius,
-                center = center,
-                style = Stroke(width = if (isDragging) 3f else 2f)
-            )
-            drawCircle(
-                color = CyberCyan.copy(alpha = if (isEnabled) 0.24f else 0.10f),
-                radius = innerRingRadius,
-                center = center,
-                style = Stroke(width = 1.2f)
-            )
-            val knobCenter = Offset(center.x + knobOffsetPx.x, center.y + knobOffsetPx.y)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF7CE8FF),
-                        if (isDragging) Color(0xFF00B8D4) else Color(0xFF0284C7),
-                        Color(0xCC0C4A6E)
-                    ),
-                    center = knobCenter,
-                    radius = knobRadius
-                ),
-                radius = knobRadius,
-                center = knobCenter
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = if (isEnabled) 0.7f else 0.28f),
-                radius = knobRadius,
-                center = knobCenter,
-                style = Stroke(width = 2f)
-            )
-        }
-    }
+    MobileVirtualJoystick(
+        sizeDp = sizeDp,
+        isEnabled = isEnabled,
+        contentDescriptionText = "Duel flight navigation joystick",
+        onVectorChange = onVectorChange,
+        modifier = modifier.testTag("duel_virtual_joystick")
+    )
 }
 
 @Composable

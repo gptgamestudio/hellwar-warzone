@@ -12,15 +12,21 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -136,7 +142,7 @@ fun HudOverlay(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val compactVertical = maxHeight < 380.dp
-        val joystickSize = if (compactVertical) 78.dp else 96.dp
+        val joystickSize = MobileJoystickMath.computeSize(maxWidth, maxHeight)
         val weaponButtonSize = if (compactVertical) 54.dp else 62.dp
 
         // UPPER-LEFT COMPACT HUD: Compact Hearts + Health Counter + Score + Endless Battle Counters
@@ -205,7 +211,12 @@ fun HudOverlay(
 
         // PERMANENT LEFT-SIDE ZOOM OUT & RIGHT-SIDE ZOOM IN BUTTONS (fixed HUD controls)
         val controlsEnabled = !showPauseDialog && !hudState.isGameOver
-        val zoomBottomClearance = joystickSize + if (compactVertical) 14.dp else 22.dp
+        val lowerLeftSafeInsets = Modifier
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
+        val joystickBottomPad = if (compactVertical) 8.dp else 14.dp
+        val zoomOutStartOffset = 16.dp + joystickSize + 10.dp
+        val rightZoomBottomClearance = weaponButtonSize + if (compactVertical) 20.dp else 26.dp
         TacticalZoomControlButton(
             label = stringResource(com.example.R.string.hud_zoom_out),
             contentDesc = stringResource(com.example.R.string.hud_zoom_out_desc),
@@ -218,7 +229,8 @@ fun HudOverlay(
             },
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = zoomBottomClearance)
+                .then(lowerLeftSafeInsets)
+                .padding(start = zoomOutStartOffset, bottom = joystickBottomPad)
                 .testTag("zoom_out_button")
         )
 
@@ -234,17 +246,18 @@ fun HudOverlay(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = zoomBottomClearance)
+                .padding(end = 16.dp, bottom = rightZoomBottomClearance)
                 .testTag("zoom_in_button")
         )
 
-        // LOWER-LEFT: Single Compact Circular 360-Degree Virtual Joystick
+        // LOWER-LEFT: Large Responsive Circular 360-Degree Virtual Joystick
         VirtualCircularJoystick(
             engine = engine,
             sizeDp = joystickSize,
             isEnabled = controlsEnabled,
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .then(lowerLeftSafeInsets)
                 .padding(start = 16.dp, bottom = if (compactVertical) 8.dp else 14.dp)
         )
 
@@ -784,154 +797,23 @@ private fun TopCenterBossHud(
 }
 
 /**
- * Compact Lower-Left Circular 360-Degree Virtual Joystick
+ * Large Lower-Left Circular 360-Degree Virtual Joystick (delegates to shared MobileVirtualJoystick).
  */
 @Composable
 private fun VirtualCircularJoystick(
     engine: GameEngine,
-    sizeDp: Dp = 104.dp,
+    sizeDp: Dp = MobileJoystickMath.DEFAULT_LARGE_JOYSTICK_DP.dp,
     isEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var knobOffsetPx by remember { mutableStateOf(Offset.Zero) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    DisposableEffect(engine) {
-        onDispose {
-            knobOffsetPx = Offset.Zero
-            isDragging = false
-            engine.clearMovementInputs()
-        }
-    }
-
-    LaunchedEffect(isEnabled) {
-        if (!isEnabled) {
-            knobOffsetPx = Offset.Zero
-            isDragging = false
-            engine.setJoystickInput(0f, 0f)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .size(sizeDp)
-            .onSizeChanged { containerSize = it }
-            .semantics { contentDescription = "Flight navigation joystick" }
-            .testTag("virtual_joystick")
-            .pointerInput(engine, isEnabled) {
-                if (!isEnabled) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val activePointerId = down.id
-                    isDragging = true
-
-                    fun updateVector(pointerPos: Offset) {
-                        val widthPx = containerSize.width.toFloat().coerceAtLeast(1f)
-                        val heightPx = containerSize.height.toFloat().coerceAtLeast(1f)
-                        val center = Offset(widthPx / 2f, heightPx / 2f)
-                        val maxRadius = (minOf(widthPx, heightPx) * 0.34f).coerceAtLeast(1f)
-
-                        val dx = pointerPos.x - center.x
-                        val dy = pointerPos.y - center.y
-                        val dist = sqrt(dx * dx + dy * dy)
-                        val clampedDist = dist.coerceAtMost(maxRadius)
-                        val scale = if (dist > 0.001f) clampedDist / dist else 0f
-
-                        val clampedX = dx * scale
-                        val clampedY = dy * scale
-                        knobOffsetPx = Offset(clampedX, clampedY)
-
-                        val normX = (clampedX / maxRadius).coerceIn(-1f, 1f)
-                        // Screen Y grows downward; game +Y flight is upward
-                        val normY = (-clampedY / maxRadius).coerceIn(-1f, 1f)
-                        engine.setJoystickInput(normX, normY)
-                    }
-
-                    updateVector(down.position)
-                    down.consume()
-
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == activePointerId }
-                            if (change == null || !change.pressed) {
-                                break
-                            }
-                            updateVector(change.position)
-                            change.consume()
-                        }
-                    } finally {
-                        knobOffsetPx = Offset.Zero
-                        isDragging = false
-                        engine.setJoystickInput(0f, 0f)
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerRadius = minOf(size.width, size.height) / 2f - 3f
-            val innerRingRadius = outerRadius * 0.68f
-            val knobRadius = outerRadius * 0.34f
-
-            // Translucent dark base pad
-            drawCircle(
-                color = Color(0x780A1522),
-                radius = outerRadius,
-                center = center
-            )
-
-            // Outer glowing ring
-            drawCircle(
-                color = if (isDragging) CyberCyan else CyberCyan.copy(alpha = 0.62f),
-                radius = outerRadius,
-                center = center,
-                style = Stroke(width = if (isDragging) 3f else 2f)
-            )
-
-            // Inner reference guide ring
-            drawCircle(
-                color = CyberCyan.copy(alpha = 0.24f),
-                radius = innerRingRadius,
-                center = center,
-                style = Stroke(width = 1.2f)
-            )
-
-            // Subtle 4-cardinal micro-ticks (visual direction markers inside ring)
-            val tickOffset = outerRadius * 0.80f
-            drawCircle(CyberCyan.copy(alpha = 0.48f), 2.5f, Offset(center.x, center.y - tickOffset))
-            drawCircle(CyberCyan.copy(alpha = 0.48f), 2.5f, Offset(center.x, center.y + tickOffset))
-            drawCircle(CyberCyan.copy(alpha = 0.48f), 2.5f, Offset(center.x - tickOffset, center.y))
-            drawCircle(CyberCyan.copy(alpha = 0.48f), 2.5f, Offset(center.x + tickOffset, center.y))
-
-            // Thumb knob (returns smoothly to center on release)
-            val knobCenter = Offset(
-                x = center.x + knobOffsetPx.x,
-                y = center.y + knobOffsetPx.y
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF7CE8FF),
-                        if (isDragging) Color(0xFF00B8D4) else Color(0xFF0284C7),
-                        Color(0xCC0C4A6E)
-                    ),
-                    center = knobCenter,
-                    radius = knobRadius
-                ),
-                radius = knobRadius,
-                center = knobCenter
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = if (isDragging) 0.9f else 0.6f),
-                radius = knobRadius,
-                center = knobCenter,
-                style = Stroke(width = 2f)
-            )
-        }
-    }
+    MobileVirtualJoystick(
+        sizeDp = sizeDp,
+        isEnabled = isEnabled,
+        contentDescriptionText = "Flight navigation joystick",
+        onVectorChange = { x, y -> engine.setJoystickInput(x, y) },
+        onResetInput = { engine.clearMovementInputs() },
+        modifier = modifier.testTag("virtual_joystick")
+    )
 }
 
 /**

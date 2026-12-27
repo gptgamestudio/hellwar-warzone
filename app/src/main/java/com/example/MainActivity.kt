@@ -289,7 +289,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        AdMobManager.onHostActivityResumed(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        val isRunningCritical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (isRunningCritical || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            com.example.game.engine.EnemySpriteAtlas.clearCache(recycleBitmaps = false)
+        }
+    }
+
     override fun onDestroy() {
+        AdMobManager.onHostActivityDestroyed(this)
         super.onDestroy()
         networkMonitor.cleanup()
     }
@@ -795,29 +810,36 @@ private fun AuthenticatedGameNavigation(
                     initialEndlessRecord = effectiveEndlessRecord,
                     onSaveEndlessCheckpoint = { endlessCp ->
                         activeEndlessSaveEmpire = endlessCp.activeEmpire
-                        progressionManager.saveEndlessCheckpoint(user.uid, endlessCp)
-                        savedEndlessCheckpoint = endlessCp
-                        savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
+                        val changed = progressionManager.saveEndlessCheckpointAsync(user.uid, endlessCp)
+                        if (changed) {
+                            savedEndlessCheckpoint = endlessCp
+                            savedEndlessCheckpoints = savedEndlessCheckpoints + (endlessCp.activeEmpire to endlessCp)
+                        }
                     },
                     onClearEndlessCheckpoint = {
-                        progressionManager.clearEndlessCheckpoint(user.uid, activeEndlessSaveEmpire)
-                        savedEndlessCheckpoints = progressionManager.loadAllEndlessCheckpoints(user.uid)
+                        val clearedEmpire = activeEndlessSaveEmpire
+                        progressionManager.clearEndlessCheckpointAsync(user.uid, clearedEmpire)
+                        val updatedMap = savedEndlessCheckpoints - clearedEmpire
+                        savedEndlessCheckpoints = updatedMap
                         savedEndlessCheckpoint = progressionManager.loadEndlessCheckpoint(user.uid)
                     },
                     onUpdateEndlessRecord = { highestWave, bestScore, wavesCompleted, totalRegularKills, totalBossesDefeated ->
-                        localEndlessRecord = progressionManager.saveEndlessRecord(
+                        val updated = progressionManager.saveEmpireEndlessRecordAsync(
                             uid = user.uid,
+                            empire = activeEndlessSaveEmpire,
                             highestWaveReached = highestWave,
                             survivalScore = bestScore,
                             completedWavesCount = wavesCompleted,
                             totalRegularKills = totalRegularKills,
-                            totalBossesDefeated = totalBossesDefeated,
-                            empire = activeEndlessSaveEmpire
+                            totalBossesDefeated = totalBossesDefeated
                         )
+                        if (updated != localEndlessRecord) {
+                            localEndlessRecord = updated
+                        }
                     },
                     onUpdateEmpireEndlessRecord = { empire, highestWave, bestScore, wavesCompleted, empireKills, cycleKills, empireBosses ->
                         activeEndlessSaveEmpire = empire
-                        localEndlessRecord = progressionManager.saveEmpireEndlessRecord(
+                        val updated = progressionManager.saveEmpireEndlessRecordAsync(
                             uid = user.uid,
                             empire = empire,
                             highestWaveReached = highestWave,
@@ -827,6 +849,9 @@ private fun AuthenticatedGameNavigation(
                             cycleKills = cycleKills,
                             totalBossesDefeated = empireBosses
                         )
+                        if (updated != localEndlessRecord) {
+                            localEndlessRecord = updated
+                        }
                     },
                     onStartEndlessSession = { empire ->
                         cloudAuthority.startEndlessSession(empire)

@@ -6,6 +6,11 @@ import com.example.game.engine.GameMode
 import com.example.game.model.EmpireType
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 data class EndlessCheckpoint(
     val currentWave: Int,
@@ -113,7 +118,8 @@ data class AdContinueQuota(
  */
 class CampaignProgressionManager(
     private val prefs: SharedPreferences? = null,
-    private val nowProvider: () -> Long = { System.currentTimeMillis() }
+    private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val ioExecutorOverride: ExecutorService? = null
 ) {
     companion object {
         const val PREFS_NAME = "hellwar_progression_prefs"
@@ -154,7 +160,7 @@ class CampaignProgressionManager(
         }
     }
 
-    // In-memory mirrors used when prefs == null (JVM tests) and as fast cache at runtime
+    // In-memory mirrors used when prefs == null (JVM tests) and as fast parsed cache at runtime
     private var memoryQuotaWindowStartMs: Long = 0L
     private var memoryQuotaUsedCount: Int = 0
     private val memoryEndlessCheckpoints = mutableMapOf<String, String>()
@@ -163,6 +169,68 @@ class CampaignProgressionManager(
     private val memoryEndlessRecords = mutableMapOf<String, EndlessSurvivalRecord>()
     private val memoryEmpireProgress = mutableMapOf<String, MutableMap<EmpireType, EmpireEndlessProgress>>()
     private val memoryActiveFlightSessions = mutableMapOf<String, ActiveFlightSession>()
+
+    // Parsed caches eliminating repeated JSONObject parsing on the UI thread
+    private val cachedCheckpoints = mutableMapOf<String, EndlessCheckpoint>()
+    private val cachedMissingCheckpoints = mutableSetOf<String>()
+    private val cachedLastEndlessEmpire = mutableMapOf<String, EmpireType?>()
+    private val cachedEmpireProgress = mutableMapOf<String, MutableMap<EmpireType, EmpireEndlessProgress>>()
+    private val cachedEndlessRecords = mutableMapOf<String, EndlessSurvivalRecord>()
+
+    // Per-key monotonic sequence numbers prevent older async writes from overwriting newer saves/clears
+    private val checkpointWriteSeq = mutableMapOf<String, AtomicLong>()
+    private val empireProgressWriteSeq = mutableMapOf<String, AtomicLong>()
+    private val aggregateRecordWriteSeq = mutableMapOf<String, AtomicLong>()
+    private val lastEmpireWriteSeq = mutableMapOf<String, AtomicLong>()
+
+    private val checkpointWriteCount = AtomicInteger(0)
+    private val recordWriteCount = AtomicInteger(0)
+
+    private val lazyIoExecutor: ExecutorService by lazy {
+        ioExecutorOverride ?: Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "HeliwarPrefsIO").apply { isDaemon = true }
+        }
+    }
+
+    private fun nextSeq(map: MutableMap<String, AtomicLong>, key: String): Long =
+        map.getOrPut(key) { AtomicLong(0L) }.incrementAndGet()
+
+    private fun currentSeq(map: MutableMap<String, AtomicLong>, key: String): Long =
+        synchronized(this) { map[key]?.get() ?: 0L }
+
+    private fun snapshotCheckpoint(checkpoint: EndlessCheckpoint): EndlessCheckpoint =
+        checkpoint.copy(
+            settledWaves = checkpoint.settledWaves.toSet(),
+            pendingClaimWaves = checkpoint.pendingClaimWaves.toMap()
+        )
+
+    private fun hasSameCheckpointState(a: EndlessCheckpoint, b: EndlessCheckpoint): Boolean =
+        a.currentWave == b.currentWave &&
+            a.wavesCompleted == b.wavesCompleted &&
+            a.activeEmpire == b.activeEmpire &&
+            a.playerX == b.playerX &&
+            a.playerY == b.playerY &&
+            a.hearts == b.hearts &&
+            a.hitsRemainingInHeart == b.hitsRemainingInHeart &&
+            a.score == b.score &&
+            a.kills == b.kills &&
+            a.confirmedCreditsEarned == b.confirmedCreditsEarned &&
+            a.waveEnemiesDefeated == b.waveEnemiesDefeated &&
+            a.waveTotalEnemies == b.waveTotalEnemies &&
+            a.overdriveCharge == b.overdriveCharge &&
+            a.endlessSessionId == b.endlessSessionId &&
+            a.settledWaves == b.settledWaves &&
+            a.pendingClaimWaves == b.pendingClaimWaves &&
+            a.totalRegularKills == b.totalRegularKills &&
+            a.cycleKills == b.cycleKills &&
+            a.bossesDefeated == b.bossesDefeated &&
+            a.bossRotationIndex == b.bossRotationIndex &&
+            a.bossEncounterState == b.bossEncounterState &&
+            a.activeBossHealth == b.activeBossHealth &&
+            a.activeBossMaxHealth == b.activeBossMaxHealth &&
+            a.activeBossHitsRemaining == b.activeBossHitsRemaining &&
+            a.bossRewardClaimed == b.bossRewardClaimed &&
+            a.waveCooldownRemainingSec == b.waveCooldownRemainingSec
 
     private fun endlessCheckpointKey(uid: String, empire: EmpireType): String =
         "${KEY_ENDLESS_CHECKPOINT_EMPIRE_PREFIX}_${empire.name}_$uid"
@@ -269,36 +337,51 @@ class CampaignProgressionManager(
         if (prefs == null) {
             return memoryEmpireProgress[uid]?.get(empire) ?: EmpireEndlessProgress(empire)
         }
+        val uidCache = cachedEmpireProgress.getOrPut(uid) { mutableMapOf() }
+        uidCache[empire]?.let { return it }
+
         val raw = prefs.getString(empireProgressKey(uid, empire), null)
-            ?: return EmpireEndlessProgress(empire)
-        return try {
-            val obj = JSONObject(raw)
-            EmpireEndlessProgress(
-                empire = empire,
-                regularKills = obj.optInt("regularKills", 0).coerceAtLeast(0),
-                cycleKills = obj.optInt("cycleKills", 0).coerceIn(0, ENDLESS_BOSS_CYCLE_SIZE),
-                bossesDefeated = obj.optInt("bossesDefeated", 0).coerceAtLeast(0),
-                highestWave = obj.optInt("highestWave", 0).coerceAtLeast(0),
-                bestSurvivalScore = obj.optInt("bestSurvivalScore", 0).coerceAtLeast(0),
-                totalWavesCompleted = obj.optInt("totalWavesCompleted", 0).coerceAtLeast(0)
-            )
-        } catch (_: Throwable) {
+        val parsed = if (raw == null) {
             EmpireEndlessProgress(empire)
+        } else {
+            try {
+                val obj = JSONObject(raw)
+                EmpireEndlessProgress(
+                    empire = empire,
+                    regularKills = obj.optInt("regularKills", 0).coerceAtLeast(0),
+                    cycleKills = obj.optInt("cycleKills", 0).coerceIn(0, ENDLESS_BOSS_CYCLE_SIZE),
+                    bossesDefeated = obj.optInt("bossesDefeated", 0).coerceAtLeast(0),
+                    highestWave = obj.optInt("highestWave", 0).coerceAtLeast(0),
+                    bestSurvivalScore = obj.optInt("bestSurvivalScore", 0).coerceAtLeast(0),
+                    totalWavesCompleted = obj.optInt("totalWavesCompleted", 0).coerceAtLeast(0)
+                )
+            } catch (_: Throwable) {
+                EmpireEndlessProgress(empire)
+            }
         }
+        uidCache[empire] = parsed
+        return parsed
     }
+
+    private fun serializeEmpireProgress(progress: EmpireEndlessProgress): String =
+        JSONObject().apply {
+            put("empire", progress.empire.name)
+            put("regularKills", progress.regularKills.coerceAtLeast(0))
+            put("cycleKills", progress.cycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_SIZE))
+            put("bossesDefeated", progress.bossesDefeated.coerceAtLeast(0))
+            put("highestWave", progress.highestWave.coerceAtLeast(0))
+            put("bestSurvivalScore", progress.bestSurvivalScore.coerceAtLeast(0))
+            put("totalWavesCompleted", progress.totalWavesCompleted.coerceAtLeast(0))
+        }.toString()
 
     private fun writeEmpireProgressRaw(uid: String, progress: EmpireEndlessProgress) {
         if (prefs != null) {
-            val json = JSONObject().apply {
-                put("empire", progress.empire.name)
-                put("regularKills", progress.regularKills.coerceAtLeast(0))
-                put("cycleKills", progress.cycleKills.coerceIn(0, ENDLESS_BOSS_CYCLE_SIZE))
-                put("bossesDefeated", progress.bossesDefeated.coerceAtLeast(0))
-                put("highestWave", progress.highestWave.coerceAtLeast(0))
-                put("bestSurvivalScore", progress.bestSurvivalScore.coerceAtLeast(0))
-                put("totalWavesCompleted", progress.totalWavesCompleted.coerceAtLeast(0))
-            }.toString()
-            prefs.edit().putString(empireProgressKey(uid, progress.empire), json).apply()
+            cachedEmpireProgress.getOrPut(uid) { mutableMapOf() }[progress.empire] = progress
+            val empKey = empireProgressKey(uid, progress.empire)
+            nextSeq(empireProgressWriteSeq, empKey)
+            recordWriteCount.incrementAndGet()
+            val json = serializeEmpireProgress(progress)
+            prefs.edit().putString(empKey, json).apply()
         } else {
             val map = memoryEmpireProgress.getOrPut(uid) { mutableMapOf() }
             map[progress.empire] = progress
@@ -399,9 +482,12 @@ class CampaignProgressionManager(
                     val editor = prefs.edit()
                     if (prefs.getString(empCpKey, null).isNullOrBlank()) {
                         editor.putString(empCpKey, legacyRawCp)
+                        cachedCheckpoints[empCpKey] = legacyCp
+                        cachedMissingCheckpoints.remove(empCpKey)
                     }
                     if (prefs.getString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", null).isNullOrBlank()) {
                         editor.putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", targetEmpire.name)
+                        cachedLastEndlessEmpire[uid] = targetEmpire
                     }
                     editor.apply()
                 } else {
@@ -419,16 +505,16 @@ class CampaignProgressionManager(
     }
 
     @Synchronized
-    fun saveEmpireEndlessRecord(
+    private fun computeUpdatedEmpireRecord(
         uid: String,
         empire: EmpireType,
         highestWaveReached: Int,
         survivalScore: Int,
-        completedWavesCount: Int = 0,
-        totalRegularKills: Int = 0,
-        cycleKills: Int? = null,
-        totalBossesDefeated: Int = 0
-    ): EndlessSurvivalRecord {
+        completedWavesCount: Int,
+        totalRegularKills: Int,
+        cycleKills: Int?,
+        totalBossesDefeated: Int
+    ): Triple<EmpireEndlessProgress, EndlessSurvivalRecord, Boolean> {
         ensureLegacyEndlessMigrated(uid)
         val currentEmpire = readEmpireProgressRaw(uid, empire)
         val incomingKills = totalRegularKills.coerceAtLeast(0)
@@ -447,8 +533,6 @@ class CampaignProgressionManager(
             bestSurvivalScore = maxOf(currentEmpire.bestSurvivalScore, survivalScore.coerceAtLeast(0)),
             totalWavesCompleted = maxOf(currentEmpire.totalWavesCompleted, completedWavesCount.coerceAtLeast(0))
         )
-        writeEmpireProgressRaw(uid, updatedEmp)
-
         val currentAgg = loadEndlessRecord(uid)
         val empMap = EmpireType.entries.associateWith {
             if (it == empire) updatedEmp else currentAgg.progressFor(it)
@@ -467,7 +551,37 @@ class CampaignProgressionManager(
             totalBossesDefeated = nextTotalBosses,
             empireProgress = empMap
         )
+        val changed = updatedEmp != currentEmpire || updated != currentAgg
+        return Triple(updatedEmp, updated, changed)
+    }
+
+    @Synchronized
+    fun saveEmpireEndlessRecord(
+        uid: String,
+        empire: EmpireType,
+        highestWaveReached: Int,
+        survivalScore: Int,
+        completedWavesCount: Int = 0,
+        totalRegularKills: Int = 0,
+        cycleKills: Int? = null,
+        totalBossesDefeated: Int = 0
+    ): EndlessSurvivalRecord {
+        val (updatedEmp, updated, changed) = computeUpdatedEmpireRecord(
+            uid = uid,
+            empire = empire,
+            highestWaveReached = highestWaveReached,
+            survivalScore = survivalScore,
+            completedWavesCount = completedWavesCount,
+            totalRegularKills = totalRegularKills,
+            cycleKills = cycleKills,
+            totalBossesDefeated = totalBossesDefeated
+        )
+        if (!changed) return updated
+
+        writeEmpireProgressRaw(uid, updatedEmp)
         if (prefs != null) {
+            cachedEndlessRecords[uid] = updated
+            nextSeq(aggregateRecordWriteSeq, uid)
             prefs.edit()
                 .putInt("${KEY_ENDLESS_HIGHEST_WAVE}_$uid", updated.highestWave)
                 .putInt("${KEY_ENDLESS_BEST_SCORE}_$uid", updated.bestSurvivalScore)
@@ -477,6 +591,74 @@ class CampaignProgressionManager(
                 .apply()
         } else {
             memoryEndlessRecords[uid] = updated
+        }
+        return updated
+    }
+
+    /**
+     * Updates the in-memory cached empire & aggregate records immediately and offloads
+     * JSON serialization + SharedPreferences writes to the background I/O executor.
+     */
+    fun saveEmpireEndlessRecordAsync(
+        uid: String,
+        empire: EmpireType,
+        highestWaveReached: Int,
+        survivalScore: Int,
+        completedWavesCount: Int = 0,
+        totalRegularKills: Int = 0,
+        cycleKills: Int? = null,
+        totalBossesDefeated: Int = 0
+    ): EndlessSurvivalRecord {
+        val empKey = empireProgressKey(uid, empire)
+        val empSeq: Long
+        val aggSeq: Long
+        val updatedEmp: EmpireEndlessProgress
+        val updated: EndlessSurvivalRecord
+        synchronized(this) {
+            val result = computeUpdatedEmpireRecord(
+                uid = uid,
+                empire = empire,
+                highestWaveReached = highestWaveReached,
+                survivalScore = survivalScore,
+                completedWavesCount = completedWavesCount,
+                totalRegularKills = totalRegularKills,
+                cycleKills = cycleKills,
+                totalBossesDefeated = totalBossesDefeated
+            )
+            updatedEmp = result.first
+            updated = result.second
+            if (!result.third) return updated
+
+            if (prefs == null) {
+                memoryEmpireProgress.getOrPut(uid) { mutableMapOf() }[empire] = updatedEmp
+                memoryEndlessRecords[uid] = updated
+                return updated
+            }
+            cachedEmpireProgress.getOrPut(uid) { mutableMapOf() }[empire] = updatedEmp
+            cachedEndlessRecords[uid] = updated
+            empSeq = nextSeq(empireProgressWriteSeq, empKey)
+            aggSeq = nextSeq(aggregateRecordWriteSeq, uid)
+        }
+
+        val sp = prefs ?: return updated
+        lazyIoExecutor.execute {
+            val writeEmp = currentSeq(empireProgressWriteSeq, empKey) == empSeq
+            val writeAgg = currentSeq(aggregateRecordWriteSeq, uid) == aggSeq
+            if (!writeEmp && !writeAgg) return@execute
+            recordWriteCount.incrementAndGet()
+            val editor = sp.edit()
+            if (writeEmp) {
+                editor.putString(empKey, serializeEmpireProgress(updatedEmp))
+            }
+            if (writeAgg) {
+                editor
+                    .putInt("${KEY_ENDLESS_HIGHEST_WAVE}_$uid", updated.highestWave)
+                    .putInt("${KEY_ENDLESS_BEST_SCORE}_$uid", updated.bestSurvivalScore)
+                    .putInt("${KEY_ENDLESS_TOTAL_WAVES}_$uid", updated.totalWavesCompleted)
+                    .putInt("${KEY_ENDLESS_TOTAL_REGULAR_KILLS}_$uid", updated.totalRegularKills)
+                    .putInt("${KEY_ENDLESS_TOTAL_BOSSES_DEFEATED}_$uid", updated.totalBossesDefeated)
+            }
+            editor.apply()
         }
         return updated
     }
@@ -507,6 +689,9 @@ class CampaignProgressionManager(
     @Synchronized
     fun loadEndlessRecord(uid: String): EndlessSurvivalRecord {
         ensureLegacyEndlessMigrated(uid)
+        if (prefs != null) {
+            cachedEndlessRecords[uid]?.let { return it }
+        }
         val empMap = EmpireType.entries.associateWith { readEmpireProgressRaw(uid, it) }
         val anyEmpireData = empMap.values.any {
             it.regularKills > 0 || it.bossesDefeated > 0 || it.highestWave > 0 ||
@@ -525,7 +710,7 @@ class CampaignProgressionManager(
                 totalRegularKills = if (anyEmpireData) empMap.values.sumOf { it.regularKills.coerceAtLeast(0) } else flatKills,
                 totalBossesDefeated = if (anyEmpireData) empMap.values.sumOf { it.bossesDefeated } else flatBosses,
                 empireProgress = empMap
-            )
+            ).also { cachedEndlessRecords[uid] = it }
         } else {
             val base = memoryEndlessRecords[uid] ?: EndlessSurvivalRecord()
             base.copy(
@@ -542,43 +727,113 @@ class CampaignProgressionManager(
     @Synchronized
     fun saveEndlessCheckpoint(uid: String, checkpoint: EndlessCheckpoint) {
         ensureLegacyEndlessMigrated(uid)
-        val json = serializeEndlessCheckpoint(checkpoint)
-        val empKey = endlessCheckpointKey(uid, checkpoint.activeEmpire)
+        val snapshot = snapshotCheckpoint(checkpoint)
+        val existing = loadEndlessCheckpointForExactEmpire(uid, snapshot.activeEmpire)
+        val existingLastEmp = loadLastEndlessEmpireInternal(uid)
+        if (existing != null && existingLastEmp == snapshot.activeEmpire && hasSameCheckpointState(existing, snapshot)) {
+            return
+        }
+        val empKey = endlessCheckpointKey(uid, snapshot.activeEmpire)
+        nextSeq(checkpointWriteSeq, empKey)
+        nextSeq(lastEmpireWriteSeq, uid)
+        checkpointWriteCount.incrementAndGet()
+        val json = serializeEndlessCheckpoint(snapshot)
         if (prefs != null) {
+            cachedCheckpoints[empKey] = snapshot
+            cachedMissingCheckpoints.remove(empKey)
+            cachedLastEndlessEmpire[uid] = snapshot.activeEmpire
             prefs.edit()
                 .putString(empKey, json)
-                .putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", checkpoint.activeEmpire.name)
+                .putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", snapshot.activeEmpire.name)
                 .apply()
         } else {
+            cachedCheckpoints[empKey] = snapshot
+            cachedMissingCheckpoints.remove(empKey)
+            cachedLastEndlessEmpire[uid] = snapshot.activeEmpire
             memoryEndlessCheckpoints[empKey] = json
-            memoryLastEndlessEmpire[uid] = checkpoint.activeEmpire
+            memoryLastEndlessEmpire[uid] = snapshot.activeEmpire
         }
     }
 
-    @Synchronized
-    fun loadLastEndlessEmpire(uid: String): EmpireType? {
-        ensureLegacyEndlessMigrated(uid)
+    /**
+     * Snapshots & caches [checkpoint] immediately on the caller thread, skips unchanged
+     * gameplay state, and offloads JSON serialization + SharedPreferences persistence
+     * to the background single-threaded I/O executor.
+     *
+     * @return true if the checkpoint state changed and a write was performed/scheduled.
+     */
+    fun saveEndlessCheckpointAsync(uid: String, checkpoint: EndlessCheckpoint): Boolean {
+        val snapshot = snapshotCheckpoint(checkpoint)
+        val empKey = endlessCheckpointKey(uid, snapshot.activeEmpire)
+        val cpSeq: Long
+        val lastSeq: Long
+        synchronized(this) {
+            ensureLegacyEndlessMigrated(uid)
+            val existing = loadEndlessCheckpointForExactEmpire(uid, snapshot.activeEmpire)
+            val existingLastEmp = loadLastEndlessEmpireInternal(uid)
+            if (existing != null && existingLastEmp == snapshot.activeEmpire && hasSameCheckpointState(existing, snapshot)) {
+                return false
+            }
+            cachedCheckpoints[empKey] = snapshot
+            cachedMissingCheckpoints.remove(empKey)
+            cachedLastEndlessEmpire[uid] = snapshot.activeEmpire
+            cpSeq = nextSeq(checkpointWriteSeq, empKey)
+            lastSeq = nextSeq(lastEmpireWriteSeq, uid)
+
+            if (prefs == null) {
+                checkpointWriteCount.incrementAndGet()
+                val json = serializeEndlessCheckpoint(snapshot)
+                memoryEndlessCheckpoints[empKey] = json
+                memoryLastEndlessEmpire[uid] = snapshot.activeEmpire
+                return true
+            }
+        }
+
+        val sp = prefs ?: return true
+        lazyIoExecutor.execute {
+            val writeCp = currentSeq(checkpointWriteSeq, empKey) == cpSeq
+            val writeLast = currentSeq(lastEmpireWriteSeq, uid) == lastSeq
+            if (!writeCp && !writeLast) return@execute
+            checkpointWriteCount.incrementAndGet()
+            val editor = sp.edit()
+            if (writeCp) {
+                editor.putString(empKey, serializeEndlessCheckpoint(snapshot))
+            }
+            if (writeLast) {
+                editor.putString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", snapshot.activeEmpire.name)
+            }
+            editor.apply()
+        }
+        return true
+    }
+
+    private fun loadLastEndlessEmpireInternal(uid: String): EmpireType? {
+        if (cachedLastEndlessEmpire.containsKey(uid)) {
+            return cachedLastEndlessEmpire[uid]
+        }
         val raw = if (prefs != null) {
             prefs.getString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", null)
         } else {
             memoryLastEndlessEmpire[uid]?.name
         }
         return raw?.let { runCatching { EmpireType.valueOf(it) }.getOrNull() }
+            .also { cachedLastEndlessEmpire[uid] = it }
+    }
+
+    @Synchronized
+    fun loadLastEndlessEmpire(uid: String): EmpireType? {
+        ensureLegacyEndlessMigrated(uid)
+        return loadLastEndlessEmpireInternal(uid)
     }
 
     @Synchronized
     fun loadEndlessCheckpoint(uid: String, empire: EmpireType? = null): EndlessCheckpoint? {
         ensureLegacyEndlessMigrated(uid)
         if (empire != null) {
-            val raw = if (prefs != null) {
-                prefs.getString(endlessCheckpointKey(uid, empire), null)
-            } else {
-                memoryEndlessCheckpoints[endlessCheckpointKey(uid, empire)]
-            }
-            return parseEndlessCheckpoint(raw)
+            return loadEndlessCheckpointForExactEmpire(uid, empire)
         }
 
-        val lastEmp = loadLastEndlessEmpire(uid)
+        val lastEmp = loadLastEndlessEmpireInternal(uid)
         if (lastEmp != null) {
             loadEndlessCheckpointForExactEmpire(uid, lastEmp)?.let { return it }
         }
@@ -589,12 +844,22 @@ class CampaignProgressionManager(
     }
 
     private fun loadEndlessCheckpointForExactEmpire(uid: String, empire: EmpireType): EndlessCheckpoint? {
+        val empKey = endlessCheckpointKey(uid, empire)
+        cachedCheckpoints[empKey]?.let { return it }
+        if (cachedMissingCheckpoints.contains(empKey)) return null
+
         val raw = if (prefs != null) {
-            prefs.getString(endlessCheckpointKey(uid, empire), null)
+            prefs.getString(empKey, null)
         } else {
-            memoryEndlessCheckpoints[endlessCheckpointKey(uid, empire)]
+            memoryEndlessCheckpoints[empKey]
         }
-        return parseEndlessCheckpoint(raw)
+        val parsed = parseEndlessCheckpoint(raw)
+        if (parsed != null) {
+            cachedCheckpoints[empKey] = parsed
+        } else {
+            cachedMissingCheckpoints.add(empKey)
+        }
+        return parsed
     }
 
     @Synchronized
@@ -612,10 +877,17 @@ class CampaignProgressionManager(
         ensureLegacyEndlessMigrated(uid)
         if (empire != null) {
             val empKey = endlessCheckpointKey(uid, empire)
+            nextSeq(checkpointWriteSeq, empKey)
+            cachedCheckpoints.remove(empKey)
+            cachedMissingCheckpoints.add(empKey)
+            val clearLast = loadLastEndlessEmpireInternal(uid) == empire
+            if (clearLast) {
+                nextSeq(lastEmpireWriteSeq, uid)
+                cachedLastEndlessEmpire[uid] = null
+            }
             if (prefs != null) {
                 val editor = prefs.edit().remove(empKey)
-                val lastEmpName = prefs.getString("${KEY_LAST_ENDLESS_EMPIRE}_$uid", null)
-                if (lastEmpName == empire.name) {
+                if (clearLast) {
                     editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
                 }
                 editor.apply()
@@ -628,6 +900,14 @@ class CampaignProgressionManager(
             return
         }
 
+        nextSeq(lastEmpireWriteSeq, uid)
+        cachedLastEndlessEmpire[uid] = null
+        for (emp in EmpireType.entries) {
+            val empKey = endlessCheckpointKey(uid, emp)
+            nextSeq(checkpointWriteSeq, empKey)
+            cachedCheckpoints.remove(empKey)
+            cachedMissingCheckpoints.add(empKey)
+        }
         if (prefs != null) {
             val editor = prefs.edit()
                 .remove("${KEY_ENDLESS_CHECKPOINT_JSON}_$uid")
@@ -644,6 +924,86 @@ class CampaignProgressionManager(
             }
         }
     }
+
+    /**
+     * Clears cached checkpoint state immediately and removes persisted entries on the
+     * background I/O executor, invalidating any older queued save for the same key.
+     */
+    fun clearEndlessCheckpointAsync(uid: String, empire: EmpireType? = null) {
+        val clearLast: Boolean
+        val empKey: String?
+        val cpSeq: Long
+        val allCpSeqs: Map<String, Long>?
+        val lastSeq: Long?
+        synchronized(this) {
+            ensureLegacyEndlessMigrated(uid)
+            if (prefs == null) {
+                clearEndlessCheckpoint(uid, empire)
+                return
+            }
+            if (empire != null) {
+                empKey = endlessCheckpointKey(uid, empire)
+                cpSeq = nextSeq(checkpointWriteSeq, empKey)
+                cachedCheckpoints.remove(empKey)
+                cachedMissingCheckpoints.add(empKey)
+                clearLast = loadLastEndlessEmpireInternal(uid) == empire
+                if (clearLast) {
+                    lastSeq = nextSeq(lastEmpireWriteSeq, uid)
+                    cachedLastEndlessEmpire[uid] = null
+                } else {
+                    lastSeq = null
+                }
+                allCpSeqs = null
+            } else {
+                empKey = null
+                cpSeq = 0L
+                clearLast = true
+                lastSeq = nextSeq(lastEmpireWriteSeq, uid)
+                cachedLastEndlessEmpire[uid] = null
+                allCpSeqs = EmpireType.entries.associate { emp ->
+                    val k = endlessCheckpointKey(uid, emp)
+                    cachedCheckpoints.remove(k)
+                    cachedMissingCheckpoints.add(k)
+                    k to nextSeq(checkpointWriteSeq, k)
+                }
+            }
+        }
+
+        val sp = prefs ?: return
+        lazyIoExecutor.execute {
+            val editor = sp.edit()
+            if (empKey != null) {
+                if (currentSeq(checkpointWriteSeq, empKey) == cpSeq) {
+                    editor.remove(empKey)
+                }
+                if (clearLast && lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
+                    editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
+                }
+            } else {
+                editor.remove("${KEY_ENDLESS_CHECKPOINT_JSON}_$uid")
+                if (lastSeq != null && currentSeq(lastEmpireWriteSeq, uid) == lastSeq) {
+                    editor.remove("${KEY_LAST_ENDLESS_EMPIRE}_$uid")
+                }
+                allCpSeqs?.forEach { (k, seq) ->
+                    if (currentSeq(checkpointWriteSeq, k) == seq) {
+                        editor.remove(k)
+                    }
+                }
+            }
+            editor.apply()
+        }
+    }
+
+    internal fun flushPendingIoForTest(timeoutMs: Long = 2_000L) {
+        if (prefs == null) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        lazyIoExecutor.execute { latch.countDown() }
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    internal fun getCheckpointWriteCountForTest(): Int = checkpointWriteCount.get()
+
+    internal fun getRecordWriteCountForTest(): Int = recordWriteCount.get()
 
     /**
      * Checks 24-hour rewarded ad continue limit (max 10 watches per 24h window).

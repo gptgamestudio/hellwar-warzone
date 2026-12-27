@@ -201,17 +201,24 @@ class CombatAudioSystem(
         handleAudioFocusChange(focusChange)
     }
 
+    @Volatile
     private var soundPool: SoundPool? = null
     private var musicPlayer: MediaPlayer? = null
     private var ambiencePlayer: MediaPlayer? = null
+    @Volatile
     private var tts: TextToSpeech? = null
     private val soundIds = IntArray(SFX_COUNT)
     private val loadedSampleIds = ConcurrentHashMap.newKeySet<Int>()
     private val lastPlayedMs = Array(SFX_COUNT) { AtomicLong(-10_000L) }
 
+    // Dedicated non-nested locks: never acquire musicLock and ambienceLock together,
+    // and never hold either lock across MediaPlayer.prepare(), delay(), stop(), or release().
     private val musicLock = Any()
+    private val ambienceLock = Any()
     private val musicTransitionSeq = AtomicLong(0L)
+    @Volatile
     private var musicTransitionJob: Job? = null
+    @Volatile
     private var musicDuckJob: Job? = null
     private var preparedMusicKey: String? = null
 
@@ -228,6 +235,7 @@ class CombatAudioSystem(
 
     @Volatile
     private var radioBusyUntilMs = 0L
+    @Volatile
     private var radioReleaseJob: Job? = null
 
     private val _radioHistory = CopyOnWriteArrayList<String>()
@@ -486,10 +494,13 @@ class CombatAudioSystem(
         restoreMusicDuck(immediate = true)
     }
 
+    private fun hasActiveMusicPlayer(): Boolean =
+        synchronized(musicLock) { musicPlayer != null }
+
     private fun updateMusicDuckFactor(ducked: Boolean) {
         isMusicDucked = ducked
         val targetDuck = if (ducked) DUCKED_MUSIC_FACTOR else 1.0f
-        if (musicPlayer == null || isReleased.get()) {
+        if (!hasActiveMusicPlayer() || isReleased.get()) {
             musicDuckJob?.cancel()
             currentMusicDuckFactor = targetDuck
             syncMusicPlayback()
@@ -514,7 +525,7 @@ class CombatAudioSystem(
 
     private fun restoreMusicDuck(immediate: Boolean = false) {
         isMusicDucked = false
-        if (immediate || musicPlayer == null || isReleased.get()) {
+        if (immediate || !hasActiveMusicPlayer() || isReleased.get()) {
             musicDuckJob?.cancel()
             currentMusicDuckFactor = 1.0f
             syncMusicPlayback()
@@ -524,42 +535,46 @@ class CombatAudioSystem(
     }
 
     private fun syncMusicPlayback() {
-        val player = musicPlayer ?: return
-        if (isReleased.get() || !isMusicPrepared.get()) return
-        try {
-            val vol = effectiveMusicGain
-            if (!isMusicMuted && musicRequested && !audioFocusPaused && vol > 0.001f) {
-                player.setVolume(vol, vol)
-                if (!player.isPlaying) {
-                    player.start()
+        synchronized(musicLock) {
+            val player = musicPlayer ?: return
+            if (isReleased.get() || !isMusicPrepared.get()) return
+            try {
+                val vol = effectiveMusicGain
+                if (!isMusicMuted && musicRequested && !audioFocusPaused && vol > 0.001f) {
+                    player.setVolume(vol, vol)
+                    if (!player.isPlaying) {
+                        player.start()
+                    }
+                } else {
+                    if (player.isPlaying) {
+                        player.pause()
+                    }
                 }
-            } else {
-                if (player.isPlaying) {
-                    player.pause()
-                }
+            } catch (_: Exception) {
+                // Keep gameplay stable if audio hardware is unavailable
             }
-        } catch (_: Exception) {
-            // Keep gameplay stable if audio hardware is unavailable
         }
     }
 
     private fun syncAmbiencePlayback() {
-        val player = ambiencePlayer ?: return
-        if (isReleased.get() || !isAmbiencePrepared.get()) return
-        try {
-            val vol = effectiveAmbienceGain
-            if (!isMuted && ambienceRequested && !audioFocusPaused && vol > 0.001f) {
-                player.setVolume(vol, vol)
-                if (!player.isPlaying) {
-                    player.start()
+        synchronized(ambienceLock) {
+            val player = ambiencePlayer ?: return
+            if (isReleased.get() || !isAmbiencePrepared.get()) return
+            try {
+                val vol = effectiveAmbienceGain
+                if (!isMuted && ambienceRequested && !audioFocusPaused && vol > 0.001f) {
+                    player.setVolume(vol, vol)
+                    if (!player.isPlaying) {
+                        player.start()
+                    }
+                } else {
+                    if (player.isPlaying) {
+                        player.pause()
+                    }
                 }
-            } else {
-                if (player.isPlaying) {
-                    player.pause()
-                }
+            } catch (_: Exception) {
+                // Keep gameplay stable if audio hardware is unavailable
             }
-        } catch (_: Exception) {
-            // Keep gameplay stable if audio hardware is unavailable
         }
     }
 
@@ -736,31 +751,38 @@ class CombatAudioSystem(
                     return@launch
                 }
 
-                // Smooth fade out of previous music player to prevent abrupt cuts or overlapping tracks
-                val prevPlayer = musicPlayer
-                if (prevPlayer != null && isMusicPrepared.get()) {
+                // Smooth fade out of previous music player while holding lock only for fast checks/swaps
+                val shouldFadePrev = synchronized(musicLock) { musicPlayer != null && isMusicPrepared.get() }
+                if (shouldFadePrev) {
                     for (step in 5 downTo 0) {
                         if (isReleased.get() || seq != musicTransitionSeq.get()) {
-                            nextPlayer.release()
+                            safeReleaseMediaPlayer(nextPlayer)
                             return@launch
                         }
                         musicTransitionRampFactor = step / 5f
                         syncMusicPlayback()
                         delay(28L)
                     }
-                    isMusicPrepared.set(false)
-                    try {
-                        if (prevPlayer.isPlaying) prevPlayer.stop()
-                    } catch (_: Exception) {}
-                    try {
-                        prevPlayer.release()
-                    } catch (_: Exception) {}
                 }
 
+                // Atomically swap players under musicLock; release evicted/aborted player outside the lock
+                var playerToRelease: MediaPlayer? = null
+                var installed = false
                 synchronized(musicLock) {
-                    musicPlayer = nextPlayer
-                    preparedMusicKey = targetKey
-                    isMusicPrepared.set(true)
+                    if (isReleased.get() || seq != musicTransitionSeq.get()) {
+                        playerToRelease = nextPlayer
+                    } else {
+                        playerToRelease = musicPlayer
+                        isMusicPrepared.set(false)
+                        musicPlayer = nextPlayer
+                        preparedMusicKey = targetKey
+                        isMusicPrepared.set(true)
+                        installed = true
+                    }
+                }
+                safeStopAndReleaseMediaPlayer(playerToRelease)
+                if (!installed) {
+                    return@launch
                 }
 
                 // Smooth fade in of the new track
@@ -793,21 +815,47 @@ class CombatAudioSystem(
                 setDataSource(ambFile.absolutePath)
                 isLooping = true
                 setOnErrorListener { _, _, _ ->
-                    isAmbiencePrepared.set(false)
+                    synchronized(ambienceLock) { isAmbiencePrepared.set(false) }
                     true
                 }
                 prepare()
             }
-            if (isReleased.get()) {
-                mp.release()
-                return
+            var playerToRelease: MediaPlayer? = null
+            var installed = false
+            synchronized(ambienceLock) {
+                if (isReleased.get()) {
+                    playerToRelease = mp
+                } else {
+                    playerToRelease = ambiencePlayer
+                    ambiencePlayer = mp
+                    isAmbiencePrepared.set(true)
+                    installed = true
+                }
             }
-            ambiencePlayer = mp
-            isAmbiencePrepared.set(true)
-            syncAmbiencePlayback()
+            safeStopAndReleaseMediaPlayer(playerToRelease)
+            if (installed) {
+                syncAmbiencePlayback()
+            }
         } catch (_: Exception) {
             // Safe fallback on headless environments
         }
+    }
+
+    private fun safeReleaseMediaPlayer(player: MediaPlayer?) {
+        if (player == null) return
+        try {
+            player.release()
+        } catch (_: Exception) {}
+    }
+
+    private fun safeStopAndReleaseMediaPlayer(player: MediaPlayer?) {
+        if (player == null) return
+        try {
+            if (player.isPlaying) player.stop()
+        } catch (_: Exception) {}
+        try {
+            player.release()
+        } catch (_: Exception) {}
     }
 
     // Combat & Military Radio Sound Triggers
@@ -1014,8 +1062,6 @@ class CombatAudioSystem(
     fun release() {
         if (isReleased.compareAndSet(false, true)) {
             isReady.set(false)
-            isMusicPrepared.set(false)
-            isAmbiencePrepared.set(false)
             isTtsReady.set(false)
             musicRequested = false
             ambienceRequested = false
@@ -1026,32 +1072,45 @@ class CombatAudioSystem(
             musicDuckJob?.cancel()
             radioReleaseJob?.cancel()
             abandonAudioFocus()
-            try {
-                tts?.stop()
-                tts?.shutdown()
-            } catch (_: Exception) {}
-            tts = null
-            try {
-                soundPool?.release()
-            } catch (_: Exception) {}
-            soundPool = null
-            try {
-                musicPlayer?.stop()
-            } catch (_: Exception) {}
-            try {
-                musicPlayer?.release()
-            } catch (_: Exception) {}
-            musicPlayer = null
-            try {
-                ambiencePlayer?.stop()
-            } catch (_: Exception) {}
-            try {
-                ambiencePlayer?.release()
-            } catch (_: Exception) {}
-            ambiencePlayer = null
+
+            // Detach all native audio handles atomically under locks, then release off the UI thread
+            val ttsToRelease = tts.also { tts = null }
+            val poolToRelease = soundPool.also { soundPool = null }
+            val musicToRelease: MediaPlayer? = synchronized(musicLock) {
+                isMusicPrepared.set(false)
+                preparedMusicKey = null
+                musicPlayer.also { musicPlayer = null }
+            }
+            val ambienceToRelease: MediaPlayer? = synchronized(ambienceLock) {
+                isAmbiencePrepared.set(false)
+                ambiencePlayer.also { ambiencePlayer = null }
+            }
             scope.cancel()
+
+            if (ttsToRelease != null || poolToRelease != null || musicToRelease != null || ambienceToRelease != null) {
+                val cleanup = Runnable {
+                    try {
+                        ttsToRelease?.stop()
+                        ttsToRelease?.shutdown()
+                    } catch (_: Exception) {}
+                    try {
+                        poolToRelease?.release()
+                    } catch (_: Exception) {}
+                    safeStopAndReleaseMediaPlayer(musicToRelease)
+                    safeStopAndReleaseMediaPlayer(ambienceToRelease)
+                }
+                try {
+                    cleanupExecutor.execute(cleanup)
+                } catch (_: Exception) {
+                    cleanup.run()
+                }
+            }
         }
     }
+
+    internal fun isReleasedForTest(): Boolean = isReleased.get()
+    internal fun isMusicPlayerAttachedForTest(): Boolean = synchronized(musicLock) { musicPlayer != null }
+    internal fun isAmbiencePlayerAttachedForTest(): Boolean = synchronized(ambienceLock) { ambiencePlayer != null }
 
     /**
      * Synthesizes original orchestral + electronic military action music tailored to [empire] and [phase].
@@ -1593,5 +1652,10 @@ class CombatAudioSystem(
         const val BASE_MUSIC_GAIN = 0.30f
         const val BASE_AMBIENCE_GAIN = 0.22f
         const val MAX_MIX_GAIN = 0.88f
+
+        // Shared daemon executor ensures native MediaPlayer/SoundPool/TTS release never stalls the UI thread
+        private val cleanupExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "HeliwarAudioCleanup").apply { isDaemon = true }
+        }
     }
 }

@@ -28,6 +28,7 @@ import com.example.game.ads.AdConsentManager
 import com.example.game.ads.AdMobManager
 import com.example.game.ads.findActivity
 import com.example.game.engine.EndlessSyncStatus
+import com.example.game.engine.FramePerfMonitor
 import com.example.game.engine.GameEngine
 import com.example.game.engine.GameMode
 import com.example.game.engine.Renderer3D
@@ -135,22 +136,26 @@ fun GamePlayScreen(
         bestEndlessScore = maxOf(bestEndlessScore, targetEngine.score)
         bestTotalRegularKills = maxOf(bestTotalRegularKills, targetEngine.endlessTotalRegularKills)
         bestBossesDefeated = maxOf(bestBossesDefeated, targetEngine.endlessBossesDefeated)
-        onUpdateEndlessRecord(
-            bestEndlessWave,
-            bestEndlessScore,
-            wavesDone,
-            bestTotalRegularKills,
-            bestBossesDefeated
-        )
-        onUpdateEmpireEndlessRecord?.invoke(
-            targetEngine.selectedEmpire,
-            bestEndlessWave,
-            bestEndlessScore,
-            wavesDone,
-            bestTotalRegularKills,
-            targetEngine.endlessCycleKills,
-            bestBossesDefeated
-        )
+        val empCallback = onUpdateEmpireEndlessRecord
+        if (empCallback != null) {
+            empCallback(
+                targetEngine.selectedEmpire,
+                bestEndlessWave,
+                bestEndlessScore,
+                wavesDone,
+                bestTotalRegularKills,
+                targetEngine.endlessCycleKills,
+                bestBossesDefeated
+            )
+        } else {
+            onUpdateEndlessRecord(
+                bestEndlessWave,
+                bestEndlessScore,
+                wavesDone,
+                bestTotalRegularKills,
+                bestBossesDefeated
+            )
+        }
     }
 
     fun snapshotEndlessCheckpoint(targetEngine: GameEngine): EndlessCheckpoint {
@@ -295,6 +300,7 @@ fun GamePlayScreen(
         com.example.game.engine.EnemySpriteAtlas.fromResources(context.resources)
     }
     val renderer = remember(enemySpriteAtlas) { Renderer3D(enemySpriteAtlas) }
+    val perfMonitor = remember(effectiveEmpire) { FramePerfMonitor("ENDLESS_${effectiveEmpire.name}") }
     val hudState by engine.hudState.collectAsState()
     var isPaused by remember { mutableStateOf(false) }
     var isExitingBattle by remember { mutableStateOf(false) }
@@ -379,7 +385,7 @@ fun GamePlayScreen(
         }
     }
 
-    // Periodic milestone checkpoint auto-save while combat or wave cooldown is active
+    // Periodic milestone checkpoint auto-save (excludes 1Hz countdown ticks to prevent UI-thread churn)
     LaunchedEffect(
         engine,
         hudState.kills,
@@ -388,7 +394,6 @@ fun GamePlayScreen(
         hudState.endlessBossesDefeated,
         hudState.bossEncounterState,
         hudState.isWaveCooldownActive,
-        hudState.nextWaveCountdownSec,
         hudState.endlessTotalRegularKills / 10
     ) {
         if (!engine.isGameOver && (hudState.currentWave > 1 || hudState.wavesCompleted > 0 || hudState.score > 0 || hudState.kills > 0 || hudState.endlessTotalRegularKills > 0 || hudState.endlessBossesDefeated > 0 || hudState.isWaveCooldownActive)) {
@@ -457,6 +462,7 @@ fun GamePlayScreen(
                     audioSystem.abandonAudioFocus()
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    activity?.let { AdMobManager.onHostActivityResumed(it) }
                     if (!isExitingBattle) {
                         activity?.let { act ->
                             if (act.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
@@ -511,7 +517,9 @@ fun GamePlayScreen(
             withFrameNanos { frameTimeNanos ->
                 if (lastFrameTime != 0L) {
                     val delta = ((frameTimeNanos - lastFrameTime) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    val updateStartNanos = System.nanoTime()
                     engine.update(delta)
+                    perfMonitor.recordUpdateNanos(System.nanoTime() - updateStartNanos)
                 }
                 lastFrameTime = frameTimeNanos
                 frameTick++
@@ -542,7 +550,9 @@ fun GamePlayScreen(
                     @Suppress("UNUSED_VARIABLE")
                     val currentTick = frameTick
                     if (size.width > size.height && size.width > 0f && size.height > 0f) {
+                        val renderStartNanos = System.nanoTime()
                         renderer.render(this, engine, size.width, size.height)
+                        perfMonitor.recordRenderNanos(System.nanoTime() - renderStartNanos)
                     }
                 }
 

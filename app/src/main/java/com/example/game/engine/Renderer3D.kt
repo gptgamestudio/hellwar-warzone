@@ -138,9 +138,10 @@ class Renderer3D(
         width: Float,
         height: Float
     ) {
-        if (width <= 0f || height <= 0f) return
+        if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return
         val camera = engine.camera
-        val safeZoom = camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)
+        if (!camera.x.isFinite() || !camera.y.isFinite() || !camera.z.isFinite()) return
+        val safeZoom = if (camera.zoom.isFinite()) camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM) else Camera3D.DEFAULT_ZOOM
         val invZoom = (1f / safeZoom).coerceAtLeast(1f)
         val minVisY = camera.y - (22f * invZoom).coerceAtMost(28f)
         val maxVisY = camera.y + 165f * invZoom
@@ -149,7 +150,7 @@ class Renderer3D(
 
         val rawHorizonY = camera.project(Vector3D(camera.x, camera.y + 240f, 0f), width, height)?.screenPos?.y
             ?: (height * 0.46f)
-        val horizonY = rawHorizonY.coerceIn(height * 0.22f, height * 0.64f)
+        val horizonY = if (rawHorizonY.isFinite()) rawHorizonY.coerceIn(height * 0.22f, height * 0.64f) else height * 0.46f
 
         // Strictly contain all battlefield rendering within exact viewport bounds (zero edge protrusion)
         scope.clipRect(left = 0f, top = 0f, right = width, bottom = height) {
@@ -521,8 +522,11 @@ class Renderer3D(
         height: Float,
         empire: EmpireType
     ) {
-        val invZoom = (1f / camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM)).coerceAtLeast(1f)
+        if (!camera.x.isFinite() || !camera.y.isFinite() || !horizonY.isFinite() || !width.isFinite() || !height.isFinite()) return
+        val safeZoom = if (camera.zoom.isFinite()) camera.zoom.coerceIn(Camera3D.MIN_ZOOM, Camera3D.MAX_ZOOM) else Camera3D.DEFAULT_ZOOM
+        val invZoom = (1f / safeZoom).coerceAtLeast(1f)
         val endY = camera.y + 145f * invZoom
+        if (!endY.isFinite()) return
 
         val baseTerrainColor: Color
         val soilPatchOuter: Color
@@ -562,10 +566,17 @@ class Renderer3D(
         // 2. Soft organic natural terrain contours (zero hard rectangular blocks, zero roads/paths)
         val cellSize = 20
         val patchSpanX = 92f * invZoom
-        val startCellX = ((camera.x - patchSpanX) / cellSize).toInt()
-        val endCellX = ((camera.x + patchSpanX) / cellSize).toInt()
-        val startCellY = ((camera.y + 6f) / cellSize).toInt()
-        val endCellY = (endY / cellSize).toInt()
+        val rawStartCellX = ((camera.x - patchSpanX) / cellSize).toLong()
+        val rawEndCellX = ((camera.x + patchSpanX) / cellSize).toLong()
+        val rawStartCellY = ((camera.y + 6f) / cellSize).toLong()
+        val rawEndCellY = (endY / cellSize).toLong()
+        // Clamp cell spans strictly so corrupted or extreme camera positions cannot freeze Canvas.draw()
+        val maxCellSpanX = 16
+        val maxCellSpanY = 16
+        val startCellX = rawStartCellX.coerceIn(-100_000_000L, 100_000_000L).toInt()
+        val endCellX = minOf(rawEndCellX.coerceIn(-100_000_000L, 100_000_000L).toInt(), startCellX + maxCellSpanX * 2)
+        val startCellY = rawStartCellY.coerceIn(-100_000_000L, 100_000_000L).toInt()
+        val endCellY = minOf(rawEndCellY.coerceIn(-100_000_000L, 100_000_000L).toInt(), startCellY + maxCellSpanY)
 
         for (gx in startCellX..endCellX) {
             for (gy in startCellY..endCellY) {
@@ -597,8 +608,11 @@ class Renderer3D(
 
         // 3. Subtle horizontal motion depth lines clipped to viewport width
         val contourStep = 26f
+        val maxContourY = camera.y + 135f * invZoom
         var cyLine = (camera.y / contourStep).toInt() * contourStep + contourStep
-        while (cyLine <= camera.y + 135f * invZoom) {
+        var linesDrawn = 0
+        val maxContourLines = 24
+        while (cyLine.isFinite() && maxContourY.isFinite() && cyLine <= maxContourY && linesDrawn < maxContourLines) {
             val cProj = camera.project(Vector3D(camera.x, cyLine, 0.008f), width, height)
             if (cProj != null && cProj.screenPos.y >= groundFillTop && cProj.screenPos.y <= height) {
                 scope.drawLine(
@@ -608,7 +622,10 @@ class Renderer3D(
                     strokeWidth = 1.1f
                 )
             }
-            cyLine += contourStep
+            val nextCy = cyLine + contourStep
+            if (!nextCy.isFinite() || nextCy <= cyLine) break
+            cyLine = nextCy
+            linesDrawn++
         }
 
         // 4. Perspective horizon haze / near-ground depth overlay
@@ -2327,13 +2344,14 @@ class Renderer3D(
         height: Float,
         stageClearBase: StageClearBaseVisual? = null
     ) {
-        if (width <= 0f || height <= 0f) return
+        if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return
+        if (!camera.x.isFinite() || !camera.y.isFinite() || !camera.z.isFinite()) return
         val localPilot = if (localSlot == PilotSlot.PLAYER_1) snapshot.player1 else snapshot.player2
         val opponentPilot = if (localSlot == PilotSlot.PLAYER_1) snapshot.player2 else snapshot.player1
 
         val rawHorizonY = camera.project(Vector3D(camera.x, camera.y + 240f, 0f), width, height)?.screenPos?.y
             ?: (height * 0.46f)
-        val horizonY = rawHorizonY.coerceIn(height * 0.22f, height * 0.64f)
+        val horizonY = if (rawHorizonY.isFinite()) rawHorizonY.coerceIn(height * 0.22f, height * 0.64f) else height * 0.46f
 
         scope.clipRect(left = 0f, top = 0f, right = width, bottom = height) {
             drawAtmosphere(scope, camera, localPilot.pos.z, horizonY, width, height, empire, skyVariation = 0)

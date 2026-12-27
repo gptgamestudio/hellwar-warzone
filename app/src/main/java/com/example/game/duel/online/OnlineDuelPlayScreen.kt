@@ -159,6 +159,7 @@ fun OnlineDuelPlayScreen(
     }
 
     val camera = remember { Camera3D() }
+    var hasSnappedInitialCamera by remember(uiState.matchId) { mutableStateOf(false) }
     var cameraZoom by remember(camera) { mutableFloatStateOf(camera.zoom) }
     val spriteAtlas = remember(context) { EnemySpriteAtlas.fromResources(context.resources) }
     val renderer = remember(spriteAtlas) { Renderer3D(spriteAtlas) }
@@ -299,6 +300,7 @@ fun OnlineDuelPlayScreen(
                     audioSystem.abandonAudioFocus()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    activity?.let { AdMobManager.onHostActivityResumed(it) }
                     viewModel.onAppResumed()
                     if (AdConsentManager.canRequestAds.value) {
                         AdMobManager.ensureAdsLoaded(context)
@@ -383,15 +385,30 @@ fun OnlineDuelPlayScreen(
                     // Follow the local pilot cleanly with upright DuelCameraFraming
                     val localPilot = if (currentState.localSlot == PilotSlot.PLAYER_1) worldSnap.player1 else worldSnap.player2
                     val remotePilot = if (currentState.localSlot == PilotSlot.PLAYER_1) worldSnap.player2 else worldSnap.player1
-                    DuelCameraFraming.updateCamera(
-                        camera = camera,
-                        p1Pos = localPilot.pos,
-                        p2Pos = remotePilot.pos,
-                        deltaSec = deltaSec,
-                        config = renderConfig,
-                        p1Vel = localPilot.velocity,
-                        p1HeadingAngle = localPilot.headingAngle
-                    )
+                    if (!hasSnappedInitialCamera) {
+                        val initTarget = DuelCameraFraming.computeCameraTarget(
+                            p1Pos = localPilot.pos,
+                            p2Pos = remotePilot.pos,
+                            config = renderConfig,
+                            p1Vel = localPilot.velocity,
+                            p1HeadingAngle = localPilot.headingAngle
+                        )
+                        camera.x = initTarget.x
+                        camera.y = initTarget.y
+                        camera.z = initTarget.z
+                        camera.resetFollowState()
+                        hasSnappedInitialCamera = true
+                    } else {
+                        DuelCameraFraming.updateCamera(
+                            camera = camera,
+                            p1Pos = localPilot.pos,
+                            p2Pos = remotePilot.pos,
+                            deltaSec = deltaSec,
+                            config = renderConfig,
+                            p1Vel = localPilot.velocity,
+                            p1HeadingAngle = localPilot.headingAngle
+                        )
+                    }
 
                     if (!isFullScreenAdShowing && !isExiting) {
                         val hudSnap = OnlineSnapshotMapper.toLocalPerspectiveHudSnapshot(worldSnap, currentState.localSlot)
