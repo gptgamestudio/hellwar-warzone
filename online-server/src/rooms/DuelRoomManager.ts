@@ -310,14 +310,21 @@ export class DuelRoomManager {
     matchId: string,
     winnerUid: string | null,
     reason: DuelWinReason,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    winnerSlotOverride: PilotSlot | null = null
   ): DuelRoom | null {
     const room = this.rooms.get(matchId);
     if (!room || room.status === "FINISHED") return null;
 
-    const winnerParticipant = winnerUid ? this.getParticipant(room, winnerUid) : null;
-    const loserParticipant = winnerUid
-      ? room.participants.find((p) => p.uid !== winnerUid) ?? null
+    const winnerParticipant = winnerUid
+      ? this.getParticipant(room, winnerUid)
+      : winnerSlotOverride
+        ? room.participants.find((p) => p.slot === winnerSlotOverride) ?? null
+        : room.isAiOpponent && reason === "FORFEIT"
+          ? room.participants.find((p) => p.isAi) ?? null
+          : null;
+    const loserParticipant = winnerParticipant
+      ? room.participants.find((p) => p.slot !== winnerParticipant.slot) ?? null
       : null;
 
     room.status = "FINISHED";
@@ -404,7 +411,13 @@ export class DuelRoomManager {
             : snap.outcome.winnerSlot === "PLAYER_2"
               ? room.participants[1].uid
               : null;
-        const finalized = this.finalizeMatch(room.matchId, winnerUid, snap.outcome.reason, nowMs);
+        const finalized = this.finalizeMatch(
+          room.matchId,
+          winnerUid,
+          snap.outcome.reason,
+          nowMs,
+          snap.outcome.winnerSlot
+        );
         if (finalized) {
           finishedRooms.push(finalized);
         }

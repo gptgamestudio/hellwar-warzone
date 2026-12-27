@@ -696,7 +696,13 @@ export class WebSocketGateway {
       if (!room || room.status === "FINISHED") continue;
       const opponent = this.rooms.getOpponent(room, exp.uid);
       const winnerUid = opponent && !opponent.isAi ? opponent.uid : null;
-      const finalized = this.rooms.finalizeMatch(exp.matchId, winnerUid, "FORFEIT", nowMs);
+      const finalized = this.rooms.finalizeMatch(
+        exp.matchId,
+        winnerUid,
+        "FORFEIT",
+        nowMs,
+        opponent ? opponent.slot : null
+      );
       if (finalized) {
         this.broadcastResultAndRelease(finalized);
       }

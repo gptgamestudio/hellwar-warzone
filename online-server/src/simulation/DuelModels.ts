@@ -653,15 +653,16 @@ export function createSimPilotState(
 
 export function effectiveDurabilityRatio(pilot: SimPilotState): number {
   const maxPool = pilot.maxHealth + pilot.maxArmor + pilot.maxShield;
-  if (maxPool <= 0) return 0;
-  return clamp((pilot.health + pilot.armor + pilot.shield) / maxPool, 0, 1);
+  if (!Number.isFinite(maxPool) || maxPool <= 0) return 0;
+  const currentPool = pilot.health + pilot.armor + pilot.shield;
+  if (!Number.isFinite(currentPool)) return 0;
+  return clamp(currentPool / maxPool, 0, 1);
 }
 
 export function applySequentialDamage(pilot: SimPilotState, incomingDamage: number): DamageBreakdown {
-  const clampedIncoming = Math.max(0, incomingDamage);
-  if (!pilot.isAlive || clampedIncoming <= 0) {
+  if (!pilot.isAlive || !Number.isFinite(incomingDamage) || incomingDamage <= 0) {
     return {
-      incomingDamage: clampedIncoming,
+      incomingDamage: Number.isFinite(incomingDamage) ? Math.max(0, incomingDamage) : 0,
       shieldAbsorbed: 0,
       armorAbsorbed: 0,
       healthDamage: 0,
@@ -669,16 +670,21 @@ export function applySequentialDamage(pilot: SimPilotState, incomingDamage: numb
     };
   }
 
-  const shieldAbsorbed = Math.min(Math.max(0, pilot.shield), clampedIncoming);
-  pilot.shield = Math.max(0, pilot.shield - shieldAbsorbed);
+  const clampedIncoming = incomingDamage;
+  const safeShield = Number.isFinite(pilot.shield) ? Math.max(0, pilot.shield) : 0;
+  const safeArmor = Number.isFinite(pilot.armor) ? Math.max(0, pilot.armor) : 0;
+  const safeHealth = Number.isFinite(pilot.health) ? Math.max(0, pilot.health) : 0;
+
+  const shieldAbsorbed = Math.min(safeShield, clampedIncoming);
+  pilot.shield = Math.max(0, safeShield - shieldAbsorbed);
   const afterShield = Math.max(0, clampedIncoming - shieldAbsorbed);
 
-  const armorAbsorbed = Math.min(Math.max(0, pilot.armor), afterShield);
-  pilot.armor = Math.max(0, pilot.armor - armorAbsorbed);
+  const armorAbsorbed = Math.min(safeArmor, afterShield);
+  pilot.armor = Math.max(0, safeArmor - armorAbsorbed);
   const afterArmor = Math.max(0, afterShield - armorAbsorbed);
 
-  const healthDamage = Math.min(Math.max(0, pilot.health), afterArmor);
-  pilot.health = Math.max(0, pilot.health - healthDamage);
+  const healthDamage = Math.min(safeHealth, afterArmor);
+  pilot.health = Math.max(0, safeHealth - healthDamage);
   pilot.hitFlashTimer = 0.16;
   pilot.shieldRegenDelayTimer = SHIELD_REGEN_DELAY_SEC;
 
