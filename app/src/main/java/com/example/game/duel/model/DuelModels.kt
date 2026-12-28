@@ -90,7 +90,7 @@ data class DuelClassMovementTuning(
  */
 data class DuelMovementTuning(
     val scout: DuelClassMovementTuning = DuelClassMovementTuning(
-        speedMultiplier = 1.48f,
+        speedMultiplier = 2.22f,
         backwardSpeedScale = 0.96f,
         normalAccelRate = 22.0f,
         backwardAccelRate = 23.0f,
@@ -103,7 +103,7 @@ data class DuelMovementTuning(
         maxPitchDegrees = 12f
     ),
     val stealth: DuelClassMovementTuning = DuelClassMovementTuning(
-        speedMultiplier = 1.42f,
+        speedMultiplier = 2.13f,
         backwardSpeedScale = 0.95f,
         normalAccelRate = 20.0f,
         backwardAccelRate = 21.0f,
@@ -116,7 +116,7 @@ data class DuelMovementTuning(
         maxPitchDegrees = 11f
     ),
     val ultimateWar: DuelClassMovementTuning = DuelClassMovementTuning(
-        speedMultiplier = 1.38f,
+        speedMultiplier = 2.07f,
         backwardSpeedScale = 0.94f,
         normalAccelRate = 18.5f,
         backwardAccelRate = 19.5f,
@@ -129,7 +129,7 @@ data class DuelMovementTuning(
         maxPitchDegrees = 10.5f
     ),
     val heavyGunship: DuelClassMovementTuning = DuelClassMovementTuning(
-        speedMultiplier = 1.30f,
+        speedMultiplier = 1.95f,
         backwardSpeedScale = 0.92f,
         normalAccelRate = 15.5f,
         backwardAccelRate = 16.5f,
@@ -206,17 +206,18 @@ data class DuelConfig(
 
     companion object {
         const val BASELINE_STARTING_DISTANCE = 84f
-        const val DEFAULT_MIN_X = -220f
-        const val DEFAULT_MAX_X = 220f
+        const val DEFAULT_MIN_X = -360f
+        const val DEFAULT_MAX_X = 360f
         const val DEFAULT_MIN_Y = -560f
         const val DEFAULT_MAX_Y = 560f
         const val DEFAULT_EDGE_MARGIN_Y = 12f
         const val DEFAULT_MIN_STARTING_DISTANCE = 24f
-        const val DEFAULT_STARTING_DISTANCE = BASELINE_STARTING_DISTANCE * 10f
         /** Minimum protected standoff floor matching DuelEngine.MIN_DUEL_SEPARATION. */
         const val MIN_AI_SEPARATION_FLOOR = 14f
         /** Default fixed combat standoff distance (+50% from original 72f) keeping helicopters clearly spaced. */
         const val DEFAULT_AI_MIN_SEPARATION_DISTANCE = 108f
+        /** Start both fighters already at the fixed combat standoff distance during the 5-4-3-2-1 countdown. */
+        const val DEFAULT_STARTING_DISTANCE = DEFAULT_AI_MIN_SEPARATION_DISTANCE
         const val DEFAULT_MATCH_DURATION_SEC = 180f
         const val DEFAULT_COUNTDOWN_SEC = 5f
     }
@@ -430,6 +431,9 @@ data class DuelComputedStats(
 
 object DuelStatCalculator {
     const val STANDARD_BASE_POOL = 600f
+    const val STANDARD_HEALTH_POOL = 300f
+    const val STANDARD_ARMOR_POOL = 150f
+    const val STANDARD_SHIELD_POOL = 150f
     const val STANDARD_SPEED_REF = 30f
     const val STANDARD_TANK_WEIGHT = 0.015f
     const val STANDARD_TWIN_MG_DPS = 100f
@@ -491,12 +495,9 @@ object DuelStatCalculator {
     }
 
     fun computeStandardizedStats(heloClass: HelicopterClass): DuelComputedStats {
-        val rawPool = heloClass.baseHealth + heloClass.baseArmor + heloClass.baseShield
-        val targetPool = STANDARD_BASE_POOL * (1f + (STANDARD_SPEED_REF - heloClass.baseSpeed) * STANDARD_TANK_WEIGHT)
-
-        val maxHealth = targetPool * (heloClass.baseHealth / rawPool)
-        val maxArmor = targetPool * (heloClass.baseArmor / rawPool)
-        val maxShield = targetPool * (heloClass.baseShield / rawPool)
+        val maxHealth = STANDARD_HEALTH_POOL
+        val maxArmor = STANDARD_ARMOR_POOL
+        val maxShield = STANDARD_SHIELD_POOL
         val shieldRechargeRate = STANDARD_SHIELD_RECHARGE_RATE
 
         val lv3Upgrades = HelicopterUpgrades(

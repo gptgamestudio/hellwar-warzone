@@ -80,17 +80,36 @@ class DuelEngine(
 
     private fun initMatchState(seed: Long) {
         val (p1SpawnY, p2SpawnY) = config.computeSpawnYCoordinates()
-        player1 = DuelPilotState.create(
+        val rawP1 = DuelPilotState.create(
             loadout = player1Loadout,
             slot = PilotSlot.PLAYER_1,
             spawnY = p1SpawnY,
             balanceMode = config.statBalanceMode
         )
-        player2 = DuelPilotState.create(
+        val rawP2 = DuelPilotState.create(
             loadout = player2Loadout,
             slot = PilotSlot.PLAYER_2,
             spawnY = p2SpawnY,
             balanceMode = config.statBalanceMode
+        )
+        val sharedMaxHealth = max(rawP1.maxHealth, rawP2.maxHealth)
+        val sharedMaxArmor = max(rawP1.maxArmor, rawP2.maxArmor)
+        val sharedMaxShield = max(rawP1.maxShield, rawP2.maxShield)
+        player1 = rawP1.copy(
+            health = sharedMaxHealth,
+            maxHealth = sharedMaxHealth,
+            armor = sharedMaxArmor,
+            maxArmor = sharedMaxArmor,
+            shield = sharedMaxShield,
+            maxShield = sharedMaxShield
+        )
+        player2 = rawP2.copy(
+            health = sharedMaxHealth,
+            maxHealth = sharedMaxHealth,
+            armor = sharedMaxArmor,
+            maxArmor = sharedMaxArmor,
+            shield = sharedMaxShield,
+            maxShield = sharedMaxShield
         )
         projectiles.clear()
         particles.clear()

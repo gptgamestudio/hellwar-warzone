@@ -110,7 +110,7 @@ export interface ClassMovementTuning {
 export const DUEL_MOVEMENT_TUNING: Readonly<Record<HelicopterClass, ClassMovementTuning>> =
   Object.freeze({
     SCOUT: Object.freeze({
-      speedMultiplier: 1.48,
+      speedMultiplier: 2.22,
       backwardSpeedScale: 0.96,
       normalAccelRate: 22.0,
       backwardAccelRate: 23.0,
@@ -123,7 +123,7 @@ export const DUEL_MOVEMENT_TUNING: Readonly<Record<HelicopterClass, ClassMovemen
       maxPitchDegrees: 12,
     }),
     STEALTH: Object.freeze({
-      speedMultiplier: 1.42,
+      speedMultiplier: 2.13,
       backwardSpeedScale: 0.95,
       normalAccelRate: 20.0,
       backwardAccelRate: 21.0,
@@ -136,7 +136,7 @@ export const DUEL_MOVEMENT_TUNING: Readonly<Record<HelicopterClass, ClassMovemen
       maxPitchDegrees: 11,
     }),
     ULTIMATE_WAR: Object.freeze({
-      speedMultiplier: 1.38,
+      speedMultiplier: 2.07,
       backwardSpeedScale: 0.94,
       normalAccelRate: 18.5,
       backwardAccelRate: 19.5,
@@ -149,7 +149,7 @@ export const DUEL_MOVEMENT_TUNING: Readonly<Record<HelicopterClass, ClassMovemen
       maxPitchDegrees: 10.5,
     }),
     HEAVY_GUNSHIP: Object.freeze({
-      speedMultiplier: 1.30,
+      speedMultiplier: 1.95,
       backwardSpeedScale: 0.92,
       normalAccelRate: 15.5,
       backwardAccelRate: 16.5,
@@ -205,13 +205,13 @@ export interface DuelEngineConfig {
 }
 
 export const DEFAULT_DUEL_ENGINE_CONFIG: DuelEngineConfig = Object.freeze({
-  minX: -220,
-  maxX: 220,
+  minX: -360,
+  maxX: 360,
   minY: -560,
   maxY: 560,
   edgeMarginY: 12,
   minStartingDistance: 24,
-  startingDistance: 840, // 84 * 10
+  startingDistance: 108, // Match fixed combat standoff distance during 5-4-3-2-1 countdown
   aiMinSeparationDistance: 108,
   endlessArena: true,
   enforceAiStandoff: true,
@@ -228,6 +228,9 @@ export const SHIELD_REGEN_DELAY_SEC = 1.5;
 
 export const STAT_CALC_CONSTANTS = Object.freeze({
   STANDARD_BASE_POOL: 600,
+  STANDARD_HEALTH_POOL: 300,
+  STANDARD_ARMOR_POOL: 150,
+  STANDARD_SHIELD_POOL: 150,
   STANDARD_SPEED_REF: 30,
   STANDARD_TANK_WEIGHT: 0.015,
   STANDARD_TWIN_MG_DPS: 100,
@@ -307,14 +310,9 @@ export function computeDuelStats(
   const s = HELICOPTER_CLASS_STATS[heloClass];
 
   if (balanceMode === "STANDARDIZED") {
-    const rawPool = s.baseHealth + s.baseArmor + s.baseShield;
-    const targetPool =
-      STAT_CALC_CONSTANTS.STANDARD_BASE_POOL *
-      (1 + (STAT_CALC_CONSTANTS.STANDARD_SPEED_REF - s.baseSpeed) * STAT_CALC_CONSTANTS.STANDARD_TANK_WEIGHT);
-
-    const maxHealth = targetPool * (s.baseHealth / rawPool);
-    const maxArmor = targetPool * (s.baseArmor / rawPool);
-    const maxShield = targetPool * (s.baseShield / rawPool);
+    const maxHealth = STAT_CALC_CONSTANTS.STANDARD_HEALTH_POOL;
+    const maxArmor = STAT_CALC_CONSTANTS.STANDARD_ARMOR_POOL;
+    const maxShield = STAT_CALC_CONSTANTS.STANDARD_SHIELD_POOL;
     const shieldRechargeRate = STAT_CALC_CONSTANTS.STANDARD_SHIELD_RECHARGE_RATE;
 
     // Equalized Lv3 engine speed: base * (1 + (3 - 1) * 0.08) = base * 1.16

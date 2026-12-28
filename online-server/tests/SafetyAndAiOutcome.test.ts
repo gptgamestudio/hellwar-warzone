@@ -115,4 +115,31 @@ describe("Online server safety and AI outcome resolution", () => {
     assert.equal(finalizedDraw.outcome.isDraw, true);
     assert.equal(finalizedDraw.outcome.winnerSlot, null);
   });
+
+  it("applies equal durability, 108u close countdown spawn, +50% speed multipliers, and wide horizontal bounds", async () => {
+    const { DuelEngineSim } = await import("../src/simulation/DuelEngine");
+    const { DUEL_MOVEMENT_TUNING, DEFAULT_DUEL_ENGINE_CONFIG } = await import("../src/simulation/DuelModels");
+
+    assert.equal(DEFAULT_DUEL_ENGINE_CONFIG.startingDistance, 108);
+    assert.equal(DEFAULT_DUEL_ENGINE_CONFIG.minX, -360);
+    assert.equal(DEFAULT_DUEL_ENGINE_CONFIG.maxX, 360);
+    assert.equal(DUEL_MOVEMENT_TUNING.SCOUT.speedMultiplier, 2.22);
+    assert.equal(DUEL_MOVEMENT_TUNING.STEALTH.speedMultiplier, 2.13);
+    assert.equal(DUEL_MOVEMENT_TUNING.ULTIMATE_WAR.speedMultiplier, 2.07);
+    assert.equal(DUEL_MOVEMENT_TUNING.HEAVY_GUNSHIP.speedMultiplier, 1.95);
+
+    const engine = new DuelEngineSim(
+      { statBalanceMode: "HANGAR_SCALED", countdownSec: 5 },
+      { pilotId: "p1", callsign: "YOU", heloClass: "SCOUT" },
+      { pilotId: "p2", callsign: "AI", heloClass: "ULTIMATE_WAR" }
+    );
+    assert.equal(engine.player1.y, -54);
+    assert.equal(engine.player2.y, 54);
+    assert.equal(engine.player1.maxHealth, engine.player2.maxHealth);
+    assert.equal(engine.player1.maxArmor, engine.player2.maxArmor);
+    assert.equal(engine.player1.maxShield, engine.player2.maxShield);
+    assert.equal(engine.player1.maxHealth, 325);
+    assert.equal(engine.player1.maxArmor, 136);
+    assert.equal(engine.player1.maxShield, 168);
+  });
 });

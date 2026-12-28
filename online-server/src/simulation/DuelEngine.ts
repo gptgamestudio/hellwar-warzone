@@ -87,6 +87,21 @@ export class DuelEngineSim {
     const [p1SpawnY, p2SpawnY] = computeSpawnYCoordinates(this.config);
     this.player1 = createSimPilotState(this.p1Loadout, "PLAYER_1", p1SpawnY, this.config.statBalanceMode);
     this.player2 = createSimPilotState(this.p2Loadout, "PLAYER_2", p2SpawnY, this.config.statBalanceMode);
+    const sharedMaxHealth = Math.max(this.player1.maxHealth, this.player2.maxHealth);
+    const sharedMaxArmor = Math.max(this.player1.maxArmor, this.player2.maxArmor);
+    const sharedMaxShield = Math.max(this.player1.maxShield, this.player2.maxShield);
+    this.player1.health = sharedMaxHealth;
+    this.player1.maxHealth = sharedMaxHealth;
+    this.player1.armor = sharedMaxArmor;
+    this.player1.maxArmor = sharedMaxArmor;
+    this.player1.shield = sharedMaxShield;
+    this.player1.maxShield = sharedMaxShield;
+    this.player2.health = sharedMaxHealth;
+    this.player2.maxHealth = sharedMaxHealth;
+    this.player2.armor = sharedMaxArmor;
+    this.player2.maxArmor = sharedMaxArmor;
+    this.player2.shield = sharedMaxShield;
+    this.player2.maxShield = sharedMaxShield;
     this.projectiles.length = 0;
 
     this.countdownRemainingSec = Math.max(0, this.config.countdownSec);

@@ -31,14 +31,14 @@ class DuelEngineTest {
 
     @Test
     fun `verify starting distance clamping and symmetric opposing spawns`() {
-        assertEquals(DuelConfig.BASELINE_STARTING_DISTANCE * 10f, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
-        assertEquals(840f, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
+        assertEquals(DuelConfig.DEFAULT_AI_MIN_SEPARATION_DISTANCE, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
+        assertEquals(108f, DuelConfig.DEFAULT_STARTING_DISTANCE, 0.001f)
 
         val defaultCfg = DuelConfig()
         val (defP1Y, defP2Y) = defaultCfg.computeSpawnYCoordinates()
-        assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
-        assertEquals(-420f, defP1Y, 0.001f)
-        assertEquals(420f, defP2Y, 0.001f)
+        assertEquals(108f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(-54f, defP1Y, 0.001f)
+        assertEquals(54f, defP2Y, 0.001f)
         assertTrue(defP1Y in defaultCfg.minY..defaultCfg.maxY)
         assertTrue(defP2Y in defaultCfg.minY..defaultCfg.maxY)
 
@@ -58,8 +58,8 @@ class DuelEngineTest {
         val engine = DuelEngine(config = DuelConfig(countdownSec = 0f))
         assertEquals(PilotSlot.PLAYER_1, engine.player1.slot)
         assertEquals(PilotSlot.PLAYER_2, engine.player2.slot)
-        assertEquals(-420f, engine.player1.pos.y, 0.001f)
-        assertEquals(420f, engine.player2.pos.y, 0.001f)
+        assertEquals(-54f, engine.player1.pos.y, 0.001f)
+        assertEquals(54f, engine.player2.pos.y, 0.001f)
         assertEquals(1f, engine.player1.facingSign, 0.001f)
         assertEquals(-1f, engine.player2.facingSign, 0.001f)
     }
@@ -139,8 +139,11 @@ class DuelEngineTest {
         val ultimate = DuelStatCalculator.computeStandardizedStats(HelicopterClass.ULTIMATE_WAR)
 
         assertTrue("Scout is fastest", scout.flightSpeed > ultimate.flightSpeed && ultimate.flightSpeed > stealth.flightSpeed && stealth.flightSpeed > heavy.flightSpeed)
-        assertTrue("Heavy Gunship has highest total pool", (heavy.maxHealth + heavy.maxArmor + heavy.maxShield) > (stealth.maxHealth + stealth.maxArmor + stealth.maxShield))
-        assertTrue("Ultimate has highest standardized shield", ultimate.maxShield > stealth.maxShield && stealth.maxShield > heavy.maxShield)
+        for (stats in listOf(scout, heavy, stealth, ultimate)) {
+            assertEquals(300f, stats.maxHealth, 0.01f)
+            assertEquals(150f, stats.maxArmor, 0.01f)
+            assertEquals(150f, stats.maxShield, 0.01f)
+        }
         assertTrue("Stealth has highest radar range & lock speed", stealth.radarRange > scout.radarRange && stealth.lockSpeed > scout.lockSpeed)
 
         // Equalized 100 Twin MG DPS in STANDARDIZED mode (reduced from 240 for longer tactical fights)
@@ -149,22 +152,35 @@ class DuelEngineTest {
             assertEquals("Twin MG DPS must equalize to 100", 100f, twinDps, 0.05f)
         }
 
-        // Exact STANDARDIZED numbers check (2x survivability pool, reduced autocannon & missile damage)
-        assertEquals(277.50f, scout.maxHealth, 0.05f)
-        assertEquals(129.50f, scout.maxArmor, 0.05f)
-        assertEquals(148.00f, scout.maxShield, 0.05f)
+        // Exact equalized STANDARDIZED durability pool (300 HULL / 150 ARM / 150 SHD = 600)
+        assertEquals(300.00f, scout.maxHealth, 0.05f)
+        assertEquals(150.00f, scout.maxArmor, 0.05f)
+        assertEquals(150.00f, scout.maxShield, 0.05f)
         assertEquals(40.60f, scout.flightSpeed, 0.05f)
         assertEquals(5.00f, scout.mgDamage, 0.05f)
         assertEquals(16.00f, scout.rocketDamage, 0.05f)
         assertEquals(18.00f, scout.missileDamage, 0.05f)
 
-        assertEquals(301.36f, heavy.maxHealth, 0.05f)
-        assertEquals(200.90f, heavy.maxArmor, 0.05f)
-        assertEquals(160.72f, heavy.maxShield, 0.05f)
+        assertEquals(300.00f, heavy.maxHealth, 0.05f)
+        assertEquals(150.00f, heavy.maxArmor, 0.05f)
+        assertEquals(150.00f, heavy.maxShield, 0.05f)
         assertEquals(26.68f, heavy.flightSpeed, 0.05f)
         assertEquals(4.50f, heavy.mgDamage, 0.05f)
         assertEquals(24, heavy.maxRocketAmmo)
         assertEquals(12, heavy.maxMissileAmmo)
+
+        // Verify DuelEngine equalizes SHD/ARM/HULL between mismatched classes in HANGAR_SCALED mode too
+        val mixedEngine = DuelEngine(
+            config = DuelConfig(statBalanceMode = DuelStatBalanceMode.HANGAR_SCALED),
+            player1Loadout = DuelPilotLoadout("P1", "YOU", HelicopterClass.SCOUT),
+            player2Loadout = DuelPilotLoadout("P2", "AI", HelicopterClass.ULTIMATE_WAR)
+        )
+        assertEquals(mixedEngine.player1.maxHealth, mixedEngine.player2.maxHealth, 0.001f)
+        assertEquals(mixedEngine.player1.maxArmor, mixedEngine.player2.maxArmor, 0.001f)
+        assertEquals(mixedEngine.player1.maxShield, mixedEngine.player2.maxShield, 0.001f)
+        assertEquals(325f, mixedEngine.player1.maxHealth, 0.01f)
+        assertEquals(136f, mixedEngine.player1.maxArmor, 0.01f)
+        assertEquals(168f, mixedEngine.player1.maxShield, 0.01f)
 
         // Verify HANGAR_SCALED applies symmetric duel survivability increase & weapon damage reduction
         val hangarStats = DuelStatCalculator.computeStats(
@@ -576,8 +592,8 @@ class DuelEngineTest {
         assertEquals(0, resetSnap.projectiles.size)
         assertEquals(0L, resetSnap.fixedStepCount)
         assertEquals(DuelOutcome.None, resetSnap.outcome)
-        assertEquals(-420f, resetSnap.player1.pos.y, 0.001f)
-        assertEquals(420f, resetSnap.player2.pos.y, 0.001f)
+        assertEquals(-54f, resetSnap.player1.pos.y, 0.001f)
+        assertEquals(54f, resetSnap.player2.pos.y, 0.001f)
         assertTrue(abs(resetSnap.player1.health - resetSnap.player1.maxHealth) < 0.001f)
         assertNotNull(resetSnap.player2)
     }

@@ -15,7 +15,7 @@ import type {
  */
 export const DUEL_REFERENCE_CONSTANTS = Object.freeze({
   BASELINE_STARTING_DISTANCE: 84,
-  DEFAULT_STARTING_DISTANCE: 840, // 10x baseline
+  DEFAULT_STARTING_DISTANCE: 108, // Match fixed combat standoff distance during 5-4-3-2-1 countdown
   MIN_DUEL_SEPARATION: 14, // Physical collision floor for ALL matches (including PvP)
   DEFAULT_AI_MIN_SEPARATION_DISTANCE: 108, // +50% fixed combat spacing (symmetric in PvP, P2 standoff in AI)
   DEFAULT_FLIGHT_ALTITUDE_Z: 9.5,

@@ -333,8 +333,8 @@ class DuelAiControllerTest {
     fun `dual helicopter camera framing keeps both aircraft visible on landscape viewports at 10x distance`() {
         val defaultCfg = DuelConfig()
         val (p1Y, p2Y) = defaultCfg.computeSpawnYCoordinates()
-        assertEquals(-420f, p1Y, 0.001f)
-        assertEquals(420f, p2Y, 0.001f)
+        assertEquals(-54f, p1Y, 0.001f)
+        assertEquals(54f, p2Y, 0.001f)
 
         val p1Spawn = Vector3D(0f, p1Y, 9.5f)
         val p2Spawn = Vector3D(0f, p2Y, 9.5f)
@@ -413,7 +413,7 @@ class DuelAiControllerTest {
         val config = DuelConfig(countdownSec = 0f, statBalanceMode = DuelStatBalanceMode.HANGAR_SCALED)
         assertTrue(config.endlessArena)
         assertTrue(config.enforceAiStandoff)
-        assertEquals(840f, config.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(108f, config.resolveClampedStartingDistance(), 0.001f)
         val minSep = config.resolveAiMinSeparationDistance()
 
         val engine = DuelEngine(
@@ -545,7 +545,7 @@ class DuelAiControllerTest {
     @Test
     fun `ai minimum separation distance is derived from 10x starting distance and configurable`() {
         val defaultCfg = DuelConfig()
-        assertEquals(840f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
+        assertEquals(108f, defaultCfg.resolveClampedStartingDistance(), 0.001f)
         assertEquals(DuelConfig.DEFAULT_AI_MIN_SEPARATION_DISTANCE, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
         assertEquals(108f, defaultCfg.resolveAiMinSeparationDistance(), 0.001f)
 

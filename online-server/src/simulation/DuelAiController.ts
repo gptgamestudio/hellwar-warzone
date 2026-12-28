@@ -536,7 +536,14 @@ export class DuelAiControllerSim {
     const wallBlocked = wallBlockedX || wallBlockedY;
 
     const centerTangentSign = -ai.x * perpX + -ai.y * perpY >= 0 ? 1 : -1;
-    const escapeSign = wallBlocked ? centerTangentSign : this.strafeDirection;
+    const inputTangentDot = moveX * perpX + moveY * perpY;
+    const escapeSign = wallBlocked
+      ? centerTangentSign
+      : Math.abs(inputTangentDot) > 0.1
+        ? inputTangentDot >= 0
+          ? 1
+          : -1
+        : this.strafeDirection;
 
     if (effectiveDist < minSep) {
       const penRatio = clamp((minSep - effectiveDist) / Math.max(1, minSep * 0.35), 0, 1);

@@ -346,7 +346,7 @@ object OnlineProtocol {
                 opponentType = obj.optString("opponentType", if (isAi) "AI_FALLBACK" else "HUMAN"),
                 isAiOpponent = isAi,
                 enforceAiStandoff = obj.optBoolean("enforceAiStandoff", isAi),
-                aiMinSeparationDistance = obj.optDouble("aiMinSeparationDistance", 72.0).toFloat()
+                aiMinSeparationDistance = obj.optDouble("aiMinSeparationDistance", 108.0).toFloat()
                     .coerceAtLeast(DuelConfig.MIN_AI_SEPARATION_FLOOR),
                 endlessArena = obj.optBoolean("endlessArena", true),
                 countdownSec = obj.optDouble("countdownSec", 5.0).toFloat().coerceAtLeast(0f),

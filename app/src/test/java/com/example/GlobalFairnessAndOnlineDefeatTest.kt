@@ -496,4 +496,82 @@ class GlobalFairnessAndOnlineDefeatTest {
 
         vm.disposeResources()
     }
+
+    @Test
+    fun `late MATCH_NOT_FOUND after opponent elimination preserves VICTORY instead of ERROR`() = runTest {
+        // Case 1: MatchResult(WIN) already arrived, then late MATCH_NOT_FOUND arrives
+        val fake1 = FairnessFakeTransport()
+        val scope1 = TestScope(StandardTestDispatcher(testScheduler))
+        val vm1 = OnlineDuelViewModel(transport = fake1, allowCleartextLocal = true, externalScope = scope1)
+        runCurrent()
+        vm1.configureSession("wss://srv.example/ws", HelicopterClass.SCOUT, EmpireType.DRAGON, DuelStatBalanceMode.STANDARDIZED) { "tok" }
+        vm1.findMatch()
+        fake1.emit(OnlineSocketEvent.SocketOpened)
+        runCurrent()
+        fake1.emit(OnlineSocketEvent.Message(OnlineServerMessage.AuthSuccess("u-win", "Hero", null, 1L)))
+        runCurrent()
+        fake1.emit(
+            OnlineSocketEvent.Message(
+                OnlineServerMessage.MatchResult("m-win-late-err", "u-win", null, PilotSlot.PLAYER_1, false, true, DuelWinReason.OPPONENT_DESTROYED, 2L)
+            )
+        )
+        runCurrent()
+        fake1.emit(
+            OnlineSocketEvent.Message(
+                OnlineServerMessage.ServerError("MATCH_NOT_FOUND", "Match does not exist.", "m-win-late-err", 3L)
+            )
+        )
+        runCurrent()
+        assertEquals(OnlineDuelState.FINISHED, vm1.uiState.value.phase)
+        assertEquals(OnlineOutcomeVerdict.WIN, vm1.uiState.value.matchResult?.verdict)
+        assertNull(vm1.uiState.value.errorMessage)
+        vm1.disposeResources()
+
+        // Case 2: Eliminated-opponent snapshot arrived, then MATCH_NOT_FOUND arrived before MatchResult
+        val fake2 = FairnessFakeTransport()
+        val scope2 = TestScope(StandardTestDispatcher(testScheduler))
+        val vm2 = OnlineDuelViewModel(transport = fake2, allowCleartextLocal = true, externalScope = scope2)
+        runCurrent()
+        vm2.configureSession("wss://srv.example/ws", HelicopterClass.SCOUT, EmpireType.DRAGON, DuelStatBalanceMode.STANDARDIZED) { "tok" }
+        vm2.findMatch()
+        fake2.emit(OnlineSocketEvent.SocketOpened)
+        runCurrent()
+        fake2.emit(OnlineSocketEvent.Message(OnlineServerMessage.AuthSuccess("u-win", "Hero", null, 1L)))
+        runCurrent()
+        val p1Alive = JSONArray(
+            listOf(0, 0.0, -54.0, 9.5, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 300.0, 150.0, 150.0, 150.0, 150.0, 1, 0, 12, 6, 0.0, 0.0, 0.0, 0, 0.0, 0, 0.0, -1, -1)
+        )
+        val p2Dead = JSONArray(
+            listOf(1, 0.0, 54.0, 9.5, 0.0, 0.0, 3.142, 0.0, 0.0, 0.0, 300.0, 0.0, 150.0, 0.0, 150.0, 0, 1, 0, 0, 0.0, 0.0, 0.0, 0, 0.0, 0, 0.0, -1, -1)
+        )
+        val winSnapRaw = JSONObject()
+            .put("protocolVersion", 1)
+            .put("type", "STATE_SNAPSHOT")
+            .put("messageId", "snap-win-99")
+            .put("sv", OnlineProtocol.SNAPSHOT_ENCODING_VERSION)
+            .put("enc", OnlineProtocol.COMPACT_SNAPSHOT_ENCODING)
+            .put("matchId", "m-snap-win")
+            .put("tick", 99)
+            .put("status", "ACTIVE")
+            .put("rem", 150.0)
+            .put("auth", 1)
+            .put("p1", p1Alive)
+            .put("p2", p2Dead)
+            .put("pr", JSONArray())
+            .put("serverTimeMs", 1700000006000L)
+            .toString()
+        val parsedSnap = (OnlineProtocol.parseServerMessage(winSnapRaw) as OnlineProtocol.ParseResult.Ok).message
+        fake2.emit(OnlineSocketEvent.Message(parsedSnap))
+        runCurrent()
+        fake2.emit(
+            OnlineSocketEvent.Message(
+                OnlineServerMessage.ServerError("MATCH_NOT_FOUND", "Match does not exist.", "m-snap-win", 4L)
+            )
+        )
+        runCurrent()
+        assertEquals(OnlineDuelState.FINISHED, vm2.uiState.value.phase)
+        assertEquals(OnlineOutcomeVerdict.WIN, vm2.uiState.value.matchResult?.verdict)
+        assertEquals(DuelWinReason.OPPONENT_DESTROYED, vm2.uiState.value.matchResult?.reason)
+        vm2.disposeResources()
+    }
 }

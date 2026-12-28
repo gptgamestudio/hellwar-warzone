@@ -873,6 +873,66 @@ class OnlineDuelViewModel(
                     return
                 }
                 if (msg.code == "MATCH_NOT_FOUND" || msg.code == "NOT_MATCH_PARTICIPANT") {
+                    val current = _uiState.value
+                    if (current.phase == OnlineDuelState.FINISHED || current.matchResult != null) {
+                        return
+                    }
+                    val snap = current.latestSnapshot
+                    val isSameMatch = snap != null && (current.matchId == null || snap.matchId == current.matchId)
+                    if (isSameMatch && snap != null &&
+                        (snap.status == DuelMatchStatus.FINISHED || !snap.player1.alive || !snap.player2.alive)
+                    ) {
+                        stopQueueTimer()
+                        val outcome = snap.outcome
+                        val isDraw = outcome?.isDraw ?: (!snap.player1.alive && !snap.player2.alive)
+                        val winnerSlot = when {
+                            isDraw -> null
+                            outcome?.winnerSlot != null -> outcome.winnerSlot
+                            snap.player1.alive && !snap.player2.alive -> PilotSlot.PLAYER_1
+                            snap.player2.alive && !snap.player1.alive -> PilotSlot.PLAYER_2
+                            else -> null
+                        }
+                        val verdict = when {
+                            isDraw -> OnlineOutcomeVerdict.DRAW
+                            winnerSlot == current.localSlot -> OnlineOutcomeVerdict.WIN
+                            else -> OnlineOutcomeVerdict.LOSS
+                        }
+                        val reason = outcome?.reason ?: DuelWinReason.OPPONENT_DESTROYED
+                        val shouldShowLoserAd = verdict == OnlineOutcomeVerdict.LOSS &&
+                            !consumedAdMatchIds.contains(snap.matchId)
+                        val completedStage = current.onlineAiStage
+                        var nextStage = current.onlineAiStage
+                        var nextDefeated = current.onlineAiDefeatedInStage
+                        var aiStageCleared = false
+                        if (handledResultMatchIds.add(snap.matchId) && current.isAiOpponent && verdict == OnlineOutcomeVerdict.WIN) {
+                            nextDefeated += 1
+                            if (nextDefeated >= 4) {
+                                aiStageCleared = true
+                                nextStage += 1
+                                nextDefeated = 0
+                            }
+                        }
+                        _uiState.update {
+                            it.copy(
+                                phase = OnlineDuelState.FINISHED,
+                                opponentDisconnectedGraceSec = null,
+                                onlineAiStage = nextStage,
+                                onlineAiDefeatedInStage = nextDefeated,
+                                matchResult = it.matchResult ?: OnlineMatchResultState(
+                                    matchId = snap.matchId,
+                                    verdict = verdict,
+                                    reason = reason,
+                                    isAiOpponent = it.isAiOpponent,
+                                    winnerSlot = winnerSlot,
+                                    isDraw = isDraw,
+                                    shouldShowLoserAd = shouldShowLoserAd,
+                                    aiStageNumber = completedStage,
+                                    aiStageCleared = aiStageCleared
+                                )
+                            )
+                        }
+                        return
+                    }
                     stopQueueTimer()
                     _uiState.update {
                         it.copy(

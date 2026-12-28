@@ -594,7 +594,12 @@ class DuelAiController(
         val wallBlocked = wallBlockedX || wallBlockedY
 
         val centerTangentSign = if (((-ai.pos.x) * perpX + (-ai.pos.y) * perpY) >= 0f) 1f else -1f
-        val escapeTangentSign = if (wallBlocked) centerTangentSign else strafeDirection
+        val inputTangentDot = moveX * perpX + moveY * perpY
+        val escapeTangentSign = when {
+            wallBlocked -> centerTangentSign
+            abs(inputTangentDot) > 0.1f -> if (inputTangentDot >= 0f) 1f else -1f
+            else -> strafeDirection
+        }
 
         val outX: Float
         val outY: Float
